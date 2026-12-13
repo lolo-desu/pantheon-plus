@@ -1,0 +1,32 @@
+# Build artifacts
+build/
+builddir/
+_build/
+*.o
+*.so
+*.so.*
+*.a
+*.pyc
+__pycache__/
+.pytest_cache/
+
+# Secrets, credentials, and runtime state
+credentials/
+*.key
+*.pem
+*.crt
+*.p12
+*.env
+.env*
+*secret*
+*token*
+
+# OS / Editor / Cache
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+*.bak
+.vscode/
+.idea/
