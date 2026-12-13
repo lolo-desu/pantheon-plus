@@ -148,6 +148,80 @@ namespace Tray {
         }
     }
 
+    internal class TraySettings : Object {
+        private static TraySettings? instance = null;
+
+        public bool tray_left_click_activate { get; private set; default = true; }
+
+        private FileMonitor? config_dir_monitor = null;
+        private string config_file_path = "";
+
+        private TraySettings () {
+            string config_dir = Path.build_filename (Environment.get_user_config_dir (), "pantheon-plus");
+            config_file_path = Path.build_filename (config_dir, "settings.conf");
+            DirUtils.create_with_parents (config_dir, 0755);
+
+            reload ();
+
+            try {
+                var dir_file = File.new_for_path (config_dir);
+                config_dir_monitor = dir_file.monitor_directory (FileMonitorFlags.WATCH_MOVES, null);
+                config_dir_monitor.changed.connect ((file, other_file, event_type) => {
+                    bool matches = (file != null && file.get_basename () == "settings.conf") ||
+                                   (other_file != null && other_file.get_basename () == "settings.conf");
+                    if (!matches) {
+                        return;
+                    }
+                    if (event_type == FileMonitorEvent.CHANGED ||
+                        event_type == FileMonitorEvent.CHANGES_DONE_HINT ||
+                        event_type == FileMonitorEvent.CREATED ||
+                        event_type == FileMonitorEvent.DELETED ||
+                        event_type == FileMonitorEvent.MOVED_IN ||
+                        event_type == FileMonitorEvent.RENAMED) {
+                        reload ();
+                    }
+                });
+            } catch (Error e) {
+                debug ("wingpanel-tray: failed to monitor %s: %s", config_dir, e.message);
+            }
+        }
+
+        public static TraySettings get_default () {
+            if (instance == null) {
+                instance = new TraySettings ();
+            }
+            return instance;
+        }
+
+        private void reload () {
+            bool activate = true;
+            try {
+                string contents = "";
+                if (FileUtils.test (config_file_path, FileTest.IS_REGULAR) &&
+                    FileUtils.get_contents (config_file_path, out contents)) {
+                    foreach (var raw_line in contents.split ("\n")) {
+                        string line = raw_line.strip ();
+                        if (line == "" || line.has_prefix ("#") || line.has_prefix (";") || line.has_prefix ("[")) {
+                            continue;
+                        }
+                        int eq = line.index_of_char ('=');
+                        if (eq <= 0) {
+                            continue;
+                        }
+                        string k = line.substring (0, eq).strip ();
+                        string v = line.substring (eq + 1).strip ().down ();
+                        if (k == "tray_left_click_activate") {
+                            activate = !(v == "false" || v == "0" || v == "no" || v == "off");
+                        }
+                    }
+                }
+            } catch (Error e) {
+                debug ("wingpanel-tray: failed to read settings.conf: %s", e.message);
+            }
+            tray_left_click_activate = activate;
+        }
+    }
+
     private class PixmapData : Object {
         public int32 width;
         public int32 height;
@@ -162,6 +236,7 @@ namespace Tray {
 
     public class ItemIndicator : Wingpanel.Indicator {
         private const string SNI_INTERFACE = "org.kde.StatusNotifierItem";
+        private const string DBUSMENU_INTERFACE = "com.canonical.dbusmenu";
         private const int ICON_PIXEL_SIZE = 16;
 
         public signal void ready ();
@@ -187,6 +262,7 @@ namespace Tray {
         // Cached SNI properties
         private string item_id = "";
         private string item_title = "";
+        private string item_category = "";
         private string item_status = "Active";
         private string icon_name = "";
         private string attention_icon_name = "";
@@ -196,6 +272,7 @@ namespace Tray {
         private string tooltip_title = "";
         private string tooltip_body = "";
         private bool item_is_menu = false;
+        private bool has_item_is_menu_prop = false;
 
         private Gee.ArrayList<PixmapData> icon_pixmaps;
         private Gee.ArrayList<PixmapData> attention_pixmaps;
@@ -234,6 +311,7 @@ namespace Tray {
 
             item_id = "";
             item_title = "";
+            item_category = "";
             item_status = "Active";
             icon_name = "";
             attention_icon_name = "";
@@ -243,6 +321,7 @@ namespace Tray {
             tooltip_title = "";
             tooltip_body = "";
             item_is_menu = false;
+            has_item_is_menu_prop = false;
             icon_pixmaps.clear ();
             attention_pixmaps.clear ();
 
@@ -358,17 +437,32 @@ namespace Tray {
         }
 
         private void setup_input_controllers (Gtk.Widget target) {
-            // Left click: Activate(x, y) unless ItemIsMenu == true (which bubbles to Wingpanel popover)
+            // Ensure live settings watcher is initialized
+            TraySettings.get_default ();
+
+            // Left click: direct window wake (including Electron/AppIndicator apps with ItemIsMenu=true)
+            // when tray_left_click_activate=true; pure menu/IME indicators keep menu/toggle behavior.
             var left_click = new Gtk.GestureClick () {
                 button = Gdk.BUTTON_PRIMARY
             };
             left_click.pressed.connect ((gesture, n_press, x, y) => {
-                if (!item_is_menu) {
-                    gesture.set_state (Gtk.EventSequenceState.CLAIMED);
-                    call_activate (true);
+                bool direct_activate = TraySettings.get_default ().tray_left_click_activate;
+                if (!direct_activate || is_pure_menu_indicator ()) {
+                    if (!item_is_menu) {
+                        gesture.set_state (Gtk.EventSequenceState.CLAIMED);
+                        call_activate (true);
+                    }
+                    // When item_is_menu == true, let event bubble to Wingpanel's IndicatorEntry
+                    // so Wingpanel opens its native IndicatorPopover cleanly.
+                    return;
                 }
-                // When item_is_menu == true, let event bubble to Wingpanel's IndicatorEntry
-                // so Wingpanel opens its native IndicatorPopover cleanly.
+
+                gesture.set_state (Gtk.EventSequenceState.CLAIMED);
+                if (!item_is_menu && has_item_is_menu_prop && !is_ayatana_appindicator ()) {
+                    call_activate_with_smart_fallback ();
+                } else {
+                    wake_via_dbusmenu_then_activate_or_popover ();
+                }
             });
             target.add_controller (left_click);
 
@@ -418,11 +512,304 @@ namespace Tray {
             return menu_path != "" && menu_path != "/";
         }
 
+        private bool is_ayatana_appindicator () {
+            return object_path.contains ("/org/ayatana/NotificationItem/") ||
+                   object_path.contains ("/org/ayatana/AppIndicator/");
+        }
+
+        private bool is_pure_menu_indicator () {
+            string lid = item_id.down ();
+            if (lid == "fcitx" || lid.contains ("fcitx") || lid.contains ("ibus") ||
+                lid.contains ("rime") || lid.contains ("nm-applet") ||
+                lid.contains ("networkmanager") || lid.contains ("blueman")) {
+                return true;
+            }
+            if (item_is_menu && (item_category == "SystemServices" || item_category == "Hardware")) {
+                return true;
+            }
+            return false;
+        }
+
         private void toggle_wingpanel_popover () {
             unowned var app = GLib.Application.get_default ();
             if (app != null) {
                 app.activate_action ("toggle-indicator", new Variant.string (code_name));
             }
+        }
+
+        private void call_activate_with_smart_fallback () {
+            if (!active) {
+                return;
+            }
+            uint64 gen = generation;
+
+            connection.call.begin (
+                bus_name,
+                object_path,
+                SNI_INTERFACE,
+                "Activate",
+                new Variant ("(ii)", 0, 0),
+                null,
+                DBusCallFlags.NONE,
+                3000,
+                null,
+                (obj, res) => {
+                    try {
+                        connection.call.end (res);
+                    } catch (Error e) {
+                        debug ("wingpanel-tray: Activate failed for %s (%s), trying DBusMenu wake", bus_name, e.message);
+                        if (active && gen == generation) {
+                            if (has_dbusmenu ()) {
+                                wake_via_dbusmenu_async.begin (gen, false);
+                            }
+                        }
+                    }
+                }
+            );
+        }
+
+        private void wake_via_dbusmenu_then_activate_or_popover () {
+            if (!active) {
+                return;
+            }
+            uint64 gen = generation;
+
+            if (has_dbusmenu ()) {
+                wake_via_dbusmenu_async.begin (gen, true);
+            } else {
+                call_activate (true);
+            }
+        }
+
+        private async void wake_via_dbusmenu_async (uint64 gen, bool fallback_to_activate) {
+            if (!active || gen != generation || !has_dbusmenu ()) {
+                return;
+            }
+
+            // Best-effort AboutToShow(0) so lazy menus populate
+            try {
+                yield connection.call (
+                    bus_name,
+                    menu_path,
+                    DBUSMENU_INTERFACE,
+                    "AboutToShow",
+                    new Variant ("(i)", 0),
+                    new VariantType ("(b)"),
+                    DBusCallFlags.NONE,
+                    1000,
+                    null
+                );
+            } catch (Error e) {
+                // optional
+            }
+
+            if (!active || gen != generation) {
+                return;
+            }
+
+            try {
+                var args = new Variant.tuple ({
+                    new Variant.int32 (0),
+                    new Variant.int32 (2),
+                    new Variant.strv ({ "label", "enabled", "visible", "type" })
+                });
+
+                var reply = yield connection.call (
+                    bus_name,
+                    menu_path,
+                    DBUSMENU_INTERFACE,
+                    "GetLayout",
+                    args,
+                    new VariantType ("(u(ia{sv}av))"),
+                    DBusCallFlags.NONE,
+                    3000,
+                    null
+                );
+
+                if (!active || gen != generation) {
+                    return;
+                }
+
+                var root_node = reply.get_child_value (1);
+                int32 target_id = find_wake_menu_item_id (root_node);
+                if (target_id >= 0) {
+                    uint32 timestamp = (uint32) ((get_monotonic_time () / 1000) & 0xFFFFFFFF);
+                    var event_args = new Variant.tuple ({
+                        new Variant.int32 (target_id),
+                        new Variant.string ("clicked"),
+                        new Variant.variant (new Variant.int32 (0)),
+                        new Variant.uint32 (timestamp)
+                    });
+                    yield connection.call (
+                        bus_name,
+                        menu_path,
+                        DBUSMENU_INTERFACE,
+                        "Event",
+                        event_args,
+                        null,
+                        DBusCallFlags.NONE,
+                        3000,
+                        null
+                    );
+                    return;
+                }
+            } catch (Error e) {
+                debug ("wingpanel-tray: DBusMenu wake failed for %s: %s", bus_name, e.message);
+            }
+
+            if (!active || gen != generation) {
+                return;
+            }
+
+            if (fallback_to_activate) {
+                call_activate (true);
+            } else {
+                toggle_wingpanel_popover ();
+            }
+        }
+
+        private static int32 find_wake_menu_item_id (Variant root_node) {
+            int32 best_id = -1;
+            int best_priority = 0;
+            scan_menu_node (root_node, 0, ref best_id, ref best_priority);
+            return best_id;
+        }
+
+        private static void scan_menu_node (Variant v, int depth, ref int32 best_id, ref int best_priority) {
+            Variant cur = v.is_of_type (VariantType.VARIANT) ? v.get_variant () : v;
+            if (!cur.is_container () || cur.n_children () < 3) {
+                return;
+            }
+
+            int32 id = cur.get_child_value (0).get_int32 ();
+            var props_v = cur.get_child_value (1);
+            var children_v = cur.get_child_value (2);
+
+            if (depth > 0) {
+                string label = "";
+                string item_type = "standard";
+                bool enabled = true;
+                bool visible = true;
+
+                var iter = props_v.iterator ();
+                string? k = null;
+                Variant? val = null;
+                while (iter.next ("{sv}", &k, &val)) {
+                    if (k == null || val == null) {
+                        continue;
+                    }
+                    switch (k) {
+                        case "label":
+                            if (val.is_of_type (VariantType.STRING)) {
+                                label = val.get_string ();
+                            }
+                            break;
+                        case "type":
+                            if (val.is_of_type (VariantType.STRING)) {
+                                item_type = val.get_string ();
+                            }
+                            break;
+                        case "enabled":
+                            if (val.is_of_type (VariantType.BOOLEAN)) {
+                                enabled = val.get_boolean ();
+                            }
+                            break;
+                        case "visible":
+                            if (val.is_of_type (VariantType.BOOLEAN)) {
+                                visible = val.get_boolean ();
+                            }
+                            break;
+                    }
+                }
+
+                if (enabled && visible && item_type != "separator" && label != "") {
+                    int prio = score_wake_menu_label (label);
+                    if (depth > 1 && prio > 0) {
+                        prio -= 10;
+                    }
+                    if (prio > best_priority) {
+                        best_priority = prio;
+                        best_id = id;
+                    }
+                }
+            }
+
+            if (depth < 2 && children_v.is_container ()) {
+                var child_iter = children_v.iterator ();
+                Variant? child = null;
+                while ((child = child_iter.next_value ()) != null) {
+                    scan_menu_node (child, depth + 1, ref best_id, ref best_priority);
+                }
+            }
+        }
+
+        private static string clean_menu_label (string raw) {
+            var sb = new StringBuilder ();
+            for (int i = 0; i < raw.length; i++) {
+                if (raw[i] == '_') {
+                    if (i + 1 < raw.length && raw[i + 1] == '_') {
+                        sb.append_c ('_');
+                        i++;
+                    }
+                } else {
+                    sb.append_c (raw[i]);
+                }
+            }
+            return sb.str.strip ().down ();
+        }
+
+        private static int score_wake_menu_label (string raw_label) {
+            string label = clean_menu_label (raw_label);
+            if (label == "") {
+                return 0;
+            }
+
+            string[] blacklist = {
+                "quit", "exit", "logout", "log out", "sign out", "close",
+                "setting", "preference", "configure", "config",
+                "mute", "deafen", "restart", "reload", "reboot", "shutdown",
+                "delete", "remove", "uninstall", "clear", "reset",
+                "disconnect", "disable", "stop", "pause",
+                "help", "about", "update", "big picture", "steamvr",
+                "退出", "关闭", "注销", "登出", "设置", "首选项", "配置",
+                "静音", "重启", "重新启动", "删除", "卸载", "断开",
+                "停止", "暂停", "帮助", "关于", "更新", "大屏幕"
+            };
+            foreach (var bad in blacklist) {
+                if (label.contains (bad)) {
+                    return 0;
+                }
+            }
+
+            if (label == "show" || label == "open" || label == "main" || label == "restore" ||
+                label == "显示" || label == "打开" || label == "主界面" || label == "主窗口" || label == "恢复") {
+                return 100;
+            }
+
+            string[] tier1_substrings = {
+                "show ", "open ", "restore ", "main window", "unhide", "bring to front", "activate",
+                "显示主", "打开主", "显示窗口", "打开窗口", "主界面", "主窗口", "唤起", "显示", "打开", "恢复"
+            };
+            foreach (var good in tier1_substrings) {
+                if (label.contains (good)) {
+                    return 90;
+                }
+            }
+
+            if (label == "library" || label == "库" || label == "收藏库") {
+                return 70;
+            }
+            if (label == "home" || label == "主页" || label == "首页") {
+                return 65;
+            }
+            if (label == "store" || label == "商店") {
+                return 60;
+            }
+            if (label == "friends" || label == "好友") {
+                return 55;
+            }
+
+            return 0;
         }
 
         private void call_activate (bool fallback_to_menu) {
@@ -625,7 +1012,7 @@ namespace Tray {
 
         private void fetch_properties_individually (uint64 gen) {
             string[] prop_names = {
-                "Id", "Title", "Status", "IconName", "IconPixmap",
+                "Id", "Title", "Category", "Status", "IconName", "IconPixmap",
                 "AttentionIconName", "AttentionIconPixmap",
                 "IconThemePath", "Menu", "ItemIsMenu", "ToolTip", "XAyatanaLabel"
             };
@@ -686,6 +1073,11 @@ namespace Tray {
                         item_title = val.get_string ();
                     }
                     break;
+                case "Category":
+                    if (val.is_of_type (VariantType.STRING)) {
+                        item_category = val.get_string ();
+                    }
+                    break;
                 case "Status":
                     if (val.is_of_type (VariantType.STRING)) {
                         item_status = val.get_string ();
@@ -709,6 +1101,7 @@ namespace Tray {
                 case "ItemIsMenu":
                     if (val.is_of_type (VariantType.BOOLEAN)) {
                         item_is_menu = val.get_boolean ();
+                        has_item_is_menu_prop = true;
                     }
                     break;
                 case "Menu":

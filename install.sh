@@ -30,7 +30,7 @@ Usage: $(basename "$0") [OPTIONS]
 Component flags (combine freely, or use --all):
   --all          Install everything (theme, apps, input, plugins, patches, settings)
   --theme        Install icons (elementary-pantheon-milo), GTK3/GTK4 CSS, and fontconfig
-  --apps         Install pantheon-clip (daemon + UI + systemd unit), pantheon-snip, pantheon-pin, satty config
+  --apps         Install pantheon-plus GUI, pantheon-clip (daemon + UI + systemd unit), pantheon-snip, pantheon-pin, satty config
   --input        Install Fcitx5 configs, elementary-pantheon light/dark themes, and build ibusxwaylandscale addon
   --plugins      Build & install gala-rounded-corners, gala-kimpanel, wingpanel-tray, wingpanel-datetime-zh
   --patches      Build & install patched Gala, Wingpanel, libwingpanel-interface, notifications, and portal-no-flash
@@ -172,14 +172,21 @@ install_theme() {
 }
 
 install_apps() {
-    echo "==> [apps] Installing pantheon-clip, pantheon-snip, pantheon-pin, and Satty config..."
-    run mkdir -p "$BIN_DIR" "$SYSTEMD_USER_DIR" "${XDG_CONFIG_HOME}/satty"
+    echo "==> [apps] Installing pantheon-plus GUI, pantheon-clip, pantheon-snip, pantheon-pin, and Satty config..."
+    run mkdir -p "$BIN_DIR" "$SYSTEMD_USER_DIR" "${XDG_CONFIG_HOME}/satty" "${XDG_DATA_HOME}/applications" "${XDG_DATA_HOME}/icons/hicolor/scalable/apps"
+    run install -m 755 "${REPO_ROOT}/apps/pantheon-plus-gui/pantheon-plus" "${BIN_DIR}/pantheon-plus"
+    run install -m 644 "${REPO_ROOT}/apps/pantheon-plus-gui/pantheon-plus.desktop" "${XDG_DATA_HOME}/applications/pantheon-plus.desktop"
+    run install -m 644 "${REPO_ROOT}/theme/icons/elementary-pantheon-milo/apps/scalable/pantheon-plus.svg" "${XDG_DATA_HOME}/icons/hicolor/scalable/apps/pantheon-plus.svg"
     run install -m 755 "${REPO_ROOT}/apps/pantheon-clip/pantheon-clip-daemon" "${BIN_DIR}/pantheon-clip-daemon"
     run install -m 755 "${REPO_ROOT}/apps/pantheon-clip/pantheon-clip-ui" "${BIN_DIR}/pantheon-clip-ui"
     run install -m 755 "${REPO_ROOT}/apps/pantheon-snip/pantheon-snip" "${BIN_DIR}/pantheon-snip"
     run install -m 755 "${REPO_ROOT}/apps/pantheon-snip/pantheon-pin" "${BIN_DIR}/pantheon-pin"
     run install -m 644 "${REPO_ROOT}/apps/pantheon-clip/pantheon-clip.service" "${SYSTEMD_USER_DIR}/pantheon-clip.service"
     run install -m 644 "${REPO_ROOT}/apps/pantheon-snip/satty/config.toml" "${XDG_CONFIG_HOME}/satty/config.toml"
+
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        run update-desktop-database "${XDG_DATA_HOME}/applications" || true
+    fi
 
     if command -v systemctl >/dev/null 2>&1; then
         run systemctl --user daemon-reload
@@ -231,8 +238,9 @@ install_plugins() {
 }
 
 install_patches() {
-    echo "==> [patches] Building & installing patched Gala, Wingpanel, Notifications, and Portal..."
+    echo "==> [patches] Building & installing patched Gala, Dock, Wingpanel, Notifications, and Portal..."
     run "${REPO_ROOT}/patches/gala/build-gala-patched.sh"
+    run "${REPO_ROOT}/patches/dock/build-dock-patched.sh"
     run "${REPO_ROOT}/patches/wingpanel/build-wingpanel-patched.sh"
     run "${REPO_ROOT}/patches/wingpanel/build-wingpanel-interface-patched.sh"
     run "${REPO_ROOT}/patches/notifications/build-pantheon-notifications.sh"

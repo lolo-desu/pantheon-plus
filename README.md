@@ -12,9 +12,9 @@
 | :---: | :---: |
 | ![Icons Showcase](assets/icons-showcase.png) | ![gala-kimpanel preview](assets/gala-kimpanel-preview.png) |
 
-| Uniform GPU Rounded Corners (`gala-rounded-corners`) | Floating Clipboard (`pantheon-clip`) |
+| Uniform GPU Rounded Corners (`gala-rounded-corners`) | Pantheon Plus Control Center (`pantheon-plus`) |
 | :---: | :---: |
-| ![gala-rounded-corners preview](assets/gala-rounded-corners-preview.png) | ![pantheon-clip preview](assets/pantheon-clip-preview.png) |
+| ![gala-rounded-corners preview](assets/gala-rounded-corners-preview.png) | ![pantheon-plus GUI preview](assets/pantheon-plus-gui-preview.png) |
 
 ---
 
@@ -23,7 +23,7 @@
 ### 1. Native Gala & Wingpanel Plugins (`plugins/`)
 - **`plugins/gala-rounded-corners`**: v5 uniform GPU shader plugin (`Clutter.ShaderEffect`) enforcing anti-aliased rounded corners across GTK, Electron, Firefox, Qt, and XWayland windows + Overview rounded previews, with `1.25×` fractional HiDPI zero-blur sampling, radial live shadow remapping, and automatic detachment on fullscreen apps so 200Hz Direct Scanout stays intact.
 - **`plugins/gala-kimpanel`**: Pure-Wayland native Fcitx5 `kimpanel` candidate popup rendered directly on Gala's `wm.ui_group` (`Clutter.Actor` + `PangoCairo`), fractional HiDPI crisp text, elementary Blueberry Light/Dark adaptive styling, plus a built-in `StatusNotifierItem` + `dbusmenu` `TrayBridge` for `wingpanel-tray`.
-- **`plugins/wingpanel-tray`**: Native GTK4 / `libwingpanel` StatusNotifierItem & AppIndicator system tray plugin (`libtray.so`) with built-in `StatusNotifierWatcher`, HiDPI `IconPixmap` rendering, and native Wingpanel popover `dbusmenu` support (Steam, QQ, WeChat, Discord, Fcitx5, Sunshine).
+- **`plugins/wingpanel-tray`**: Native GTK4 / `libwingpanel` StatusNotifierItem & AppIndicator system tray plugin (`libtray.so`) with built-in `StatusNotifierWatcher`, HiDPI `IconPixmap` rendering, left-click direct window wake (even for Electron/AppIndicator apps), and right-click native Wingpanel popover `dbusmenu` support (Steam, QQ, WeChat, Discord, Fcitx5, Sunshine).
 - **`plugins/wingpanel-datetime-zh`**: Natural Simplified Chinese date & time formatting (`12月13日, 周日 4:20 凌晨`) with automated upgrade protection (**pacman hook** on Arch/CachyOS, **`dpkg-divert`** on Debian/Ubuntu) and unit verification (`verify-format.py`).
 
 ### 2. Upgrade-Safe Desktop Patches (`patches/`)
@@ -33,6 +33,8 @@ All patches install exclusively into `/usr/local/{bin,lib}` and `~/.config/syste
   - `gala-mru-unmapped-and-local-plugins.patch`: Prevents 1-frame fullscreen panel/dock flash + loads `/usr/local/lib/gala/plugins` overrides ahead of system plugins.
   - `gala-windowswitcher-clean-concentric-xfce-preview.patch`: Clean concentric 16px/8px recessed frosted Alt+Tab switcher with 3D raised selected tile and hollow double-rim window outline preview.
   - `gala-icon-respect-user-theme.patch`: Makes `Gala.Icon` follow `org.gnome.desktop.interface icon-theme` with live reload.
+- **`patches/dock/`** (`pantheon-dock-tray-wake-and-shift-new-instance.patch` + `build-dock-patched.sh`):
+  - Connects `io.elementary.dock` to `org.kde.StatusNotifierWatcher` so left-clicking a tray-resident app (QQ, WeChat, Discord, Steam, etc.) wakes its existing window instead of spawning duplicates, while `Shift+Left-Click` / Middle-Click / Right-Click "打开新实例" launches a new instance, and preserves the Dock running indicator dot for tray apps.
 - **`patches/wingpanel/`** (3 patches + `build-wingpanel-patched.sh` + `build-wingpanel-interface-patched.sh`):
   - `wingpanel-respect-icon-theme.patch`: Makes Applications Menu & indicators respect custom user icon themes.
   - `wingpanel-wayland-popover-focus.patch`: Fixes `Super+Space` Wayland `xdg_popup.grab` dismissal and `:backdrop` dimmed icons.
@@ -41,6 +43,7 @@ All patches install exclusively into `/usr/local/{bin,lib}` and `~/.config/syste
 - **`patches/portal-no-flash/`** (`build-no-flash-portal.sh` + `no-flash.conf`): Disables Gala's blinding white full-screen screenshot flash (`flash = false`).
 
 ### 3. Native Wayland Productivity Apps (`apps/`)
+- **`apps/pantheon-plus-gui`**: Native elementary OS 8 / Granite 7 style GTK4 Control Center (`pantheon-plus`) for live monitoring and toggling all Pantheon Plus plugins, rounded corners, Dock/tray behavior, Wingpanel CSS, input method, clipboard service, icon theme, fonts, and idle screen-off.
 - **`apps/pantheon-clip`**: Event-driven 0%-idle-CPU clipboard history daemon (`pantheon-clip-daemon` + `pantheon-clip.service`) and native GTK4 `Super+V` floating card (`pantheon-clip-ui`) supporting text, images, search, pinning, and privacy hints.
 - **`apps/pantheon-snip`**: Multi-monitor HiDPI Snipaste-style screenshot & annotation overlay (`pantheon-snip`), frameless floating pin-to-screen viewer (`pantheon-pin`), and `satty/config.toml`.
 

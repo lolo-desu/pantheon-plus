@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Build and install patched io.elementary.dock into /usr/local/bin/io.elementary.dock
+# Distro-agnostic: supports BOTH Arch/CachyOS and Debian/Ubuntu/elementary OS.
+#
+# Included Pantheon 8 enhancements (live-configured via ~/.config/pantheon-plus/settings.conf):
+#   - Tray-aware single left-click window wake (dock_tray_wake=true): clicking a Dock launcher
+#     with 0 mapped windows wakes its matching StatusNotifierItem / DBusMenu tray app instead
+#     of spawning a duplicate instance
+#   - Tray running indicator dot (dock_tray_dot=true): keeps the Dock running dot lit for apps
+#     resident in the system tray even when their window is hidden
+#   - Shift+Left-Click, Middle-Click, and Right-Click "打开新实例" / "New Instance" always
+#     bypass tray wake and launch a fresh instance directly
+#
+# Installed to /usr/local/bin/io.elementary.dock (ahead of /usr/bin in Gala's PATH), so it
+# survives package upgrades without touching system /usr/bin/io.elementary.dock.
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
+# shellcheck source=../../lib/distro.sh
+source "${REPO_ROOT}/lib/distro.sh"
+
+PATCH_TRAY_WAKE="${SCRIPT_DIR}/pantheon-dock-tray-wake-and-shift-new-instance.patch"
+
+TAG="${UPSTREAM_TAG:-${DOCK_TAG:-}}"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --version)
+            TAG="$2"
+            shift 2
+            ;;
+        -h|--help)
+            echo "Usage: $0 [--version TAG]"
+            echo "Env overrides: UPSTREAM_TAG or DOCK_TAG (defaults to installed pantheon-dock version, fallback 8.3.3)"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            exit 2
+            ;;
+    esac
+done
+
+require_build_tools git meson ninja valac pkg-config
+
+if [[ -z "$TAG" ]]; then
+    TAG="$(detect_installed_pkg_version pantheon-dock io.elementary.dock elementary-dock pantheon-dock || true)"
+    TAG="${TAG:-8.3.3}"
+fi
+
+echo "==> Building patched Pantheon Dock tag '${TAG}' on ${DISTRO_PRETTY} (libdir=${MESON_LIBDIR})"
+
+WORKDIR="$(mktemp -d -t pantheon-dock-build.XXXXXX)"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+git clone --filter=blob:none --branch "$TAG" https://github.com/elementary/dock.git "$WORKDIR/src"
+
+echo "==> Applying pantheon-plus Dock patch..."
+git -C "$WORKDIR/src" apply "$PATCH_TRAY_WAKE"
+
+meson setup "$WORKDIR/build" "$WORKDIR/src" \
+    --prefix=/usr \
+    --libdir="${MESON_LIBDIR}" \
+    --libexecdir="${MESON_LIBDIR}" \
+    --sbindir=bin \
+    --buildtype=release \
+    --auto-features=enabled \
+    -Db_pie=true
+
+meson compile -C "$WORKDIR/build"
+meson install -C "$WORKDIR/build" --destdir "$WORKDIR/destdir"
+
+BIN="$WORKDIR/destdir/usr/bin/io.elementary.dock"
+if [[ ! -f "$BIN" ]]; then
+    echo "ERROR: Built io.elementary.dock binary not found in staging destdir!" >&2
+    exit 1
+fi
+
+if ldd -r "$BIN" 2>&1 | grep -E "undefined|not found"; then
+    echo "ERROR: Unresolved symbols or missing shared libraries in built dock binary!" >&2
+    exit 1
+fi
+
+sudo install -Dm755 "$BIN" /usr/local/bin/io.elementary.dock
+echo "Installed /usr/local/bin/io.elementary.dock."
+echo "Restart dock (e.g. 'pkill -f \"^io\\.elementary\\.dock\"' — Gala respawns it automatically) to activate."
