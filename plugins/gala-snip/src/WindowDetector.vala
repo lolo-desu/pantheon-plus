@@ -49,7 +49,7 @@ namespace GalaSnip {
             var all_windows = display.list_all_windows ();
             var input_slist = new GLib.SList<Meta.Window> ();
             foreach (unowned Meta.Window w in all_windows) {
-                if (is_selectable_window (w, active_ws)) {
+                if (is_selectable_window (wm, w, active_ws)) {
                     input_slist.prepend (w);
                 }
             }
@@ -103,7 +103,19 @@ namespace GalaSnip {
             }
         }
 
-        private static bool is_selectable_window (Meta.Window w, Meta.Workspace? active_ws) {
+        private static bool is_shell_chrome_id (string? raw) {
+            if (raw == null || raw.length == 0) {
+                return false;
+            }
+            string id = raw.down ();
+            return id == "io.elementary.wingpanel" ||
+                   id == "wingpanel" ||
+                   id == "io.elementary.dock" ||
+                   id == "plank" ||
+                   id == "io.elementary.notifications";
+        }
+
+        private static bool is_selectable_window (Gala.WindowManager wm, Meta.Window w, Meta.Workspace? active_ws) {
             if (w.minimized) {
                 return false;
             }
@@ -114,6 +126,24 @@ namespace GalaSnip {
                 return false;
             }
             if (active_ws != null && !w.is_on_all_workspaces () && !w.located_on_workspace (active_ws)) {
+                return false;
+            }
+
+            // On Pantheon 8 Wayland, Wingpanel/Dock/Notifications are xdg_toplevel surfaces
+            // with Meta.WindowType.NORMAL moved out of wm.window_group into Gala's shell_group
+            // (and auto-hidden Dock keeps showing_on_its_workspace()==true with actor.visible==false).
+            unowned Clutter.Actor? actor = w.get_compositor_private () as Clutter.Actor;
+            if (actor == null || !actor.visible || actor.opacity == 0) {
+                return false;
+            }
+            unowned Clutter.Actor? parent = actor.get_parent ();
+            if (parent != wm.window_group && parent != wm.top_window_group) {
+                return false;
+            }
+
+            if (is_shell_chrome_id (w.get_gtk_application_id ()) ||
+                is_shell_chrome_id (w.get_wm_class ()) ||
+                is_shell_chrome_id (w.get_wm_class_instance ())) {
                 return false;
             }
 

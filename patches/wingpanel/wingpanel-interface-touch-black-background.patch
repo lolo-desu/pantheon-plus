@@ -1,0 +1,265 @@
+diff --git a/wingpanel-interface/BackgroundManager.vala b/wingpanel-interface/BackgroundManager.vala
+index e7e0f80..3bfdf35 100644
+--- a/wingpanel-interface/BackgroundManager.vala
++++ b/wingpanel-interface/BackgroundManager.vala
+@@ -15,11 +15,17 @@ public enum BackgroundState {
+ public class WingpanelInterface.BackgroundManager : Object {
+     private const int MINIMIZE_DURATION = 200;
+     private const int SNAP_DURATION = 250;
++    private const int TOUCH_DURATION = 150;
+     private const int WALLPAPER_TRANSITION_DURATION = 150;
+     private const int WORKSPACE_SWITCH_DURATION = 300;
+     private const double ACUTANCE_THRESHOLD = 8;
+     private const double STD_THRESHOLD = 45;
+     private const double LUMINANCE_THRESHOLD = 180;
++    // Logical px below Wingpanel's bottom edge that triggers solid black background (State B):
++    // - Enter State B when a qualifying window's top edge is <= panel_bottom + 6px
++    // - Exit State B back to State A when > panel_bottom + 8px (2px hysteresis prevents drag flicker)
++    private const int TOUCH_ENTER_TOLERANCE = 6;
++    private const int TOUCH_EXIT_TOLERANCE = 8;
+ 
+     public signal void state_changed (BackgroundState state, uint animation_duration);
+ 
+@@ -30,6 +36,9 @@ public class WingpanelInterface.BackgroundManager : Object {
+     private unowned Meta.Workspace? current_workspace = null;
+     private BackgroundState current_state = BackgroundState.LIGHT;
+     private Utils.ColorInformation? bk_color_info = null;
++    private GLib.GenericSet<unowned Meta.Window> tracked_windows = new GLib.GenericSet<unowned Meta.Window> (direct_hash, direct_equal);
++    private uint geometry_check_idle_id = 0;
++    private bool has_touching_window = false;
+ 
+     public BackgroundManager (int panel_height) {
+         Object (panel_height: panel_height);
+@@ -42,8 +51,45 @@ public class WingpanelInterface.BackgroundManager : Object {
+     }
+ 
+     ~BackgroundManager () {
+-        var signal_id = GLib.Signal.lookup ("changed", Main.wm.background_group.get_type ());
+-        GLib.Signal.remove_emission_hook (signal_id, wallpaper_hook_id);
++        cleanup ();
++    }
++
++    public void cleanup () {
++        if (geometry_check_idle_id != 0) {
++            Source.remove (geometry_check_idle_id);
++            geometry_check_idle_id = 0;
++        }
++
++        if (wallpaper_hook_id != 0) {
++            var signal_id = GLib.Signal.lookup ("changed", Main.wm.background_group.get_type ());
++            GLib.Signal.remove_emission_hook (signal_id, wallpaper_hook_id);
++            wallpaper_hook_id = 0;
++        }
++
++        if (current_workspace != null) {
++            SignalHandler.disconnect_matched (current_workspace, SignalMatchType.DATA, 0, 0, null, null, this);
++            current_workspace = null;
++        }
++
++        if (Main.display != null) {
++            SignalHandler.disconnect_matched (Main.display, SignalMatchType.DATA, 0, 0, null, null, this);
++            unowned var manager = Main.display.get_workspace_manager ();
++            if (manager != null) {
++                SignalHandler.disconnect_matched (manager, SignalMatchType.DATA, 0, 0, null, null, this);
++            }
++            unowned var context = Main.display.get_context ();
++            if (context != null) {
++                unowned var monitor_manager = context.get_backend ().get_monitor_manager ();
++                if (monitor_manager != null) {
++                    SignalHandler.disconnect_matched (monitor_manager, SignalMatchType.DATA, 0, 0, null, null, this);
++                }
++            }
++        }
++
++        tracked_windows.foreach ((window) => {
++            SignalHandler.disconnect_matched (window, SignalMatchType.DATA, 0, 0, null, null, this);
++        });
++        tracked_windows.remove_all ();
+     }
+ 
+     private void connect_signals () {
+@@ -54,6 +100,14 @@ public class WingpanelInterface.BackgroundManager : Object {
+             check_for_state_change (WALLPAPER_TRANSITION_DURATION);
+         });
+ 
++        Main.display.window_created.connect (register_window);
++        foreach (unowned Meta.Window window in Main.display.list_all_windows ()) {
++            register_window (window);
++        }
++
++        unowned var monitor_manager = Main.display.get_context ().get_backend ().get_monitor_manager ();
++        monitor_manager.monitors_changed.connect (schedule_geometry_check);
++
+         var signal_id = GLib.Signal.lookup ("changed", Main.wm.background_group.get_type ());
+ 
+         wallpaper_hook_id = GLib.Signal.add_emission_hook (signal_id, 0, (ihint, param_values) => {
+@@ -88,9 +142,7 @@ public class WingpanelInterface.BackgroundManager : Object {
+         current_workspace = workspace;
+ 
+         foreach (unowned Meta.Window window in current_workspace.list_windows ()) {
+-            if (window.is_on_primary_monitor ()) {
+-                register_window (window);
+-            }
++            register_window (window);
+         }
+ 
+         current_workspace.window_added.connect (on_window_added);
+@@ -100,6 +152,12 @@ public class WingpanelInterface.BackgroundManager : Object {
+     }
+ 
+     private void register_window (Meta.Window window) {
++        if (tracked_windows.contains (window)) {
++            return;
++        }
++
++        tracked_windows.add (window);
++
+         window.notify["maximized-vertically"].connect (() => {
+             check_for_state_change (SNAP_DURATION);
+         });
+@@ -119,6 +177,30 @@ public class WingpanelInterface.BackgroundManager : Object {
+         window.workspace_changed.connect (() => {
+             check_for_state_change (WORKSPACE_SWITCH_DURATION);
+         });
++
++        window.notify["on-all-workspaces"].connect (() => {
++            check_for_state_change (WORKSPACE_SWITCH_DURATION);
++        });
++
++        window.position_changed.connect (schedule_geometry_check);
++        window.size_changed.connect (schedule_geometry_check);
++
++        window.unmanaged.connect ((w) => {
++            tracked_windows.remove (w);
++            schedule_geometry_check ();
++        });
++    }
++
++    private void schedule_geometry_check () {
++        if (geometry_check_idle_id != 0) {
++            return;
++        }
++
++        geometry_check_idle_id = Idle.add_full (Priority.HIGH_IDLE, () => {
++            geometry_check_idle_id = 0;
++            check_for_state_change (TOUCH_DURATION);
++            return Source.REMOVE;
++        });
+     }
+ 
+     private void on_window_added (Meta.Window window) {
+@@ -128,7 +210,7 @@ public class WingpanelInterface.BackgroundManager : Object {
+     }
+ 
+     private void on_window_removed (Meta.Window window) {
+-        check_for_state_change (SNAP_DURATION);
++        check_for_state_change (SNAP_DURATION, window);
+     }
+ 
+     public async void update_bk_color_info () {
+@@ -157,32 +239,82 @@ public class WingpanelInterface.BackgroundManager : Object {
+      *  - If the background is too bright, it should be DARK;
+      *  - Else it should be LIGHT.
+      */
+-    private void check_for_state_change (uint animation_duration) {
+-        if (showing_desktop && current_state != LIGHT) {
+-            state_changed (current_state = LIGHT, animation_duration);
++    private void check_for_state_change (uint animation_duration, Meta.Window? exclude = null) {
++        if (current_workspace == null) {
+             return;
+         }
+ 
++        if (showing_desktop) {
++            has_touching_window = false;
++            if (current_state != LIGHT) {
++                state_changed (current_state = LIGHT, animation_duration);
++            }
++            return;
++        }
++
++        var primary = Main.display.get_primary_monitor ();
++        var mon_geom = Main.display.get_monitor_geometry (primary);
++        var work_area = current_workspace.get_work_area_for_monitor (primary);
++        var ui_scale = Gala.Utils.get_ui_scaling_factor (Main.display, primary);
++
++        int top_strut = work_area.y - mon_geom.y;
++        int effective_panel_height = top_strut > 0
++            ? top_strut
++            : Gala.Utils.scale_to_int (panel_height > 0 ? panel_height : 32, ui_scale);
++
++        int panel_left = mon_geom.x;
++        int panel_right = mon_geom.x + mon_geom.width;
++        int panel_top = mon_geom.y;
++        int panel_bottom = mon_geom.y + effective_panel_height;
++
++        int touch_tolerance = Gala.Utils.scale_to_int (
++            has_touching_window ? TOUCH_EXIT_TOLERANCE : TOUCH_ENTER_TOLERANCE,
++            ui_scale
++        );
++
+         bool has_fullscreen_window = false;
+         bool has_maximized_window = false;
++        bool touching_or_overlapping = false;
+ 
+         foreach (unowned var window in current_workspace.list_windows ()) {
++            if (window == exclude) {
++                continue;
++            }
++
+             var rect = window.get_frame_rect ();
+-            if (!window.is_on_primary_monitor () || window.minimized || window.is_hidden () ||
++            if (window.minimized || window.is_hidden () || window.is_override_redirect () ||
+                 rect.width <= 0 || rect.height <= 0 || !Gala.Utils.get_window_is_normal (window)) {
+                 continue;
+             }
+ 
+             if (window.fullscreen) {
+-                has_fullscreen_window = true;
+-            } else if (window.maximized_vertically) {
+-                has_maximized_window = true;
++                if (window.is_on_primary_monitor ()) {
++                    has_fullscreen_window = true;
++                }
++                continue;
++            }
++
++            if (window.maximized_vertically) {
++                if (window.is_on_primary_monitor ()) {
++                    has_maximized_window = true;
++                }
++                continue;
++            }
++
++            bool horiz_intersects = rect.x < panel_right && rect.x + rect.width > panel_left;
++            if (horiz_intersects &&
++                rect.y <= panel_bottom + touch_tolerance &&
++                rect.y + rect.height > panel_top
++            ) {
++                touching_or_overlapping = true;
+             }
+         }
+ 
++        has_touching_window = touching_or_overlapping;
++
+         BackgroundState new_state;
+ 
+-        if (has_maximized_window) {
++        if (has_maximized_window || touching_or_overlapping) {
+             new_state = BackgroundState.MAXIMIZED;
+         } else if (has_fullscreen_window) {
+             new_state = BackgroundState.TRANSLUCENT_LIGHT;
+diff --git a/wingpanel-interface/DBusServer.vala b/wingpanel-interface/DBusServer.vala
+index a157ecf..dd323e7 100644
+--- a/wingpanel-interface/DBusServer.vala
++++ b/wingpanel-interface/DBusServer.vala
+@@ -25,6 +25,10 @@ public class WingpanelInterface.DBusServer : Object {
+     public signal void state_changed (BackgroundState state, uint animation_duration);
+ 
+     public void initialize (int panel_height) throws GLib.Error {
++        if (background_manager != null) {
++            background_manager.cleanup ();
++        }
++
+         background_manager = new BackgroundManager (panel_height);
+         background_manager.state_changed.connect ((state, animation_duration) => {
+             state_changed (state, animation_duration);

@@ -1,0 +1,426 @@
+diff --git a/lib/Gestures/WorkspaceHideTracker.vala b/lib/Gestures/WorkspaceHideTracker.vala
+index a96862fc..29343eb4 100644
+--- a/lib/Gestures/WorkspaceHideTracker.vala
++++ b/lib/Gestures/WorkspaceHideTracker.vala
+@@ -53,9 +53,10 @@ public class Gala.WorkspaceHideTracker : Object {
+         window.focused.connect (recalculate_workspace);
+         window.notify["on-all-workspaces"].connect (recalculate_all_workspaces);
+         window.notify["fullscreen"].connect (recalculate_workspace_pspec);
++        window.notify["maximized-vertically"].connect (recalculate_workspace_pspec);
+         window.notify["minimized"].connect (recalculate_workspace_pspec);
+         window.notify["above"].connect (recalculate_workspace_pspec);
+-        window.unmanaged.connect (recalculate_workspace);
++        window.unmanaged.connect (recalculate_all_workspaces);
+     }
+ 
+     private void on_window_type_changed (Object obj, ParamSpec pspec) {
+@@ -68,9 +69,10 @@ public class Gala.WorkspaceHideTracker : Object {
+         window.focused.disconnect (recalculate_workspace);
+         window.notify["on-all-workspaces"].disconnect (recalculate_all_workspaces);
+         window.notify["fullscreen"].disconnect (recalculate_workspace_pspec);
++        window.notify["maximized-vertically"].disconnect (recalculate_workspace_pspec);
+         window.notify["minimized"].disconnect (recalculate_workspace_pspec);
+         window.notify["above"].disconnect (recalculate_workspace_pspec);
+-        window.unmanaged.disconnect (recalculate_workspace);
++        window.unmanaged.disconnect (recalculate_all_workspaces);
+ 
+         setup_window (window);
+     }
+diff --git a/src/ShellClients/HideTracker.vala b/src/ShellClients/HideTracker.vala
+index 5e8726ec..a490f25e 100644
+--- a/src/ShellClients/HideTracker.vala
++++ b/src/ShellClients/HideTracker.vala
+@@ -34,6 +34,11 @@ public class Gala.HideTracker : Object {
+     private ulong focus_window_id = 0;
+     private ulong monitors_changed_id = 0;
+     private ulong barrier_trigger_id = 0;
++    private ulong wm_modal_changed_id = 0;
++    private ulong grab_op_begin_id = 0;
++    private ulong grab_op_end_id = 0;
++
++    private bool in_grab_op = false;
+ 
+     public HideTracker (Meta.Display display, PanelWindow panel) {
+         Object (display: display, panel: panel);
+@@ -55,11 +60,17 @@ public class Gala.HideTracker : Object {
+         unowned var cursor_tracker = display.get_cursor_tracker ();
+ #endif
+         cursor_position_id = cursor_tracker.position_invalidated.connect (() => {
+-            if (panel == null) {
++            if (panel == null || is_wm_modal () || in_grab_op) {
+                 return;
+             }
+ 
+-            var has_pointer = panel.window.has_pointer ();
++            var has_pointer = is_pointer_over_panel ();
++
++            // Do not re-open a panel that is hiding or hidden due to overlap simply because
++            // the pointer brushed the retreating actor; require the edge barrier, transient, or focus.
++            if (has_pointer && !hovered && panel.is_hiding_or_hidden ()) {
++                return;
++            }
+ 
+             if (hovered != has_pointer) {
+                 hovered = has_pointer;
+@@ -69,6 +80,12 @@ public class Gala.HideTracker : Object {
+ 
+         window_created_id = display.window_created.connect (on_window_created);
+         focus_window_id = display.notify["focus-window"].connect (check_trigger_conditions);
++        grab_op_begin_id = display.grab_op_begin.connect (on_grab_op_begin);
++        grab_op_end_id = display.grab_op_end.connect (on_grab_op_end);
++
++        if (panel.wm is WindowManagerGala) {
++            wm_modal_changed_id = ((WindowManagerGala) panel.wm).modal_changed.connect (on_modal_changed);
++        }
+ 
+         panel_anchor_id = panel.notify["anchor"].connect (setup_barrier);
+ 
+@@ -89,6 +106,11 @@ public class Gala.HideTracker : Object {
+         destroy_barrier ();
+ 
+         if (panel != null) {
++            if (wm_modal_changed_id != 0 && panel.wm != null) {
++                SignalHandler.disconnect (panel.wm, wm_modal_changed_id);
++                wm_modal_changed_id = 0;
++            }
++
+             if (panel_anchor_id != 0) {
+                 panel.disconnect (panel_anchor_id);
+                 panel_anchor_id = 0;
+@@ -123,6 +145,16 @@ public class Gala.HideTracker : Object {
+                 focus_window_id = 0;
+             }
+ 
++            if (grab_op_begin_id != 0) {
++                display.disconnect (grab_op_begin_id);
++                grab_op_begin_id = 0;
++            }
++
++            if (grab_op_end_id != 0) {
++                display.disconnect (grab_op_end_id);
++                grab_op_end_id = 0;
++            }
++
+             if (monitors_changed_id != 0) {
+                 unowned var context = display.get_context ();
+                 if (context != null) {
+@@ -143,6 +175,87 @@ public class Gala.HideTracker : Object {
+         }
+     }
+ 
++    private bool is_wm_modal () {
++        return panel != null && panel.wm != null && panel.wm.is_modal ();
++    }
++
++    private bool is_pointer_over_panel () {
++        if (panel == null) {
++            return false;
++        }
++
++        if (panel.window.has_pointer ()) {
++            return true;
++        }
++
++        if (panel.is_user_revealed) {
++#if HAS_MUTTER48
++            unowned var cursor_tracker = display.get_compositor ().get_backend ().get_cursor_tracker ();
++#else
++            unowned var cursor_tracker = display.get_cursor_tracker ();
++#endif
++            Graphene.Point coords;
++            Clutter.ModifierType mods;
++            cursor_tracker.get_pointer (out coords, out mods);
++
++            var rect = panel.get_custom_window_rect ();
++            return coords.x >= rect.x && coords.x < rect.x + rect.width &&
++                coords.y >= rect.y && coords.y < rect.y + rect.height;
++        }
++
++        return false;
++    }
++
++    private void on_modal_changed (bool is_modal) {
++        if (panel == null) {
++            return;
++        }
++
++        if (is_modal) {
++            destroy_barrier ();
++            reset_hide_timeout ();
++            if (hovered) {
++                hovered = false;
++                if (!has_transients && !panel.window.has_focus ()) {
++                    hide ();
++                }
++            }
++        } else {
++            if (!in_grab_op) {
++                setup_barrier ();
++            }
++            hovered = is_pointer_over_panel () && !panel.is_hiding_or_hidden ();
++            check_trigger_conditions ();
++        }
++    }
++
++    private void on_grab_op_begin () {
++        if (panel == null) {
++            return;
++        }
++
++        in_grab_op = true;
++        destroy_barrier ();
++        reset_hide_timeout ();
++        if (hovered) {
++            hovered = false;
++            if (!has_transients && !panel.window.has_focus ()) {
++                hide ();
++            }
++        }
++    }
++
++    private void on_grab_op_end () {
++        if (panel == null) {
++            return;
++        }
++
++        in_grab_op = false;
++        if (!is_wm_modal ()) {
++            setup_barrier ();
++        }
++    }
++
+     private void on_window_created (Meta.Window new_window) {
+         InternalUtils.wait_for_window_actor (new_window, (new_window_actor) => {
+             if (panel == null) {
+@@ -157,14 +270,16 @@ public class Gala.HideTracker : Object {
+             check_trigger_conditions ();
+ 
+             new_window_actor.meta_window.unmanaged.connect (() => {
+-                num_transients--;
++                if (num_transients > 0) {
++                    num_transients--;
++                }
+                 check_trigger_conditions ();
+             });
+         });
+     }
+ 
+     private void check_trigger_conditions () {
+-        if (panel == null) {
++        if (panel == null || is_wm_modal ()) {
+             return;
+         }
+ 
+@@ -202,7 +317,7 @@ public class Gala.HideTracker : Object {
+     private void setup_barrier () {
+         destroy_barrier ();
+ 
+-        if (panel == null) {
++        if (panel == null || is_wm_modal () || in_grab_op) {
+             return;
+         }
+ 
+@@ -233,8 +348,8 @@ public class Gala.HideTracker : Object {
+             monitor_geom.x + monitor_geom.width - offset,
+             monitor_geom.y,
+             POSITIVE_Y,
+-            0,
+-            0,
++            2.0,
++            2.0,
+             int.MAX,
+             int.MAX
+         );
+@@ -261,7 +376,7 @@ public class Gala.HideTracker : Object {
+ 
+     private void on_barrier_triggered () {
+         // Showing panels in fullscreen is broken in X11
+-        if (InternalUtils.get_x11_in_fullscreen (display) || panel == null) {
++        if (InternalUtils.get_x11_in_fullscreen (display) || panel == null || is_wm_modal () || in_grab_op) {
+             return;
+         }
+ 
+diff --git a/src/ShellClients/PanelWindow.vala b/src/ShellClients/PanelWindow.vala
+index 1e3feba8..24798faf 100644
+--- a/src/ShellClients/PanelWindow.vala
++++ b/src/ShellClients/PanelWindow.vala
+@@ -6,6 +6,12 @@
+  */
+ 
+ public class Gala.PanelWindow : ShellWindow, RootTarget {
++    // Logical px thresholds for TOP panel (Wingpanel) overlap auto-hide:
++    // - Enter hidden state when a non-maximized, non-fullscreen window crosses > 4px into the panel.
++    // - Exit hidden state when it retreats within 2px of panel_bottom (2px hysteresis avoids drag jitter).
++    private const int TOP_OVERLAP_ENTER_THRESHOLD = 4;
++    private const int TOP_OVERLAP_EXIT_THRESHOLD = 2;
++
+     private static HashTable<Meta.Window, Meta.Strut?> window_struts = new HashTable<Meta.Window, Meta.Strut?> (null, null);
+ 
+     public Clutter.Actor? actor { get { return (Clutter.Actor) window.get_compositor_private (); } }
+@@ -39,6 +45,17 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+     private int height = -1;
+     private bool starting = true;
+     private bool unmanaged = false;
++    private bool user_revealed = false;
++    private bool workspace_wants_hide = true;
++    private HashTable<int, bool> top_overlap_by_workspace = new HashTable<int, bool> (direct_hash, direct_equal);
++
++    internal bool is_user_revealed {
++        get { return user_revealed; }
++    }
++
++    internal bool is_hiding_or_hidden () {
++        return !user_revealed && (workspace_wants_hide || get_hidden_progress () >= 0.1);
++    }
+ 
+     public PanelWindow (WindowManager wm, Meta.Window window, Pantheon.Desktop.Anchor anchor) {
+         Object (wm: wm, window: window, anchor: anchor);
+@@ -82,8 +99,14 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+         };
+ 
+         workspace_hide_tracker = new WorkspaceHideTracker (window.display, update_overlap);
+-        workspace_hide_tracker.switching_workspace_progress_updated.connect ((value) => workspace_gesture_controller.progress = value);
+-        workspace_hide_tracker.window_state_changed_progress_updated.connect (workspace_gesture_controller.goto);
++        workspace_hide_tracker.switching_workspace_progress_updated.connect ((value) => {
++            workspace_wants_hide = value >= 0.5;
++            workspace_gesture_controller.progress = value;
++        });
++        workspace_hide_tracker.window_state_changed_progress_updated.connect ((value) => {
++            workspace_wants_hide = value >= 0.5;
++            workspace_gesture_controller.goto (value);
++        });
+ 
+         window.size_changed.connect (update_target);
+         notify["anchor"].connect (update_target);
+@@ -170,11 +193,21 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+     }
+ 
+     private void hide () {
+-        user_gesture_controller.goto (1);
++        user_revealed = false;
++        if (!workspace_wants_hide && workspace_gesture_controller.progress == 0.0) {
++            user_gesture_controller.jump (1);
++        } else {
++            user_gesture_controller.goto (1);
++        }
+     }
+ 
+     private void show () {
+-        user_gesture_controller.goto (0);
++        user_revealed = true;
++        if (!workspace_wants_hide && workspace_gesture_controller.progress == 0.0) {
++            user_gesture_controller.jump (0);
++        } else {
++            user_gesture_controller.goto (0);
++        }
+     }
+ 
+     private bool update_overlap (Meta.Workspace workspace) {
+@@ -186,6 +219,22 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+         var focus_overlap = false;
+         var focus_maximized_overlap = false;
+         var focus_fullscreen_overlap = false;
++        var top_window_overlap = false;
++
++        var panel_rect = get_custom_window_rect ();
++        var ui_scale = Utils.get_ui_scaling_factor (this.window.display, this.window.get_monitor ());
++        var ws_index = workspace.index ();
++        var was_top_overlapping = top_overlap_by_workspace.contains (ws_index) && top_overlap_by_workspace[ws_index];
++        var top_threshold = Utils.scale_to_int (
++            was_top_overlapping ? TOP_OVERLAP_EXIT_THRESHOLD : TOP_OVERLAP_ENTER_THRESHOLD,
++            ui_scale
++        );
++        var panel_left = panel_rect.x;
++        var panel_right = panel_rect.x + panel_rect.width;
++        var panel_top = panel_rect.y;
++        var panel_bottom = panel_rect.y + panel_rect.height;
++
++        unowned var shell_clients = ShellClientsManager.get_instance ();
+ 
+         Meta.Window? normal_mru_window, any_mru_window;
+         normal_mru_window = InternalUtils.get_mru_window (workspace, out any_mru_window);
+@@ -195,7 +244,7 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+                 continue;
+             }
+ 
+-            if (window.minimized) {
++            if (window.minimized || window.is_hidden ()) {
+                 continue;
+             }
+ 
+@@ -204,7 +253,27 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+                 continue;
+             }
+ 
+-            if (!get_custom_window_rect ().overlap (window.get_frame_rect ())) {
++            var win_rect = window.get_frame_rect ();
++            if (win_rect.width <= 0 || win_rect.height <= 0) {
++                continue;
++            }
++
++            if (anchor == TOP && hide_mode == NEVER &&
++                !window.maximized_vertically && !window.fullscreen &&
++                !window.is_override_redirect () &&
++                Utils.get_window_is_normal (window) &&
++                (shell_clients == null || !shell_clients.is_shell_window (window))
++            ) {
++                var horiz_overlap = win_rect.x < panel_right && win_rect.x + win_rect.width > panel_left;
++                if (horiz_overlap &&
++                    win_rect.y < panel_bottom - top_threshold &&
++                    win_rect.y + win_rect.height > panel_top
++                ) {
++                    top_window_overlap = true;
++                }
++            }
++
++            if (!panel_rect.overlap (win_rect)) {
+                 continue;
+             }
+ 
+@@ -219,12 +288,16 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+             focus_fullscreen_overlap = window.fullscreen;
+         }
+ 
++        if (anchor == TOP && hide_mode == NEVER) {
++            top_overlap_by_workspace[ws_index] = top_window_overlap;
++        }
++
+         switch (hide_mode) {
+             case MAXIMIZED_FOCUS_WINDOW: return focus_maximized_overlap;
+             case OVERLAPPING_FOCUS_WINDOW: return focus_overlap;
+             case OVERLAPPING_WINDOW: return overlap;
+             case ALWAYS: return true;
+-            case NEVER: return focus_fullscreen_overlap;
++            case NEVER: return focus_fullscreen_overlap || (anchor == TOP && top_window_overlap);
+         }
+ 
+         return false;
+diff --git a/src/WindowManager.vala b/src/WindowManager.vala
+index d0ad6da9..99ebafa3 100644
+--- a/src/WindowManager.vala
++++ b/src/WindowManager.vala
+@@ -99,6 +99,8 @@ namespace Gala {
+ 
+         private Gee.LinkedList<ModalProxy> modal_stack = new Gee.LinkedList<ModalProxy> ();
+ 
++        internal signal void modal_changed (bool is_modal);
++
+         private Gee.HashSet<Meta.WindowActor> minimizing = new Gee.HashSet<Meta.WindowActor> ();
+         private Gee.HashSet<Meta.WindowActor> mapping = new Gee.HashSet<Meta.WindowActor> ();
+         private Gee.HashSet<Meta.WindowActor> destroying = new Gee.HashSet<Meta.WindowActor> ();
+@@ -532,6 +534,7 @@ namespace Gala {
+ #else
+             get_display ().disable_unredirect ();
+ #endif
++            modal_changed (true);
+             return proxy;
+         }
+ 
+@@ -567,6 +570,7 @@ namespace Gala {
+             display.enable_unredirect ();
+ #endif
+             display.focus_default_window (display.get_current_time ());
++            modal_changed (false);
+         }
+ 
+         /**

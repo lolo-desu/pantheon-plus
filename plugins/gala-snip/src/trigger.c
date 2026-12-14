@@ -20,6 +20,9 @@
 #define DBUS_TIMEOUT_MS  1500
 
 static void exec_fallback (int argc, char **argv, gboolean skip_first_flag) {
+    /* Prevent any delegation loop back from ~/.local/bin/pantheon-snip */
+    g_setenv ("PANTHEON_SNIP_LEGACY", "1", TRUE);
+
     const char *home = g_get_home_dir ();
     char *local_bin = g_build_filename (home, ".local", "bin", "pantheon-snip", NULL);
 

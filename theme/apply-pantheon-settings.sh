@@ -155,9 +155,20 @@ set_custom 1 'Terminal (Super+Enter)' '<Super>Return' 'io.elementary.terminal'
 set_custom 2 'Clipboard Manager' '<Super>v' "${HOME}/.local/bin/pantheon-clip-ui"
 # 8. Super+Shift+S -> Snipaste Screenshot (compositor-native trigger w/ fallback)
 if [[ -x "/usr/local/bin/pantheon-snip-trigger" ]]; then
-    set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' '/usr/local/bin/pantheon-snip-trigger'
+    SNIP_CMD='/usr/local/bin/pantheon-snip-trigger'
 else
-    set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' "${HOME}/.local/bin/pantheon-snip"
+    SNIP_CMD="${HOME}/.local/bin/pantheon-snip"
+fi
+set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' "$SNIP_CMD"
+
+# Pantheon 8's active shortcut daemon uses io.elementary.settings-daemon.applications
+if has_key io.elementary.settings-daemon.applications application-shortcuts; then
+    gsettings set io.elementary.settings-daemon.applications application-shortcuts "[
+      (1, 'io.elementary.terminal', @a{sv} {}, ['<Super>t']),
+      (1, 'io.elementary.terminal', {}, ['<Super>Return']),
+      (1, '${HOME}/.local/bin/pantheon-clip-ui', {}, ['<Super>v']),
+      (1, '${SNIP_CMD}', {}, ['<Super><Shift>s'])
+    ]"
 fi
 
 echo "==> Done! Active summary:"

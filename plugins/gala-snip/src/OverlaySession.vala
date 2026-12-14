@@ -207,6 +207,9 @@ namespace GalaSnip {
             // 3. Place at VERY TOP of wm.ui_group (above all windows, Wingpanel, Dock, notifications)
             wm.ui_group.add_child (this);
             wm.ui_group.set_child_above_sibling (this, null);
+            if (wm.ui_group.get_parent () == wm.stage) {
+                wm.stage.set_child_above_sibling (wm.ui_group, null);
+            }
 
             ui_child_added_id = wm.ui_group.child_added.connect ((child) => {
                 if (active && child != this && get_parent () == wm.ui_group) {
@@ -1153,6 +1156,26 @@ namespace GalaSnip {
                 }
             }
 
+            return Clutter.EVENT_STOP;
+        }
+
+        public override bool key_release_event (Clutter.Event event) {
+            return Clutter.EVENT_STOP;
+        }
+
+        public override bool scroll_event (Clutter.Event event) {
+            return Clutter.EVENT_STOP;
+        }
+
+        public override bool touch_event (Clutter.Event event) {
+            return Clutter.EVENT_STOP;
+        }
+
+        public override bool enter_event (Clutter.Event event) {
+            return Clutter.EVENT_STOP;
+        }
+
+        public override bool leave_event (Clutter.Event event) {
             return Clutter.EVENT_STOP;
         }
     }

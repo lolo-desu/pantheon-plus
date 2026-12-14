@@ -13,7 +13,8 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck source=../../lib/distro.sh
 source "${REPO_ROOT}/lib/distro.sh"
 
-PATCH_FILE="${SCRIPT_DIR}/wingpanel-interface-no-fullscreen-flash.patch"
+PATCH_NO_FLASH="${SCRIPT_DIR}/wingpanel-interface-no-fullscreen-flash.patch"
+PATCH_TOUCH_BLACK="${SCRIPT_DIR}/wingpanel-interface-touch-black-background.patch"
 
 TAG="${UPSTREAM_TAG:-${WINGPANEL_TAG:-}}"
 while [[ $# -gt 0 ]]; do
@@ -64,8 +65,9 @@ else
     echo "==> Detected Mutter ${MUTTER_API:-<51} (Debian/Ubuntu/elementary); building directly against system Mutter."
 fi
 
-echo "==> Applying wingpanel-interface-no-fullscreen-flash.patch..."
-git -C "$WORKDIR/src" apply "$PATCH_FILE"
+echo "==> Applying wingpanel-interface patches..."
+git -C "$WORKDIR/src" apply "$PATCH_NO_FLASH"
+git -C "$WORKDIR/src" apply "$PATCH_TOUCH_BLACK"
 
 meson setup "$WORKDIR/build" "$WORKDIR/src" \
     --prefix=/usr \

@@ -17,6 +17,11 @@ set -euo pipefail
 #      signals on Dock restart, allow reveal when fullscreen window is not focused, fix bottom
 #      barrier release threshold) + clicking Dock icons inside Multitasking View activates the
 #      window (and auto-closes on newly launched / tray-woken normal windows)
+#   7. Wingpanel (TOP exclusive panel) overlap auto-hide (keeps exclusive strut for maximized
+#      windows, slides up when a non-maximized window crosses >4px into the top bar, reveals on
+#      top-edge barrier push / popover / focus) + root-level HideTracker modal & grab-op suppression
+#      (removes edge barriers and ignores hover/triggers during Gala modals such as Win+Shift+S
+#      libpantheon-snip.so and during window drags)
 #
 # Installs a user-level systemd drop-in for io.elementary.gala@wayland.service so it survives
 # package upgrades and does NOT touch system /usr/lib*/libgala.so.0 or interrupt live Wayland.
@@ -31,6 +36,7 @@ PATCH_MRU_PLUGINS="${SCRIPT_DIR}/gala-mru-unmapped-and-local-plugins.patch"
 PATCH_WINDOW_SWITCHER="${SCRIPT_DIR}/gala-windowswitcher-clean-concentric-xfce-preview.patch"
 PATCH_ICON_THEME="${SCRIPT_DIR}/gala-icon-respect-user-theme.patch"
 PATCH_DOCK_MULTITASKING_BARRIER="${SCRIPT_DIR}/gala-multitaskingview-dock-activate-and-barrier-fix.patch"
+PATCH_WINGPANEL_OVERLAP_MODAL="${SCRIPT_DIR}/gala-wingpanel-overlap-autohide-and-modal-barrier.patch"
 DROPIN_SRC="${SCRIPT_DIR}/fix-overview-switch.conf"
 
 TAG="${UPSTREAM_TAG:-${GALA_TAG:-}}"
@@ -97,6 +103,7 @@ git -C "$WORKDIR/src" apply "$PATCH_MRU_PLUGINS"
 git -C "$WORKDIR/src" apply "$PATCH_WINDOW_SWITCHER"
 git -C "$WORKDIR/src" apply "$PATCH_ICON_THEME"
 git -C "$WORKDIR/src" apply "$PATCH_DOCK_MULTITASKING_BARRIER"
+git -C "$WORKDIR/src" apply "$PATCH_WINGPANEL_OVERLAP_MODAL"
 
 # Configure with --prefix=/usr and distro libdir so PLUGINDIR and LOCALEDIR match system Gala,
 # then stage via --destdir so Meson strips build-tree RPATH and sets install_rpath.
