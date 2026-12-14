@@ -12,6 +12,9 @@ set -euo pipefail
 #     resident in the system tray even when their window is hidden
 #   - Shift+Left-Click, Middle-Click, and Right-Click "打开新实例" / "New Instance" always
 #     bypass tray wake and launch a fresh instance directly
+#   - Right-click virtual workspace deletion (dock_workspace_right_click_delete=true): right-clicking
+#     a virtual workspace item on the Dock moves all its non-sticky windows (including hidden ones)
+#     to an adjacent workspace and lets Gala/Mutter dynamic workspaces remove the emptied workspace
 #
 # Installed to /usr/local/bin/io.elementary.dock (ahead of /usr/bin in Gala's PATH), so it
 # survives package upgrades without touching system /usr/bin/io.elementary.dock.
@@ -22,6 +25,7 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 source "${REPO_ROOT}/lib/distro.sh"
 
 PATCH_TRAY_WAKE="${SCRIPT_DIR}/pantheon-dock-tray-wake-and-shift-new-instance.patch"
+PATCH_WS_DELETE="${SCRIPT_DIR}/pantheon-dock-workspace-right-click-delete.patch"
 
 TAG="${UPSTREAM_TAG:-${DOCK_TAG:-}}"
 while [[ $# -gt 0 ]]; do
@@ -56,8 +60,9 @@ trap 'rm -rf "$WORKDIR"' EXIT
 
 git clone --filter=blob:none --branch "$TAG" https://github.com/elementary/dock.git "$WORKDIR/src"
 
-echo "==> Applying pantheon-plus Dock patch..."
+echo "==> Applying pantheon-plus Dock patches..."
 git -C "$WORKDIR/src" apply "$PATCH_TRAY_WAKE"
+git -C "$WORKDIR/src" apply "$PATCH_WS_DELETE"
 
 meson setup "$WORKDIR/build" "$WORKDIR/src" \
     --prefix=/usr \

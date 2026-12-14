@@ -1145,6 +1145,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
 
         self._dock_wake_sw: Gtk.Switch | None = None
         self._dock_dot_sw: Gtk.Switch | None = None
+        self._dock_ws_delete_sw: Gtk.Switch | None = None
         self._tray_click_sw: Gtk.Switch | None = None
         self._clock_dd: Gtk.DropDown | None = None
         self._hide_app_icon_sw: Gtk.Switch | None = None
@@ -1708,6 +1709,16 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             )[0]
         )
 
+        self._dock_ws_delete_sw = Gtk.Switch()
+        self._dock_ws_delete_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(
+            make_setting_row(
+                "Dock 虚拟桌面右键删除",
+                "右键点击 Dock 上的虚拟桌面缩略图时，自动将该桌面窗口移至相邻桌面并移除当前桌面",
+                self._dock_ws_delete_sw,
+            )[0]
+        )
+
         self._tray_click_sw = Gtk.Switch()
         self._tray_click_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
         card_dock.append(
@@ -1977,6 +1988,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._dock_wake_sw.set_active(parse_bool(pp.get("dock_tray_wake"), True))
             if self._dock_dot_sw:
                 self._dock_dot_sw.set_active(parse_bool(pp.get("dock_tray_dot"), True))
+            if self._dock_ws_delete_sw:
+                self._dock_ws_delete_sw.set_active(parse_bool(pp.get("dock_workspace_right_click_delete"), True))
             if self._tray_click_sw:
                 self._tray_click_sw.set_active(parse_bool(pp.get("tray_left_click_activate"), True))
 
@@ -2149,13 +2162,19 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             self._show_toast("Win 键多任务概览行为已实时更新")
 
     def _on_pantheon_plus_conf_changed(self, *_args: Any) -> None:
-        if self._loading or not (self._dock_wake_sw and self._dock_dot_sw and self._tray_click_sw):
+        if self._loading or not (
+            self._dock_wake_sw
+            and self._dock_dot_sw
+            and self._dock_ws_delete_sw
+            and self._tray_click_sw
+        ):
             return
         update_kv_file(
             SETTINGS_CONF,
             {
                 "dock_tray_wake": "true" if self._dock_wake_sw.get_active() else "false",
                 "dock_tray_dot": "true" if self._dock_dot_sw.get_active() else "false",
+                "dock_workspace_right_click_delete": "true" if self._dock_ws_delete_sw.get_active() else "false",
                 "tray_left_click_activate": "true" if self._tray_click_sw.get_active() else "false",
             },
             header_comment="# Pantheon Plus Dock & Tray settings",

@@ -33,8 +33,9 @@ All patches install exclusively into `/usr/local/{bin,lib}` and `~/.config/syste
   - `gala-mru-unmapped-and-local-plugins.patch`: Prevents 1-frame fullscreen panel/dock flash + loads `/usr/local/lib/gala/plugins` overrides ahead of system plugins.
   - `gala-windowswitcher-clean-concentric-xfce-preview.patch`: Clean concentric 16px/8px recessed frosted Alt+Tab switcher with 3D raised selected tile and hollow double-rim window outline preview.
   - `gala-icon-respect-user-theme.patch`: Makes `Gala.Icon` follow `org.gnome.desktop.interface icon-theme` with live reload.
-- **`patches/dock/`** (`pantheon-dock-tray-wake-and-shift-new-instance.patch` + `build-dock-patched.sh`):
+- **`patches/dock/`** (`pantheon-dock-tray-wake-and-shift-new-instance.patch` + `pantheon-dock-workspace-right-click-delete.patch` + `build-dock-patched.sh`):
   - Connects `io.elementary.dock` to `org.kde.StatusNotifierWatcher` so left-clicking a tray-resident app (QQ, WeChat, Discord, Steam, etc.) wakes its existing window instead of spawning duplicates, while `Shift+Left-Click` / Middle-Click / Right-Click "打开新实例" launches a new instance, and preserves the Dock running indicator dot for tray apps.
+  - Adds right-click virtual workspace deletion on the Dock (`dock_workspace_right_click_delete=true`), automatically migrating all non-sticky windows (including hidden ones) to an adjacent workspace so Gala/Mutter dynamic workspaces cleanly removes the emptied workspace.
 - **`patches/wingpanel/`** (3 patches + `build-wingpanel-patched.sh` + `build-wingpanel-interface-patched.sh`):
   - `wingpanel-respect-icon-theme.patch`: Makes Applications Menu & indicators respect custom user icon themes.
   - `wingpanel-wayland-popover-focus.patch`: Fixes `Super+Space` Wayland `xdg_popup.grab` dismissal and `:backdrop` dimmed icons.
@@ -115,6 +116,7 @@ pantheon-plus/
 ├── assets/                            # Showcase & preview images
 ├── patches/
 │   ├── gala/                          # 4 Gala patches + build-gala-patched.sh + fix-overview-switch.conf
+│   ├── dock/                          # Dock tray-wake + right-click workspace delete patches + build script
 │   ├── wingpanel/                     # 3 Wingpanel patches + build scripts
 │   ├── notifications/                 # libnotify image-path OSD icon patch + build script
 │   └── portal-no-flash/               # No-flash portal patch + no-flash.conf + README

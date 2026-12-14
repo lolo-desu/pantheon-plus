@@ -33,7 +33,7 @@ Component flags (combine freely, or use --all):
   --apps         Install pantheon-plus GUI, pantheon-clip (daemon + UI + systemd unit), pantheon-snip, pantheon-pin, satty config
   --input        Install Fcitx5 configs, elementary-pantheon light/dark themes, and build ibusxwaylandscale addon
   --plugins      Build & install gala-rounded-corners, gala-kimpanel, wingpanel-tray, wingpanel-datetime-zh
-  --patches      Build & install patched Gala, Wingpanel, libwingpanel-interface, notifications, and portal-no-flash
+  --patches      Build & install patched Gala, Dock, Wingpanel, libwingpanel-interface, notifications, and portal-no-flash
   --settings     Apply Pantheon 8 gsettings (fonts, icon theme, Super overview, shortcuts, 5m idle-delay)
 
 Utility flags:
