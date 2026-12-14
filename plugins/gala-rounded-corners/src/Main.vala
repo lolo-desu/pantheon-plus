@@ -15,6 +15,12 @@ namespace GalaRoundedCorners {
         private ulong style_notify_id = 0;
 
         public override void initialize (Gala.WindowManager wm) {
+            unowned string? session_type = Environment.get_variable ("GALA_SESSION_TYPE");
+            if (session_type == "greeter" || session_type == "installer") {
+                message ("gala-rounded-corners: skipping initialization in %s session", session_type);
+                return;
+            }
+
             config = new Config ();
             tracker = new WindowTracker (wm, config);
 

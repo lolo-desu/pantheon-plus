@@ -18,6 +18,12 @@ namespace GalaSnip {
         private bool dark_mode = true;
 
         public override void initialize (Gala.WindowManager wm) {
+            unowned string? session_type = Environment.get_variable ("GALA_SESSION_TYPE");
+            if (session_type == "greeter" || session_type == "installer") {
+                message ("gala-snip: skipping initialization in %s session", session_type);
+                return;
+            }
+
             this.wm = wm;
             init_color_scheme_watchers ();
 

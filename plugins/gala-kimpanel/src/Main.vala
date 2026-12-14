@@ -20,6 +20,12 @@ namespace GalaKimpanel {
         private bool actor_tracked = false;
 
         public override void initialize (Gala.WindowManager wm) {
+            unowned string? session_type = Environment.get_variable ("GALA_SESSION_TYPE");
+            if (session_type == "greeter" || session_type == "installer") {
+                message ("gala-kimpanel: skipping initialization in %s session", session_type);
+                return;
+            }
+
             this.wm = wm;
 
             user_config = new UserConfig ();
