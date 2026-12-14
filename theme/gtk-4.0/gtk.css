@@ -130,13 +130,31 @@ panel .composited-indicator label {
     padding-top: 2px;
 }
 
-/* Default slot padding for right-side tray items (ayatana-tray-N) & generic indicators */
-panel > box > box:last-child .composited-indicator {
-    padding: 0 7px;
+/* Default slot padding for right-side tray items (ayatana-tray-N) & generic indicators.
+ * Direct child combinators target only top-level IndicatorEntry revealers and avoid
+ * inflating nested `.composited-indicator` widgets (e.g. Sound's `spinner.mic-icon`). */
+panel > box > box:last-child > * > revealer.composited-indicator {
+    padding: 0 5px;
 }
 
+/* Neutralize Wingpanel Application.css `.composited-indicator image + revealer { padding-left: 0.5em; }`
+ * which adds ~6.7dp of dead trailing space to collapsed extra-info revealers (Network's hidden
+ * label revealer already sets margin-start: 4px on its inner label; Power's percentage label gets
+ * its 4px gap on the child label so it collapses cleanly to 0px when hidden). */
+#network\/entry > revealer.composited-indicator image + revealer,
+#power\/entry > revealer.composited-indicator image + revealer {
+    padding-left: 0;
+    padding-right: 0;
+}
+
+#power\/entry > revealer.composited-indicator image + revealer > label {
+    padding-left: 4px;
+}
+
+/* Equalize every right-bar indicator to ~6dp visual margin per side (~12dp edge-to-edge gap,
+ * ~26-28dp pitch) accounting for each icon's internal SVG padding inside its 16px/24px box. */
 #sound\/entry > revealer.composited-indicator {
-    padding: 0 5px;
+    padding: 0 2px;
 }
 
 #sound\/entry > revealer.composited-indicator image {
@@ -144,7 +162,7 @@ panel > box > box:last-child .composited-indicator {
 }
 
 #network\/entry > revealer.composited-indicator {
-    padding: 0 5px;
+    padding: 0 3px;
 }
 
 #network\/entry > revealer.composited-indicator image {
@@ -152,19 +170,23 @@ panel > box > box:last-child .composited-indicator {
 }
 
 #bluetooth\/entry > revealer.composited-indicator {
-    padding: 0 4px;
+    padding: 0 2px;
 }
 
 #nightlight\/entry > revealer.composited-indicator {
-    padding: 0 5px;
+    padding: 0 4px;
 }
 
 #messages\/entry > revealer.composited-indicator {
+    padding: 0 1px;
+}
+
+#power\/entry > revealer.composited-indicator {
     padding: 0 3px;
 }
 
 #quick-settings\/entry > revealer.composited-indicator {
-    padding: 0 6px 0 4px;
+    padding: 0 6px 0 2px;
 }
 
 /* -------------------------------------------------------------------------
@@ -187,18 +209,19 @@ spinner.bluetooth-icon {
 
 spinner.bluetooth-icon.paired {
     animation: none;
-    min-width: 18px;
+    min-width: 24px;
     background-image: -gtk-icontheme("indicator-bluetooth-paired-symbolic");
 }
 
 spinner.bluetooth-icon.disabled {
     animation: none;
+    min-width: 23px;
     background-image: -gtk-icontheme("indicator-bluetooth-disabled-symbolic");
 }
 
 spinner.night-light-icon {
     animation: none;
-    min-width: 20px;
+    min-width: 18px;
     min-height: 24px;
     opacity: 1;
     background-image: -gtk-icontheme("indicator-night-light-symbolic");
@@ -216,6 +239,8 @@ spinner.mic-icon {
     animation: none;
     min-width: 18px;
     min-height: 24px;
+    padding: 0;
+    margin-right: 4px;
     opacity: 1;
     background-image: -gtk-icontheme("indicator-microphone-symbolic");
     background-size: 23px 23px;

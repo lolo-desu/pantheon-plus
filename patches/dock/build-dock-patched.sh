@@ -15,6 +15,10 @@ set -euo pipefail
 #   - Right-click virtual workspace deletion (dock_workspace_right_click_delete=true): right-clicking
 #     a virtual workspace item on the Dock moves all its non-sticky windows (including hidden ones)
 #     to an adjacent workspace and lets Gala/Mutter dynamic workspaces remove the emptied workspace
+#   - Hover micro-zoom animation (dock_hover_zoom=true): continuous pointer-driven raised-cosine
+#     wave (1.16x peak, -4px upward lift from bottom-center pivot, C1 outward anti-crowding
+#     breathing, 0.92x/+1.5px tactile keycap press) with critically-damped springs on native
+#     Gdk.FrameClock (200Hz GPU-composited Gtk.Snapshot transform, 0% idle CPU auto-stop)
 #
 # Installed to /usr/local/bin/io.elementary.dock (ahead of /usr/bin in Gala's PATH), so it
 # survives package upgrades without touching system /usr/bin/io.elementary.dock.
@@ -26,6 +30,7 @@ source "${REPO_ROOT}/lib/distro.sh"
 
 PATCH_TRAY_WAKE="${SCRIPT_DIR}/pantheon-dock-tray-wake-and-shift-new-instance.patch"
 PATCH_WS_DELETE="${SCRIPT_DIR}/pantheon-dock-workspace-right-click-delete.patch"
+PATCH_HOVER_ZOOM="${SCRIPT_DIR}/pantheon-dock-hover-micro-zoom.patch"
 
 TAG="${UPSTREAM_TAG:-${DOCK_TAG:-}}"
 while [[ $# -gt 0 ]]; do
@@ -63,6 +68,7 @@ git clone --filter=blob:none --branch "$TAG" https://github.com/elementary/dock.
 echo "==> Applying pantheon-plus Dock patches..."
 git -C "$WORKDIR/src" apply "$PATCH_TRAY_WAKE"
 git -C "$WORKDIR/src" apply "$PATCH_WS_DELETE"
+git -C "$WORKDIR/src" apply "$PATCH_HOVER_ZOOM"
 
 meson setup "$WORKDIR/build" "$WORKDIR/src" \
     --prefix=/usr \

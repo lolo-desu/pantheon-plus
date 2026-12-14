@@ -257,6 +257,7 @@ namespace Tray {
         private bool is_ready = false;
         private bool active = false;
         private uint64 generation = 0;
+        public bool is_system_im_slot { get; private set; default = false; }
         public int64 cooldown_until { get; private set; default = 0; }
 
         // Cached SNI properties
@@ -271,6 +272,7 @@ namespace Tray {
         private string x_ayatana_label = "";
         private string tooltip_title = "";
         private string tooltip_body = "";
+        private string process_hint = "";
         private bool item_is_menu = false;
         private bool has_item_is_menu_prop = false;
 
@@ -281,12 +283,40 @@ namespace Tray {
             DBusConnection connection,
             string bus_name,
             string object_path,
-            string code_name
+            string code_name,
+            bool is_system_im_slot = false
         ) {
             Object (code_name: code_name);
             this.connection = connection;
             this.bus_name = bus_name;
             this.object_path = object_path;
+            this.is_system_im_slot = is_system_im_slot;
+        }
+
+        internal static bool is_input_method_sni (
+            string id,
+            string title,
+            string icon_name,
+            string category
+        ) {
+            string lid = id.down ();
+            string licon = icon_name.down ();
+            string ltitle = title.down ();
+
+            if (lid == "fcitx" || lid.contains ("fcitx") || lid.contains ("rime") ||
+                lid == "ibus" || lid.has_prefix ("ibus-") || lid.contains ("ibus-ui") ||
+                lid.contains ("input-method") || lid.contains ("kimpanel")) {
+                return true;
+            }
+            if (licon.contains ("fcitx") || licon.contains ("rime") || licon.has_prefix ("ibus-")) {
+                return true;
+            }
+            if (category == "SystemServices" &&
+                (ltitle.contains ("fcitx") || ltitle.contains ("rime") ||
+                 ltitle.contains ("输入法") || ltitle.contains ("键盘 -"))) {
+                return true;
+            }
+            return false;
         }
 
         construct {
@@ -320,10 +350,15 @@ namespace Tray {
             x_ayatana_label = "";
             tooltip_title = "";
             tooltip_body = "";
+            process_hint = "";
             item_is_menu = false;
             has_item_is_menu_prop = false;
             icon_pixmaps.clear ();
             attention_pixmaps.clear ();
+
+            if (display_box != null) {
+                display_box.remove_css_class ("tray-symbolic");
+            }
 
             if (menu_view != null) {
                 menu_view.rebind (bus_name);
@@ -339,7 +374,60 @@ namespace Tray {
                 on_sni_signal
             );
 
+            fetch_process_hint (generation);
             refresh_properties ();
+        }
+
+        private void fetch_process_hint (uint64 gen) {
+            if (!active || bus_name == "") {
+                return;
+            }
+            connection.call.begin (
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "GetConnectionUnixProcessID",
+                new Variant ("(s)", bus_name),
+                new VariantType ("(u)"),
+                DBusCallFlags.NONE,
+                1500,
+                null,
+                (obj, res) => {
+                    if (!active || gen != generation) {
+                        return;
+                    }
+                    try {
+                        var reply = connection.call.end (res);
+                        uint32 pid = reply.get_child_value (0).get_uint32 ();
+                        if (pid == 0) {
+                            return;
+                        }
+                        var sb = new StringBuilder ();
+                        string comm = "";
+                        if (FileUtils.get_contents ("/proc/%u/comm".printf (pid), out comm)) {
+                            sb.append (comm.strip ().down ());
+                        }
+                        try {
+                            string exe = FileUtils.read_link ("/proc/%u/exe".printf (pid));
+                            if (exe != "") {
+                                if (sb.len > 0) {
+                                    sb.append_c (' ');
+                                }
+                                sb.append (exe.down ());
+                            }
+                        } catch (FileError fe) {
+                            // optional
+                        }
+                        string hint = sb.str.strip ();
+                        if (hint != "" && hint != process_hint) {
+                            process_hint = hint;
+                            update_icon ();
+                        }
+                    } catch (Error e) {
+                        // optional
+                    }
+                }
+            );
         }
 
         public void start () {
@@ -379,6 +467,13 @@ namespace Tray {
                     valign = Gtk.Align.CENTER,
                     halign = Gtk.Align.CENTER
                 };
+                display_box.add_css_class ("tray-item");
+                if (is_system_im_slot) {
+                    display_box.add_css_class ("tray-im-item");
+                    display_box.add_css_class ("tray-system-im");
+                } else {
+                    display_box.add_css_class ("tray-app-item");
+                }
 
                 icon_image = new Gtk.Image () {
                     pixel_size = ICON_PIXEL_SIZE,
@@ -1254,6 +1349,96 @@ namespace Tray {
             display_box.tooltip_text = tip != "" ? tip : null;
         }
 
+        private static bool matches_token (string text, string token) {
+            if (text == "" || token == "") {
+                return false;
+            }
+            if (text == token) {
+                return true;
+            }
+            int idx = 0;
+            int tlen = token.length;
+            int len = text.length;
+            while (idx <= len - tlen) {
+                int pos = text.index_of (token, idx);
+                if (pos < 0) {
+                    return false;
+                }
+                bool left_ok = (pos == 0) || !text[pos - 1].isalnum ();
+                int end = pos + tlen;
+                bool right_ok = (end == len) || !text[end].isalnum ();
+                if (left_ok && right_ok) {
+                    return true;
+                }
+                idx = pos + 1;
+            }
+            return false;
+        }
+
+        private string? resolve_symbolic_tray_override () {
+            string lid = item_id.down ();
+            string ltitle = item_title.down ();
+            string ltip = tooltip_title.down ();
+            string licon = icon_name.down ();
+            string lpath = object_path.down ();
+            string lproc = process_hint;
+
+            // 1. Antigravity (反重力)
+            if (lid.contains ("antigravity") || ltitle.contains ("antigravity") ||
+                ltip.contains ("antigravity") || licon.contains ("antigravity") ||
+                lpath.contains ("antigravity") || lproc.contains ("antigravity") ||
+                ltitle.contains ("反重力") || ltip.contains ("反重力")) {
+                return "antigravity-tray-symbolic";
+            }
+
+            // 2. Feishu / Lark (飞书)
+            if (lid.contains ("feishu") || ltitle.contains ("feishu") ||
+                ltip.contains ("feishu") || licon.contains ("feishu") ||
+                lpath.contains ("feishu") || lproc.contains ("feishu") ||
+                ltitle.contains ("飞书") || ltip.contains ("飞书") ||
+                lid.contains ("larksuite") || lproc.contains ("bytedance/lark") ||
+                matches_token (lid, "lark") || matches_token (ltitle, "lark") ||
+                matches_token (ltip, "lark") || matches_token (licon, "lark")) {
+                return "feishu-tray-symbolic";
+            }
+
+            // 3. Discord (including Vesktop / ArmCord / WebCord)
+            if (lid.contains ("discord") || ltitle.contains ("discord") ||
+                ltip.contains ("discord") || licon.contains ("discord") ||
+                lpath.contains ("discord") || lproc.contains ("discord") ||
+                lid.contains ("vesktop") || lproc.contains ("vesktop") ||
+                lid.contains ("armcord") || lproc.contains ("armcord") ||
+                lid.contains ("webcord") || lproc.contains ("webcord")) {
+                bool unread = (item_status == "NeedsAttention") ||
+                    licon.contains ("unread") || licon.contains ("mention") ||
+                    licon.contains ("badge") || licon.contains ("alert") ||
+                    licon.contains ("notify");
+                return unread ? "discord-tray-unread-symbolic" : "discord-tray-symbolic";
+            }
+
+            // 4. WeChat (微信)
+            if (lid.contains ("wechat") || lid.contains ("weixin") ||
+                ltitle.contains ("wechat") || ltitle.contains ("weixin") ||
+                ltip.contains ("wechat") || ltip.contains ("weixin") ||
+                licon.contains ("wechat") || licon.contains ("weixin") ||
+                lpath.contains ("wechat") || lproc.contains ("wechat") ||
+                ltitle.contains ("微信") || ltip.contains ("微信")) {
+                return "wechat-tray-symbolic";
+            }
+
+            // 5. QQ (LinuxQQ / Tencent QQ)
+            if (lid.contains ("linuxqq") || lid.contains ("tencent-qq") || lid.contains ("com.qq.qq") ||
+                lproc.contains ("linuxqq") || lproc.contains ("/qq/qq") || lproc.contains ("/opt/qq/") ||
+                licon.contains ("linuxqq") || licon.contains ("tencent-qq") ||
+                matches_token (lid, "qq") || matches_token (ltitle, "qq") ||
+                matches_token (ltip, "qq") || matches_token (licon, "qq") ||
+                lid.has_prefix ("qq_") || lid.has_prefix ("qq-") || lid.has_prefix ("qq1")) {
+                return "qq-tray-symbolic";
+            }
+
+            return null;
+        }
+
         private void update_icon () {
             if (icon_image == null) {
                 return;
@@ -1264,6 +1449,25 @@ namespace Tray {
                 scale = 1;
             }
             int target_px = ICON_PIXEL_SIZE * scale;
+
+            // Unified monochrome white symbolic override for Antigravity, Feishu, Discord, WeChat, QQ
+            string? symbolic_override = resolve_symbolic_tray_override ();
+            if (symbolic_override != null) {
+                if (UserIconTheme.get_default ().apply_to_image (icon_image, symbolic_override, ICON_PIXEL_SIZE, scale, false, true)) {
+                    if (display_box != null) {
+                        display_box.add_css_class ("tray-symbolic");
+                    }
+                    return;
+                }
+            }
+
+            if (display_box != null) {
+                if (is_system_im_slot) {
+                    display_box.add_css_class ("tray-symbolic");
+                } else {
+                    display_box.remove_css_class ("tray-symbolic");
+                }
+            }
 
             if (item_status == "NeedsAttention") {
                 if (try_apply_icon (attention_icon_name, attention_pixmaps, target_px, scale)) {

@@ -71,10 +71,21 @@ namespace Tray {
         }
     }
 
+    private class PendingProbe : Object {
+        public string bus_name { get; construct; }
+        public string sender { get; construct; }
+        public bool cancelled { get; set; default = false; }
+
+        public PendingProbe (string bus_name, string sender) {
+            Object (bus_name: bus_name, sender: sender);
+        }
+    }
+
     public class Watcher : Object {
         private const string WATCHER_BUS_NAME = "org.kde.StatusNotifierWatcher";
         private const string WATCHER_OBJECT_PATH = "/StatusNotifierWatcher";
         private const string WATCHER_INTERFACE = "org.kde.StatusNotifierWatcher";
+        private const string SNI_INTERFACE = "org.kde.StatusNotifierItem";
 
         private DBusConnection? connection = null;
         private WatcherDBusObject? dbus_object = null;
@@ -85,16 +96,21 @@ namespace Tray {
         private uint remote_reg_sub_id = 0;
         private uint remote_unreg_sub_id = 0;
         private bool owns_watcher = false;
-        private uint item_counter = 0;
+        private uint app_item_counter = 0;
+        private uint im_item_counter = 0;
 
         private Gee.HashMap<string, RegisteredItem> items;
-        private Gee.ArrayList<ItemIndicator> free_slots;
+        private Gee.HashMap<string, PendingProbe> pending_probes;
+        private Gee.ArrayList<ItemIndicator> free_app_slots;
+        private Gee.ArrayList<ItemIndicator> free_im_slots;
         private Gee.HashSet<string> hosts;
         private string host_bus_name;
 
         public Watcher () {
             items = new Gee.HashMap<string, RegisteredItem> ();
-            free_slots = new Gee.ArrayList<ItemIndicator> ();
+            pending_probes = new Gee.HashMap<string, PendingProbe> ();
+            free_app_slots = new Gee.ArrayList<ItemIndicator> ();
+            free_im_slots = new Gee.ArrayList<ItemIndicator> ();
             hosts = new Gee.HashSet<string> ();
             host_bus_name = "org.kde.StatusNotifierHost-%d".printf ((int) Posix.getpid ());
         }
@@ -312,6 +328,18 @@ namespace Tray {
 
             hosts.remove (name);
 
+            var probes_to_cancel = new Gee.ArrayList<string> ();
+            foreach (var entry in pending_probes.entries) {
+                var p = entry.value;
+                if (p.bus_name == name || (p.sender != "" && p.sender == name)) {
+                    p.cancelled = true;
+                    probes_to_cancel.add (entry.key);
+                }
+            }
+            foreach (var key in probes_to_cancel) {
+                pending_probes.unset (key);
+            }
+
             var to_remove = new Gee.ArrayList<string> ();
             foreach (var entry in items.entries) {
                 var item = entry.value;
@@ -360,8 +388,85 @@ namespace Tray {
                 items[canonical_id].indicator.refresh_properties ();
                 return;
             }
+            if (pending_probes.has_key (canonical_id)) {
+                return;
+            }
 
-            ItemIndicator indicator = acquire_slot (bus_name, object_path);
+            var probe = new PendingProbe (bus_name, sender);
+            pending_probes[canonical_id] = probe;
+            probe_and_attach_item.begin (canonical_id, bus_name, object_path, sender, probe);
+        }
+
+        private async void probe_and_attach_item (
+            string canonical_id,
+            string bus_name,
+            string object_path,
+            string sender,
+            PendingProbe probe
+        ) {
+            if (connection == null || probe.cancelled) {
+                pending_probes.unset (canonical_id);
+                return;
+            }
+
+            string id = "";
+            string title = "";
+            string icon_name = "";
+            string category = "";
+
+            try {
+                var reply = yield connection.call (
+                    bus_name,
+                    object_path,
+                    "org.freedesktop.DBus.Properties",
+                    "GetAll",
+                    new Variant ("(s)", SNI_INTERFACE),
+                    new VariantType ("(a{sv})"),
+                    DBusCallFlags.NONE,
+                    2000,
+                    null
+                );
+                var dict = reply.get_child_value (0);
+                var iter = dict.iterator ();
+                string? key = null;
+                Variant? val = null;
+                while (iter.next ("{sv}", &key, &val)) {
+                    if (key == null || val == null || !val.is_of_type (VariantType.STRING)) {
+                        continue;
+                    }
+                    switch (key) {
+                        case "Id":
+                            id = val.get_string ();
+                            break;
+                        case "Title":
+                            title = val.get_string ();
+                            break;
+                        case "IconName":
+                            icon_name = val.get_string ();
+                            break;
+                        case "Category":
+                            category = val.get_string ();
+                            break;
+                    }
+                }
+            } catch (Error e) {
+                if (e is DBusError.SERVICE_UNKNOWN || e is DBusError.NAME_HAS_NO_OWNER || e is DBusError.UNKNOWN_OBJECT) {
+                    pending_probes.unset (canonical_id);
+                    return;
+                }
+                // Fallback to individual Get for Id / Category / IconName
+                id = yield probe_single_string_prop (bus_name, object_path, "Id");
+                category = yield probe_single_string_prop (bus_name, object_path, "Category");
+                icon_name = yield probe_single_string_prop (bus_name, object_path, "IconName");
+            }
+
+            pending_probes.unset (canonical_id);
+            if (probe.cancelled || items.has_key (canonical_id)) {
+                return;
+            }
+
+            bool is_system_im = ItemIndicator.is_input_method_sni (id, title, icon_name, category);
+            ItemIndicator indicator = acquire_slot (bus_name, object_path, is_system_im);
             string manager_key = "wingpanel-tray://slot/%s".printf (indicator.code_name);
 
             var reg = new RegisteredItem (
@@ -381,20 +486,56 @@ namespace Tray {
             }
         }
 
-        private ItemIndicator acquire_slot (string bus_name, string object_path) {
+        private async string probe_single_string_prop (string bus_name, string object_path, string prop_name) {
+            if (connection == null) {
+                return "";
+            }
+            try {
+                var reply = yield connection.call (
+                    bus_name,
+                    object_path,
+                    "org.freedesktop.DBus.Properties",
+                    "Get",
+                    new Variant ("(ss)", SNI_INTERFACE, prop_name),
+                    new VariantType ("(v)"),
+                    DBusCallFlags.NONE,
+                    1500,
+                    null
+                );
+                var inner = reply.get_child_value (0).get_variant ();
+                if (inner.is_of_type (VariantType.STRING)) {
+                    return inner.get_string ();
+                }
+            } catch (Error e) {
+                // optional property
+            }
+            return "";
+        }
+
+        private ItemIndicator acquire_slot (string bus_name, string object_path, bool is_system_im) {
+            var pool = is_system_im ? free_im_slots : free_app_slots;
             int64 now = get_monotonic_time ();
-            for (int i = 0; i < free_slots.size; i++) {
-                var slot = free_slots[i];
+            for (int i = 0; i < pool.size; i++) {
+                var slot = pool[i];
                 if (now >= slot.cooldown_until) {
-                    free_slots.remove_at (i);
+                    pool.remove_at (i);
                     return slot;
                 }
             }
 
-            item_counter++;
-            string code_name = "ayatana-tray-%u".printf (item_counter);
+            string code_name;
+            if (is_system_im) {
+                im_item_counter++;
+                // Non-"ayatana-" code_name places input-method indicators in Wingpanel's
+                // system-indicators order (weight 1 > xxx-ayatana weight 0), pinning Fcitx5/Rime
+                // strictly to the right-hand system side right next to Sound/Network/Bluetooth.
+                code_name = "system-im-%u".printf (im_item_counter);
+            } else {
+                app_item_counter++;
+                code_name = "ayatana-tray-%u".printf (app_item_counter);
+            }
             string manager_key = "wingpanel-tray://slot/%s".printf (code_name);
-            var indicator = new ItemIndicator (connection, bus_name, object_path, code_name);
+            var indicator = new ItemIndicator (connection, bus_name, object_path, code_name, is_system_im);
 
             indicator.ready.connect (() => {
                 if (!indicator.registered_in_wingpanel) {
@@ -420,6 +561,10 @@ namespace Tray {
         }
 
         private void remove_item_by_id (string canonical_id) {
+            if (pending_probes.has_key (canonical_id)) {
+                pending_probes[canonical_id].cancelled = true;
+                pending_probes.unset (canonical_id);
+            }
             if (!items.has_key (canonical_id)) {
                 return;
             }
@@ -429,10 +574,14 @@ namespace Tray {
 
             // Detach & hide via visible=false (avoids upstream Wingpanel 8.0.4
             // IndicatorBar.remove_indicator Gee.ArrayList concurrent-modification abort)
-            // and return the slot to the pool for zero-leak reuse.
+            // and return the slot to its matching pool for zero-leak reuse.
             reg.indicator.detach ();
             if (reg.indicator.registered_in_wingpanel) {
-                free_slots.add (reg.indicator);
+                if (reg.indicator.is_system_im_slot) {
+                    free_im_slots.add (reg.indicator);
+                } else {
+                    free_app_slots.add (reg.indicator);
+                }
             }
 
             if (owns_watcher && dbus_object != null) {

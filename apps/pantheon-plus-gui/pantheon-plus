@@ -76,6 +76,19 @@ IDLE_DELAY_OPTIONS: list[tuple[int, str]] = [
     (1800, "30 分钟"),
 ]
 
+CAFFEINE_DURATION_OPTIONS: list[tuple[int, str]] = [
+    (0, "一直开启（手动关闭）"),
+    (30, "30 分钟"),
+    (60, "1 小时"),
+    (120, "2 小时"),
+    (240, "4 小时"),
+]
+
+CAFFEINE_MODE_OPTIONS: list[tuple[str, str]] = [
+    ("idle-sleep", "防止熄屏与休眠"),
+    ("sleep-only", "仅防止自动休眠"),
+]
+
 CLOCK_FORMAT_OPTIONS: list[tuple[str, str]] = [
     ("12h", "12 小时制（凌晨 / 下午）"),
     ("24h", "24 小时制"),
@@ -570,6 +583,74 @@ def get_clip_history_stats() -> tuple[int, int]:
         return (len(items), pinned)
     except Exception:
         return (0, 0)
+
+
+def resolve_caffeine_bin() -> str:
+    for candidate in (
+        HOME / ".local" / "bin" / "pantheon-caffeine",
+        Path(__file__).resolve().parent / "pantheon-caffeine",
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return "pantheon-caffeine"
+
+
+def format_caffeine_remaining(remaining_seconds: int | None) -> str:
+    if remaining_seconds is None:
+        return "持续生效"
+    if remaining_seconds <= 0:
+        return "即将结束"
+    if remaining_seconds < 60:
+        return "剩余不足 1 分钟"
+    mins = (remaining_seconds + 59) // 60
+    if mins < 60:
+        return f"剩余 {mins} 分钟"
+    hours, rem_mins = divmod(mins, 60)
+    if rem_mins == 0:
+        return f"剩余 {hours} 小时"
+    return f"剩余 {hours} 小时 {rem_mins} 分钟"
+
+
+def get_caffeine_status() -> dict[str, Any]:
+    default: dict[str, Any] = {
+        "active": False,
+        "mode": "idle-sleep",
+        "duration_minutes": 0,
+        "started_at": None,
+        "expires_at": None,
+        "remaining_seconds": None,
+        "pid": None,
+        "inhibitors": {"session_manager": False, "screensaver": False, "login1": False},
+        "verified": {"process_alive": False, "login1_listed": False, "session_inhibited": False},
+        "quick_settings_active": False,
+    }
+    try:
+        proc = subprocess.run(
+            [resolve_caffeine_bin(), "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            data = json.loads(proc.stdout)
+            if isinstance(data, dict):
+                default.update(data)
+    except Exception:
+        pass
+    return default
+
+
+def set_caffeine_state(enabled: bool, minutes: int = 0, mode: str = "idle-sleep") -> bool:
+    cmd = (
+        [resolve_caffeine_bin(), "on", "--minutes", str(max(0, int(minutes))), "--mode", mode]
+        if enabled
+        else [resolve_caffeine_bin(), "off"]
+    )
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=6.0)
+        return proc.returncode == 0
+    except Exception:
+        return False
 
 
 def read_quickphrase_disabled() -> bool:
@@ -1117,6 +1198,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._loading = False
         self._radius_debounce_id = 0
         self._toast_timeout_id = 0
+        self._caffeine_poll_id = 0
+        self._caffeine_busy = False
         self._gsettings_refs: list[Gio.Settings] = []
 
         # Track dynamic widgets updated on refresh
@@ -1124,6 +1207,9 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._gala_card: Gtk.ListBox | None = None
         self._wingpanel_card: Gtk.ListBox | None = None
         self._tools_card: Gtk.ListBox | None = None
+        self._overview_caffeine_status_box: Gtk.Box | None = None
+        self._overview_caffeine_desc_lbl: Gtk.Label | None = None
+        self._overview_caffeine_sw: Gtk.Switch | None = None
 
         self._kimpanel_status_box: Gtk.Box | None = None
         self._clip_desc_lbl: Gtk.Label | None = None
@@ -1145,6 +1231,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
 
         self._dock_wake_sw: Gtk.Switch | None = None
         self._dock_dot_sw: Gtk.Switch | None = None
+        self._dock_hover_zoom_sw: Gtk.Switch | None = None
         self._dock_ws_delete_sw: Gtk.Switch | None = None
         self._tray_click_sw: Gtk.Switch | None = None
         self._wp_popover_anim_sw: Gtk.Switch | None = None
@@ -1157,6 +1244,11 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._icon_theme_desc: Gtk.Label | None = None
         self._font_enhance_sw: Gtk.Switch | None = None
         self._font_enhance_desc: Gtk.Label | None = None
+        self._caffeine_sw: Gtk.Switch | None = None
+        self._caffeine_status_box: Gtk.Box | None = None
+        self._caffeine_desc_lbl: Gtk.Label | None = None
+        self._caffeine_duration_dd: Gtk.DropDown | None = None
+        self._caffeine_mode_dd: Gtk.DropDown | None = None
         self._idle_delay_dd: Gtk.DropDown | None = None
 
         self._apply_color_scheme()
@@ -1164,6 +1256,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._build_headerbar()
         self._build_body(initial_page)
         self._load_all_state()
+        self._caffeine_poll_id = GLib.timeout_add_seconds(15, self._on_caffeine_tick)
+        self.connect("close-request", self._on_window_close_request)
 
     # -- Theme Synchronization --
 
@@ -1178,8 +1272,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                     else Gtk.InterfaceColorScheme.LIGHT
                 )
                 settings.set_property("gtk-interface-color-scheme", scheme)
-            else:
-                settings.set_property("gtk-application-prefer-dark-theme", prefer_dark)
+            settings.set_property("gtk-application-prefer-dark-theme", prefer_dark)
 
         if prefer_dark:
             self.add_css_class("pplus-dark")
@@ -1546,6 +1639,23 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 )[0]
             )
 
+            # Caffeine compact status & quick toggle row
+            caff_ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            caff_ctrl.set_valign(Gtk.Align.CENTER)
+            self._overview_caffeine_status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            self._overview_caffeine_status_box.set_valign(Gtk.Align.CENTER)
+            self._overview_caffeine_sw = Gtk.Switch()
+            self._overview_caffeine_sw.set_valign(Gtk.Align.CENTER)
+            self._overview_caffeine_sw.connect("notify::active", self._on_caffeine_toggled)
+            caff_ctrl.append(self._overview_caffeine_status_box)
+            caff_ctrl.append(self._overview_caffeine_sw)
+            caff_row, self._overview_caffeine_desc_lbl = make_setting_row(
+                "咖啡因防休眠",
+                "pantheon-caffeine · 后台持久防熄屏与休眠守护进程",
+                caff_ctrl,
+            )
+            self._tools_card.append(caff_row)
+
         if self._overview_summary_lbl is not None:
             session_txt = "Wayland / Gala 会话运行中" if gala_pids else "未检测到 Gala 进程"
             self._overview_summary_lbl.set_label(
@@ -1711,6 +1821,16 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             )[0]
         )
 
+        self._dock_hover_zoom_sw = Gtk.Switch()
+        self._dock_hover_zoom_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(
+            make_setting_row(
+                "Dock 图标悬停微缩放",
+                "鼠标悬停在 Dock 应用图标上时启用平滑微幅放大动效",
+                self._dock_hover_zoom_sw,
+            )[0]
+        )
+
         self._dock_ws_delete_sw = Gtk.Switch()
         self._dock_ws_delete_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
         card_dock.append(
@@ -1768,7 +1888,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         )
 
         self._wp_popover_anim_sw = Gtk.Switch()
-        self._wp_popover_anim_sw.connect("notify::active", self._on_dock_tray_changed)
+        self._wp_popover_anim_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
         card_wp.append(
             make_setting_row(
                 "顶栏菜单悬停连贯切换动画",
@@ -1906,7 +2026,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
     def _build_appearance_page(self) -> Gtk.Box:
         page = self._make_page_container(
             "外观与电源",
-            "切换 Pantheon 8 拟物增强图标主题、全局中英文字体配置，以及桌面息屏策略。",
+            "切换 Pantheon 8 拟物增强图标主题、全局中英文字体配置，以及咖啡因防休眠与桌面息屏策略。",
         )
 
         page.append(make_label("图标与字体增强", css_classes=["pplus-section-title"]))
@@ -1932,7 +2052,50 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
 
         page.append(card_look)
 
-        page.append(make_label("电源与锁屏", css_classes=["pplus-section-title"]))
+        page.append(make_label("咖啡因（防熄屏与休眠）", css_classes=["pplus-section-title"]))
+        card_caffeine = make_card()
+
+        caff_ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        caff_ctrl.set_valign(Gtk.Align.CENTER)
+        self._caffeine_status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        self._caffeine_status_box.set_valign(Gtk.Align.CENTER)
+        self._caffeine_sw = Gtk.Switch()
+        self._caffeine_sw.set_valign(Gtk.Align.CENTER)
+        self._caffeine_sw.connect("notify::active", self._on_caffeine_toggled)
+        caff_ctrl.append(self._caffeine_status_box)
+        caff_ctrl.append(self._caffeine_sw)
+        caff_row, self._caffeine_desc_lbl = make_setting_row(
+            "启用咖啡因模式",
+            "关闭控制中心窗口后仍在后台持续保持防熄屏与防休眠状态",
+            caff_ctrl,
+        )
+        card_caffeine.append(caff_row)
+
+        caff_dur_model = Gtk.StringList.new([label for _, label in CAFFEINE_DURATION_OPTIONS])
+        self._caffeine_duration_dd = Gtk.DropDown(model=caff_dur_model)
+        self._caffeine_duration_dd.connect("notify::selected", self._on_caffeine_option_changed)
+        card_caffeine.append(
+            make_setting_row(
+                "持续时长",
+                "定时结束后自动释放抑制锁、恢复系统电源策略并发送桌面通知",
+                self._caffeine_duration_dd,
+            )[0]
+        )
+
+        caff_mode_model = Gtk.StringList.new([label for _, label in CAFFEINE_MODE_OPTIONS])
+        self._caffeine_mode_dd = Gtk.DropDown(model=caff_mode_model)
+        self._caffeine_mode_dd.connect("notify::selected", self._on_caffeine_option_changed)
+        card_caffeine.append(
+            make_setting_row(
+                "阻止范围",
+                "同时阻止空闲熄屏与系统挂起（idle:sleep），或仅阻止自动休眠（sleep）",
+                self._caffeine_mode_dd,
+            )[0]
+        )
+
+        page.append(card_caffeine)
+
+        page.append(make_label("电源与显示", css_classes=["pplus-section-title"]))
         card_power = make_card()
 
         idle_model = Gtk.StringList.new([label for _, label in IDLE_DELAY_OPTIONS])
@@ -2000,6 +2163,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._dock_wake_sw.set_active(parse_bool(pp.get("dock_tray_wake"), True))
             if self._dock_dot_sw:
                 self._dock_dot_sw.set_active(parse_bool(pp.get("dock_tray_dot"), True))
+            if self._dock_hover_zoom_sw:
+                self._dock_hover_zoom_sw.set_active(parse_bool(pp.get("dock_hover_zoom"), True))
             if self._dock_ws_delete_sw:
                 self._dock_ws_delete_sw.set_active(parse_bool(pp.get("dock_workspace_right_click_delete"), True))
             if self._tray_click_sw:
@@ -2052,6 +2217,10 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                         best_diff = abs(sec - cur_idle)
                         best_idx = idx
                 self._idle_delay_dd.set_selected(best_idx)
+
+            # 8. Caffeine live status & saved preferences
+            caff_status = get_caffeine_status()
+            self._apply_caffeine_ui(caff_status, sync_selectors=True, saved_conf=pp)
         finally:
             self._loading = False
 
@@ -2179,6 +2348,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         if self._loading or not (
             self._dock_wake_sw
             and self._dock_dot_sw
+            and self._dock_hover_zoom_sw
             and self._dock_ws_delete_sw
             and self._tray_click_sw
             and self._wp_popover_anim_sw
@@ -2189,6 +2359,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             {
                 "dock_tray_wake": "true" if self._dock_wake_sw.get_active() else "false",
                 "dock_tray_dot": "true" if self._dock_dot_sw.get_active() else "false",
+                "dock_hover_zoom": "true" if self._dock_hover_zoom_sw.get_active() else "false",
                 "dock_workspace_right_click_delete": "true" if self._dock_ws_delete_sw.get_active() else "false",
                 "tray_left_click_activate": "true" if self._tray_click_sw.get_active() else "false",
                 "wingpanel_popover_animation": "true" if self._wp_popover_anim_sw.get_active() else "false",
@@ -2295,6 +2466,214 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             if s and gsettings_has_key("org.gnome.desktop.session", "idle-delay"):
                 s.set_uint("idle-delay", sec)
                 self._show_toast(f"无操作自动息屏已设为：{label}")
+
+    # -- Caffeine Controls & Live 15s Status Refresh --
+
+    @staticmethod
+    def _caffeine_duration_to_index(minutes: int) -> int:
+        for idx, (m, _) in enumerate(CAFFEINE_DURATION_OPTIONS):
+            if m == minutes:
+                return idx
+        return 0
+
+    @staticmethod
+    def _caffeine_mode_to_index(mode: str) -> int:
+        for idx, (m, _) in enumerate(CAFFEINE_MODE_OPTIONS):
+            if m == mode:
+                return idx
+        return 0
+
+    def _get_selected_caffeine_params(self) -> tuple[int, str, str, str]:
+        dur_idx = self._caffeine_duration_dd.get_selected() if self._caffeine_duration_dd else 0
+        if not (0 <= dur_idx < len(CAFFEINE_DURATION_OPTIONS)):
+            dur_idx = 0
+        dur_min, dur_label = CAFFEINE_DURATION_OPTIONS[dur_idx]
+
+        mode_idx = self._caffeine_mode_dd.get_selected() if self._caffeine_mode_dd else 0
+        if not (0 <= mode_idx < len(CAFFEINE_MODE_OPTIONS)):
+            mode_idx = 0
+        mode_val, mode_label = CAFFEINE_MODE_OPTIONS[mode_idx]
+        return dur_min, dur_label, mode_val, mode_label
+
+    def _save_caffeine_prefs(self, minutes: int, mode: str) -> None:
+        update_kv_file(
+            SETTINGS_CONF,
+            {
+                "caffeine_duration_minutes": str(max(0, int(minutes))),
+                "caffeine_mode": mode,
+            },
+            header_comment="# Pantheon Plus Dock & Panel settings",
+        )
+
+    def _apply_caffeine_ui(
+        self,
+        status: dict[str, Any],
+        *,
+        sync_selectors: bool = False,
+        saved_conf: dict[str, str] | None = None,
+    ) -> None:
+        active = bool(status.get("active", False))
+        mode = str(status.get("mode") or "idle-sleep")
+        rem_sec = status.get("remaining_seconds")
+        rem_text = format_caffeine_remaining(rem_sec if isinstance(rem_sec, int) else None)
+        qs_active = bool(status.get("quick_settings_active", False))
+        mode_cn = "防止熄屏与休眠" if mode == "idle-sleep" else "仅防止自动休眠"
+
+        prev_loading = self._loading
+        self._loading = True
+        try:
+            if self._caffeine_sw is not None:
+                self._caffeine_sw.set_active(active)
+            if self._overview_caffeine_sw is not None:
+                self._overview_caffeine_sw.set_active(active)
+
+            if sync_selectors:
+                if active:
+                    dur_val = int(status.get("duration_minutes") or 0)
+                    mode_val = mode
+                else:
+                    conf = saved_conf if saved_conf is not None else read_kv_file(SETTINGS_CONF)
+                    try:
+                        dur_val = int(conf.get("caffeine_duration_minutes", "0"))
+                    except ValueError:
+                        dur_val = 0
+                    mode_val = conf.get("caffeine_mode", "idle-sleep").strip()
+                if self._caffeine_duration_dd is not None:
+                    self._caffeine_duration_dd.set_selected(self._caffeine_duration_to_index(dur_val))
+                if self._caffeine_mode_dd is not None:
+                    self._caffeine_mode_dd.set_selected(self._caffeine_mode_to_index(mode_val))
+        finally:
+            self._loading = prev_loading
+
+        # Appearance page status pill & description
+        if self._caffeine_status_box is not None:
+            while (c := self._caffeine_status_box.get_first_child()) is not None:
+                self._caffeine_status_box.remove(c)
+            if active:
+                pill = make_status_pill("ok", f"已开启 · {rem_text}")
+            else:
+                pill = make_status_pill("off", "已关闭")
+            self._caffeine_status_box.append(pill)
+
+        if self._caffeine_desc_lbl is not None:
+            if active:
+                extra = " · 顶栏「阻止睡眠」同步生效中" if qs_active else ""
+                self._caffeine_desc_lbl.set_label(
+                    f"后台守护进程运行中（{mode_cn}），关闭窗口后仍持续生效{extra}"
+                )
+            else:
+                extra = " · 检测到顶栏快捷设置「阻止睡眠」处于开启状态" if qs_active else ""
+                self._caffeine_desc_lbl.set_label(
+                    f"关闭控制中心窗口后仍在后台持续保持防熄屏与防休眠状态{extra}"
+                )
+
+        # Overview page compact status pill & description
+        if self._overview_caffeine_status_box is not None:
+            while (c := self._overview_caffeine_status_box.get_first_child()) is not None:
+                self._overview_caffeine_status_box.remove(c)
+            if active:
+                ov_pill = make_status_pill("ok", "已开启")
+            else:
+                ov_pill = make_status_pill("off", "待命")
+            self._overview_caffeine_status_box.append(ov_pill)
+
+        if self._overview_caffeine_desc_lbl is not None:
+            if active:
+                self._overview_caffeine_desc_lbl.set_label(
+                    f"pantheon-caffeine · {mode_cn} · {rem_text}"
+                )
+            else:
+                self._overview_caffeine_desc_lbl.set_label(
+                    "pantheon-caffeine · 后台持久防熄屏与休眠守护进程"
+                )
+
+    def _set_caffeine_controls_sensitive(self, sensitive: bool) -> None:
+        for w in (
+            self._caffeine_sw,
+            self._overview_caffeine_sw,
+            self._caffeine_duration_dd,
+            self._caffeine_mode_dd,
+        ):
+            if w is not None:
+                w.set_sensitive(sensitive)
+
+    def _apply_caffeine_async(self, enabled: bool, *, toast_override: str | None = None) -> None:
+        if self._caffeine_busy:
+            return
+        self._caffeine_busy = True
+        dur_min, dur_label, mode_val, mode_label = self._get_selected_caffeine_params()
+        self._save_caffeine_prefs(dur_min, mode_val)
+        self._set_caffeine_controls_sensitive(False)
+
+        def _worker() -> None:
+            ok = set_caffeine_state(enabled, minutes=dur_min, mode=mode_val)
+            status = get_caffeine_status()
+
+            def _finish() -> bool:
+                self._caffeine_busy = False
+                self._set_caffeine_controls_sensitive(True)
+                self._apply_caffeine_ui(status, sync_selectors=False)
+                if toast_override and ok:
+                    self._show_toast(toast_override)
+                elif ok and enabled:
+                    self._show_toast(f"咖啡因已开启：{mode_label} · {dur_label}")
+                elif ok and not enabled:
+                    self._show_toast("咖啡因模式已关闭，系统已恢复默认电源策略")
+                else:
+                    self._show_toast("切换咖啡因状态失败，请检查 pantheon-caffeine")
+                return GLib.SOURCE_REMOVE
+
+            GLib.idle_add(_finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_caffeine_toggled(self, sw: Gtk.Switch, _pspec: Any) -> None:
+        if self._loading or self._caffeine_busy:
+            return
+        self._apply_caffeine_async(sw.get_active())
+
+    def _on_caffeine_option_changed(self, _dd: Gtk.DropDown, _pspec: Any) -> None:
+        if self._loading or self._caffeine_busy:
+            return
+        dur_min, dur_label, mode_val, mode_label = self._get_selected_caffeine_params()
+        self._save_caffeine_prefs(dur_min, mode_val)
+        if self._caffeine_sw is not None and self._caffeine_sw.get_active():
+            # Live-update active inhibitor immediately without toggling off
+            self._apply_caffeine_async(
+                True,
+                toast_override=f"咖啡因已实时更新：{mode_label} · {dur_label}",
+            )
+        else:
+            self._show_toast(f"咖啡因默认策略已保存：{mode_label} · {dur_label}")
+
+    def _on_caffeine_tick(self) -> bool:
+        if self._caffeine_busy:
+            return GLib.SOURCE_CONTINUE
+
+        def _worker() -> None:
+            status = get_caffeine_status()
+
+            def _finish() -> bool:
+                if not self._caffeine_busy:
+                    self._apply_caffeine_ui(status, sync_selectors=False)
+                return GLib.SOURCE_REMOVE
+
+            GLib.idle_add(_finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return GLib.SOURCE_CONTINUE
+
+    def _on_window_close_request(self, _win: Gtk.Window) -> bool:
+        if self._caffeine_poll_id:
+            GLib.source_remove(self._caffeine_poll_id)
+            self._caffeine_poll_id = 0
+        if self._toast_timeout_id:
+            GLib.source_remove(self._toast_timeout_id)
+            self._toast_timeout_id = 0
+        if self._radius_debounce_id:
+            GLib.source_remove(self._radius_debounce_id)
+            self._radius_debounce_id = 0
+        return False
 
 
 # ---------------------------------------------------------------------------

@@ -175,6 +175,7 @@ install_apps() {
     echo "==> [apps] Installing pantheon-plus GUI, pantheon-clip, pantheon-snip, pantheon-pin, and Satty config..."
     run mkdir -p "$BIN_DIR" "$SYSTEMD_USER_DIR" "${XDG_CONFIG_HOME}/satty" "${XDG_DATA_HOME}/applications" "${XDG_DATA_HOME}/icons/hicolor/scalable/apps"
     run install -m 755 "${REPO_ROOT}/apps/pantheon-plus-gui/pantheon-plus" "${BIN_DIR}/pantheon-plus"
+    run install -m 755 "${REPO_ROOT}/apps/pantheon-plus-gui/pantheon-caffeine" "${BIN_DIR}/pantheon-caffeine"
     run install -m 644 "${REPO_ROOT}/apps/pantheon-plus-gui/pantheon-plus.desktop" "${XDG_DATA_HOME}/applications/pantheon-plus.desktop"
     run install -m 644 "${REPO_ROOT}/theme/icons/elementary-pantheon-milo/apps/scalable/pantheon-plus.svg" "${XDG_DATA_HOME}/icons/hicolor/scalable/apps/pantheon-plus.svg"
     run install -m 755 "${REPO_ROOT}/apps/pantheon-clip/pantheon-clip-daemon" "${BIN_DIR}/pantheon-clip-daemon"
@@ -244,6 +245,7 @@ install_patches() {
     run "${REPO_ROOT}/patches/dock/build-dock-patched.sh"
     run "${REPO_ROOT}/patches/wingpanel/build-wingpanel-patched.sh"
     run "${REPO_ROOT}/patches/wingpanel/build-wingpanel-interface-patched.sh"
+    run "${REPO_ROOT}/patches/wingpanel-sound/build-and-install.sh"
     run "${REPO_ROOT}/patches/notifications/build-pantheon-notifications.sh"
     run "${REPO_ROOT}/patches/portal-no-flash/build-no-flash-portal.sh"
 }

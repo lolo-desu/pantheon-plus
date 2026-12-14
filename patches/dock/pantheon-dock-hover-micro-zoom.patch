@@ -1,0 +1,662 @@
+diff --git a/src/BaseItem.vala b/src/BaseItem.vala
+index 2fbebb3..2c82ab2 100644
+--- a/src/BaseItem.vala
++++ b/src/BaseItem.vala
+@@ -41,6 +41,7 @@ public class Dock.BaseItem : Gtk.Box {
+             _moving = value;
+ 
+             if (value) {
++                reset_zoom_state ();
+                 bin.width_request = bin.get_width ();
+                 bin.height_request = bin.get_height ();
+             } else {
+@@ -49,6 +50,7 @@ public class Dock.BaseItem : Gtk.Box {
+             }
+ 
+             overlay.visible = !value;
++            ItemManager.get_default ().wake_zoom_animation ();
+         }
+     }
+ 
+@@ -57,8 +59,19 @@ public class Dock.BaseItem : Gtk.Box {
+     protected Gtk.Overlay overlay;
+     protected Gtk.GestureClick gesture_click;
+ 
++    private ZoomBin zoom_bin;
+     protected Granite.Bin bin { get; private set; }
+ 
++    internal double zoom_scale = 1.0;
++    internal double zoom_scale_vel = 0.0;
++    internal double zoom_tx = 0.0;
++    internal double zoom_tx_vel = 0.0;
++    internal double zoom_ty = 0.0;
++    internal double zoom_ty_vel = 0.0;
++    internal double zoom_press = 0.0;
++    internal double zoom_press_vel = 0.0;
++    internal bool zoom_pressed = false;
++
+     private Adw.TimedAnimation fade;
+     private Adw.TimedAnimation reveal;
+     private Adw.TimedAnimation timed_animation;
+@@ -76,12 +89,15 @@ public class Dock.BaseItem : Gtk.Box {
+     construct {
+         orientation = VERTICAL;
+ 
+-        overlay = new Gtk.Overlay ();
++        overlay = new Gtk.Overlay () {
++            overflow = VISIBLE
++        };
+ 
+         // We need the bin because we need the animation to run even if the overlay is not visible
+-        bin = new Granite.Bin () {
++        zoom_bin = new ZoomBin () {
+             child = overlay
+         };
++        bin = zoom_bin;
+ 
+         append (bin);
+         append (new BottomMargin ());
+@@ -155,6 +171,8 @@ public class Dock.BaseItem : Gtk.Box {
+             wait_and_show_tooltip (100);
+         });
+         motion_controller.leave.connect (() => {
++            set_zoom_pressed (false);
++
+             if (open_tooltip_timeout_id > 0) {
+                 GLib.Source.remove (open_tooltip_timeout_id);
+                 open_tooltip_timeout_id = 0;
+@@ -168,8 +186,35 @@ public class Dock.BaseItem : Gtk.Box {
+         add_controller (motion_controller);
+ 
+         gesture_click = new Gtk.GestureClick ();
++        gesture_click.pressed.connect (() => {
++            if (!moving &&
++                TrayBridge.get_default ().dock_hover_zoom &&
++                gesture_click.get_current_button () == Gdk.BUTTON_PRIMARY) {
++                set_zoom_pressed (true);
++            } else {
++                set_zoom_pressed (false);
++                ItemManager.get_default ().wake_zoom_animation ();
++            }
++        });
++        gesture_click.released.connect (() => {
++            set_zoom_pressed (false);
++            if (gesture_click.get_current_button () != Gdk.BUTTON_PRIMARY) {
++                ItemManager.get_default ().wake_zoom_animation ();
++            }
++        });
++        gesture_click.cancel.connect (() => {
++            set_zoom_pressed (false);
++        });
++        gesture_click.stopped.connect (() => {
++            set_zoom_pressed (false);
++        });
+         add_controller (gesture_click);
+ 
++        unmap.connect (() => {
++            reset_zoom_state ();
++            ItemManager.get_default ().wake_zoom_animation ();
++        });
++
+         if (group == NONE) {
+             return;
+         }
+@@ -207,6 +252,11 @@ public class Dock.BaseItem : Gtk.Box {
+     }
+ 
+     public void set_revealed (bool revealed) {
++        if (!revealed) {
++            set_zoom_pressed (false);
++            ItemManager.get_default ().wake_zoom_animation ();
++        }
++
+         fade.skip ();
+         reveal.skip ();
+ 
+@@ -258,6 +308,7 @@ public class Dock.BaseItem : Gtk.Box {
+      * If the icon group isn't needed anymore call this otherwise it won't be freed.
+      */
+     public virtual void cleanup () {
++        reset_zoom_state ();
+         fade = null;
+         reveal = null;
+         timed_animation = null;
+@@ -345,9 +396,116 @@ public class Dock.BaseItem : Gtk.Box {
+         }
+     }
+ 
++    public bool has_open_popover_menu () {
++        return popover_menu != null && popover_menu.visible;
++    }
++
++    internal void set_zoom_pressed (bool pressed) {
++        if (zoom_pressed == pressed) {
++            return;
++        }
++
++        zoom_pressed = pressed;
++        ItemManager.get_default ().wake_zoom_animation ();
++    }
++
++    internal void apply_zoom_transform (double scale, double tx, double ty) {
++        if (zoom_bin != null) {
++            zoom_bin.set_zoom_transform (scale, tx, ty);
++        }
++    }
++
++    internal void reset_zoom_state () {
++        zoom_pressed = false;
++        zoom_press = 0.0;
++        zoom_press_vel = 0.0;
++        zoom_scale = 1.0;
++        zoom_scale_vel = 0.0;
++        zoom_tx = 0.0;
++        zoom_tx_vel = 0.0;
++        zoom_ty = 0.0;
++        zoom_ty_vel = 0.0;
++
++        if (zoom_bin != null) {
++            zoom_bin.reset_zoom_transform ();
++        }
++    }
++
+     private class PopoverTooltip : Gtk.Popover {
+         class construct {
+             set_css_name ("tooltip");
+         }
+     }
+ }
++
++/**
++ * Lightweight GPU-composited transform wrapper for Dock items.
++ * Transforms only at snapshot() time (zero CSS churn, zero relayout, rock-solid hit-testing)
++ * around the exact bottom-center pivot so icons grow cleanly upward off the dock shelf.
++ */
++public class Dock.ZoomBin : Granite.Bin {
++    public double zoom_scale { get; private set; default = 1.0; }
++    public double zoom_tx { get; private set; default = 0.0; }
++    public double zoom_ty { get; private set; default = 0.0; }
++
++    construct {
++        overflow = Gtk.Overflow.VISIBLE;
++    }
++
++    public bool set_zoom_transform (double scale, double tx, double ty) {
++        bool changed =
++            Math.fabs (scale - zoom_scale) > 1e-5 ||
++            Math.fabs (tx - zoom_tx) > 1e-4 ||
++            Math.fabs (ty - zoom_ty) > 1e-4;
++
++        if (!changed) {
++            return false;
++        }
++
++        zoom_scale = scale;
++        zoom_tx = tx;
++        zoom_ty = ty;
++        queue_draw ();
++        return true;
++    }
++
++    public void reset_zoom_transform () {
++        set_zoom_transform (1.0, 0.0, 0.0);
++    }
++
++    public override void snapshot (Gtk.Snapshot snapshot) {
++        if (child == null) {
++            return;
++        }
++
++        if (Math.fabs (zoom_scale - 1.0) <= 1e-4 &&
++            Math.fabs (zoom_tx) <= 1e-3 &&
++            Math.fabs (zoom_ty) <= 1e-3) {
++            base.snapshot (snapshot);
++            return;
++        }
++
++        float w = (float) get_width ();
++        float h = (float) get_height ();
++        if (w <= 0.0f || h <= 0.0f) {
++            base.snapshot (snapshot);
++            return;
++        }
++
++        float cx = w * 0.5f;
++
++        snapshot.save ();
++        snapshot.translate (Graphene.Point () {
++            x = cx + (float) zoom_tx,
++            y = h + (float) zoom_ty
++        });
++        snapshot.scale ((float) zoom_scale, (float) zoom_scale);
++        snapshot.translate (Graphene.Point () {
++            x = -cx,
++            y = -h
++        });
++
++        base.snapshot (snapshot);
++        snapshot.restore ();
++    }
++}
+diff --git a/src/DBus/TrayBridge.vala b/src/DBus/TrayBridge.vala
+index 7a964d7..896513a 100644
+--- a/src/DBus/TrayBridge.vala
++++ b/src/DBus/TrayBridge.vala
+@@ -24,6 +24,7 @@ public class Dock.TrayBridge : Object {
+     public bool dock_tray_wake { get; private set; default = true; }
+     public bool dock_tray_dot { get; private set; default = true; }
+     public bool dock_workspace_right_click_delete { get; private set; default = true; }
++    public bool dock_hover_zoom { get; private set; default = true; }
+ 
+     private class TrayItem : Object {
+         public string key;
+@@ -155,6 +156,7 @@ public class Dock.TrayBridge : Object {
+         bool new_wake = true;
+         bool new_dot = true;
+         bool new_ws_right_click_delete = true;
++        bool new_hover_zoom = true;
+ 
+         try {
+             string contents = "";
+@@ -178,6 +180,8 @@ public class Dock.TrayBridge : Object {
+                         new_dot = parsed;
+                     } else if (k == "dock_workspace_right_click_delete") {
+                         new_ws_right_click_delete = parsed;
++                    } else if (k == "dock_hover_zoom") {
++                        new_hover_zoom = parsed;
+                     }
+                 }
+             }
+@@ -189,6 +193,9 @@ public class Dock.TrayBridge : Object {
+         dock_tray_wake = new_wake;
+         dock_tray_dot = new_dot;
+         dock_workspace_right_click_delete = new_ws_right_click_delete;
++        if (new_hover_zoom != dock_hover_zoom) {
++            dock_hover_zoom = new_hover_zoom;
++        }
+ 
+         if (changed) {
+             schedule_items_changed ();
+diff --git a/src/ItemGroup.vala b/src/ItemGroup.vala
+index 30e6fe3..55533b6 100644
+--- a/src/ItemGroup.vala
++++ b/src/ItemGroup.vala
+@@ -76,6 +76,8 @@
+             item.animate_move (get_launcher_size () * i);
+         }
+ 
++        ItemManager.get_default ().wake_zoom_animation ();
++
+         relayout_queued = false;
+     }
+ 
+@@ -160,6 +162,7 @@
+ 
+     private void finish_remove (BaseItem item) {
+         item.revealed_done.disconnect (finish_remove);
++        item.reset_zoom_state ();
+ 
+         remove (item);
+ 
+@@ -169,6 +172,18 @@
+         }
+     }
+ 
++    public uint get_n_items () {
++        return current_children.get_n_items ();
++    }
++
++    public BaseItem? get_item_at (uint index) {
++        if (index >= current_children.get_n_items ()) {
++            return null;
++        }
++
++        return (BaseItem) current_children.get_item (index);
++    }
++
+     public uint get_index_for_item (BaseItem item) {
+         uint index;
+         if (current_children.find (item, out index)) {
+diff --git a/src/ItemManager.vala b/src/ItemManager.vala
+index a3e7e96..fbbd8dd 100644
+--- a/src/ItemManager.vala
++++ b/src/ItemManager.vala
+@@ -11,25 +11,51 @@
+         return instance.once (() => { return new ItemManager (); });
+     }
+ 
++    private const double MAX_SCALE_DELTA = 0.16;      // Subtle 1.16x peak micro-zoom
++    private const double MAX_LIFT_PX = 4.0;           // Clean upward lift off dock shelf
++    private const double MAX_BREATH_RATIO = 0.075;    // ~3.6px outward breathing at 48px icons
++    private const double MAX_BREATH_CAP_PX = 5.0;     // Hard cap so outer dock edges never clip
++    private const double WAVE_RADIUS_SLOTS = 2.15;    // Smooth raised-cosine bell (~2.15 slots/side)
++    private const double BREATH_RADIUS_SLOTS = 3.4;   // Smooth C1 localized anti-crowding radius
++    private const double PRESS_SCALE_DIP = 0.08;      // 0.92x relative keycap dip on primary press
++    private const double PRESS_DROP_PX = 1.5;         // +1.5px downward keycap press travel
++    private const double OMEGA_ENTER = 36.0;          // rad/s, critically damped dock enter/exit
++    private const double OMEGA_WAVE = 28.0;           // rad/s, critically damped (~120ms) tracking
++    private const double OMEGA_PRESS = 45.0;          // rad/s, critically damped (~75ms) keycap press
++    private const double SCALE_EPS = 2e-4;
++    private const double PX_EPS = 0.01;
++    private const double UNIT_EPS = 5e-4;
++
+     public Launcher? added_launcher { get; set; default = null; }
+ 
++    private ItemGroup app_group;
++    private ItemGroup background_group;
+     private DynamicWorkspaceIcon dynamic_workspace_item;
+ 
+ #if WORKSPACE_SWITCHER
++    private ItemGroup workspace_group;
+     private Gtk.Separator separator;
+ #endif
+ 
++    private bool pointer_inside = false;
++    private double pointer_x = 0.0;
++    private double enter_amount = 0.0;
++    private double enter_vel = 0.0;
++    private uint zoom_tick_id = 0;
++    private int64 last_tick_time_us = 0;
++
+     static construct {
+         settings = new Settings ("io.elementary.dock");
+     }
+ 
+     construct {
+-        var app_group = new ItemGroup (AppSystem.get_default ().apps, (obj) => new Launcher ((App) obj));
++        app_group = new ItemGroup (AppSystem.get_default ().apps, (obj) => new Launcher ((App) obj));
+ 
+         var background_item = new BackgroundItem ();
+-        var background_group = new ItemGroup (background_item.group_model, (obj) => (BackgroundItem) obj);
++        background_group = new ItemGroup (background_item.group_model, (obj) => (BackgroundItem) obj);
+ 
+ #if WORKSPACE_SWITCHER
++        workspace_group = new ItemGroup (WorkspaceSystem.get_default ().workspaces, (obj) => new WorkspaceIconGroup ((Workspace) obj));
+         dynamic_workspace_item = new DynamicWorkspaceIcon ();
+ 
+         separator = new Gtk.Separator (VERTICAL) {
+@@ -43,11 +69,41 @@
+         append (background_group);
+ #if WORKSPACE_SWITCHER
+         append (separator);
+-        append (new ItemGroup (WorkspaceSystem.get_default ().workspaces, (obj) => new WorkspaceIconGroup ((Workspace) obj)));
++        append (workspace_group);
+         append (dynamic_workspace_item);
+ #endif
+         overflow = VISIBLE;
+ 
++        var zoom_motion = new Gtk.EventControllerMotion () {
++            propagation_phase = CAPTURE
++        };
++        zoom_motion.enter.connect ((x, y) => {
++            pointer_x = x;
++            pointer_inside = true;
++            wake_zoom_animation ();
++        });
++        zoom_motion.motion.connect ((x, y) => {
++            pointer_x = x;
++            pointer_inside = true;
++            wake_zoom_animation ();
++        });
++        zoom_motion.leave.connect (() => {
++            pointer_inside = false;
++            wake_zoom_animation ();
++        });
++        add_controller (zoom_motion);
++
++        TrayBridge.get_default ().notify["dock-hover-zoom"].connect (wake_zoom_animation);
++        settings.changed["icon-size"].connect (wake_zoom_animation);
++
++        unmap.connect (() => {
++            stop_zoom_tick ();
++            pointer_inside = false;
++            enter_amount = 0.0;
++            enter_vel = 0.0;
++            reset_all_zoom_items ();
++        });
++
+         var drop_target_file = new Gtk.DropTarget (typeof (File), COPY) {
+             preload = true
+         };
+@@ -177,4 +233,241 @@
+     public static int get_launcher_size () {
+         return settings.get_int ("icon-size") + Launcher.PADDING * 2;
+     }
++
++    public void wake_zoom_animation () {
++        if (!get_mapped ()) {
++            return;
++        }
++
++        if (zoom_tick_id == 0) {
++            last_tick_time_us = 0;
++            zoom_tick_id = add_tick_callback (on_zoom_tick);
++        }
++    }
++
++    private void stop_zoom_tick () {
++        if (zoom_tick_id != 0) {
++            remove_tick_callback (zoom_tick_id);
++            zoom_tick_id = 0;
++        }
++        last_tick_time_us = 0;
++    }
++
++    private void collect_all_items (GenericArray<BaseItem> items) {
++        if (app_group != null) {
++            uint n = app_group.get_n_items ();
++            for (uint i = 0; i < n; i++) {
++                var item = app_group.get_item_at (i);
++                if (item != null) {
++                    items.add (item);
++                }
++            }
++        }
++
++        if (background_group != null) {
++            uint n = background_group.get_n_items ();
++            for (uint i = 0; i < n; i++) {
++                var item = background_group.get_item_at (i);
++                if (item != null) {
++                    items.add (item);
++                }
++            }
++        }
++
++#if WORKSPACE_SWITCHER
++        if (workspace_group != null) {
++            uint n = workspace_group.get_n_items ();
++            for (uint i = 0; i < n; i++) {
++                var item = workspace_group.get_item_at (i);
++                if (item != null) {
++                    items.add (item);
++                }
++            }
++        }
++
++        if (dynamic_workspace_item != null) {
++            items.add (dynamic_workspace_item);
++        }
++#endif
++    }
++
++    private void reset_all_zoom_items () {
++        var items = new GenericArray<BaseItem> ();
++        collect_all_items (items);
++        for (uint i = 0; i < items.length; i++) {
++            items[i].reset_zoom_state ();
++        }
++    }
++
++    private bool is_wave_suppressed (GenericArray<BaseItem> items) {
++        if (!TrayBridge.get_default ().dock_hover_zoom || added_launcher != null) {
++            return true;
++        }
++
++        for (uint i = 0; i < items.length; i++) {
++            var item = items[i];
++            if (item.moving || item.has_open_popover_menu ()) {
++                return true;
++            }
++        }
++
++        return false;
++    }
++
++    private static bool step_critically_damped (
++        ref double value,
++        ref double velocity,
++        double target,
++        double omega,
++        double dt,
++        double exp_term,
++        double pos_eps
++    ) {
++        double vel_eps = pos_eps * omega;
++        double d0 = value - target;
++        if (Math.fabs (d0) <= pos_eps && Math.fabs (velocity) <= vel_eps) {
++            value = target;
++            velocity = 0.0;
++            return false;
++        }
++
++        double c2 = velocity + omega * d0;
++        value = target + (d0 + c2 * dt) * exp_term;
++        velocity = (velocity - c2 * omega * dt) * exp_term;
++
++        if (Math.fabs (value - target) <= pos_eps && Math.fabs (velocity) <= vel_eps) {
++            value = target;
++            velocity = 0.0;
++            return false;
++        }
++
++        return true;
++    }
++
++    private bool on_zoom_tick (Gtk.Widget widget, Gdk.FrameClock frame_clock) {
++        int64 now_us = frame_clock.get_frame_time ();
++        double dt = (last_tick_time_us > 0)
++            ? (double) (now_us - last_tick_time_us) / 1000000.0
++            : (1.0 / 120.0);
++        dt = dt.clamp (0.001, 0.033);
++        last_tick_time_us = now_us;
++
++        var items = new GenericArray<BaseItem> ();
++        collect_all_items (items);
++
++        bool enabled = TrayBridge.get_default ().dock_hover_zoom;
++        bool wave_active = pointer_inside && !is_wave_suppressed (items);
++
++        double exp_enter = Math.exp (-OMEGA_ENTER * dt);
++        double exp_wave = Math.exp (-OMEGA_WAVE * dt);
++        double exp_press = Math.exp (-OMEGA_PRESS * dt);
++
++        bool still_animating = step_critically_damped (
++            ref enter_amount,
++            ref enter_vel,
++            wave_active ? 1.0 : 0.0,
++            OMEGA_ENTER,
++            dt,
++            exp_enter,
++            UNIT_EPS
++        );
++
++        double icon_size = (double) settings.get_int ("icon-size");
++        double slot_pitch = (double) get_launcher_size ();
++        double wave_radius = WAVE_RADIUS_SLOTS * slot_pitch;
++        double breath_radius = BREATH_RADIUS_SLOTS * slot_pitch;
++        double max_breath_px = double.min (MAX_BREATH_CAP_PX, icon_size * MAX_BREATH_RATIO);
++
++        for (uint i = 0; i < items.length; i++) {
++            var item = items[i];
++
++            double press_target = (enabled && item.zoom_pressed && !item.moving && item.visible) ? 1.0 : 0.0;
++            if (step_critically_damped (
++                ref item.zoom_press,
++                ref item.zoom_press_vel,
++                press_target,
++                OMEGA_PRESS,
++                dt,
++                exp_press,
++                UNIT_EPS
++            )) {
++                still_animating = true;
++            }
++
++            double target_scale = 1.0;
++            double target_tx = 0.0;
++            double target_ty = 0.0;
++
++            if (enter_amount > 1e-4 && item.visible && item.get_mapped () && !item.moving) {
++                Graphene.Rect bounds;
++                if (item.compute_bounds (this, out bounds) && bounds.get_width () > 0.0f) {
++                    double cx = bounds.get_x () + bounds.get_width () * 0.5;
++                    double dx = cx - pointer_x;
++                    double dist = Math.fabs (dx);
++
++                    if (dist < wave_radius) {
++                        double w = 0.5 * (1.0 + Math.cos (Math.PI * dist / wave_radius));
++                        target_scale = 1.0 + enter_amount * MAX_SCALE_DELTA * w;
++                        target_ty = -enter_amount * MAX_LIFT_PX * w;
++                    }
++
++                    if (dist < breath_radius && breath_radius > 0.0) {
++                        // C1-continuous localized outward breathing: 6.75 * t * (1 - t)^2 peaks at 1.0 at t=1/3 (~1 slot)
++                        double t = dist / breath_radius;
++                        double one_minus_t = 1.0 - t;
++                        double signed_t = dx / breath_radius;
++                        target_tx = enter_amount * max_breath_px * 6.75 * signed_t * one_minus_t * one_minus_t;
++                    }
++                }
++            }
++
++            if (step_critically_damped (
++                ref item.zoom_scale,
++                ref item.zoom_scale_vel,
++                target_scale,
++                OMEGA_WAVE,
++                dt,
++                exp_wave,
++                SCALE_EPS
++            )) {
++                still_animating = true;
++            }
++
++            if (step_critically_damped (
++                ref item.zoom_tx,
++                ref item.zoom_tx_vel,
++                target_tx,
++                OMEGA_WAVE,
++                dt,
++                exp_wave,
++                PX_EPS
++            )) {
++                still_animating = true;
++            }
++
++            if (step_critically_damped (
++                ref item.zoom_ty,
++                ref item.zoom_ty_vel,
++                target_ty,
++                OMEGA_WAVE,
++                dt,
++                exp_wave,
++                PX_EPS
++            )) {
++                still_animating = true;
++            }
++
++            double render_scale = item.zoom_scale * (1.0 - PRESS_SCALE_DIP * item.zoom_press);
++            double render_ty = item.zoom_ty + PRESS_DROP_PX * item.zoom_press;
++            item.apply_zoom_transform (render_scale, item.zoom_tx, render_ty);
++        }
++
++        if (!still_animating) {
++            zoom_tick_id = 0;
++            last_tick_time_us = 0;
++            return Source.REMOVE;
++        }
++
++        return Source.CONTINUE;
++    }
+ }
