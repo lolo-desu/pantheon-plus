@@ -150,8 +150,12 @@ set_custom 0 'Terminal (Super+T)' '<Super>t' 'io.elementary.terminal'
 set_custom 1 'Terminal (Super+Enter)' '<Super>Return' 'io.elementary.terminal'
 # 7. Super+V -> Clipboard Manager
 set_custom 2 'Clipboard Manager' '<Super>v' "${HOME}/.local/bin/pantheon-clip-ui"
-# 8. Super+Shift+S -> Snipaste Screenshot
-set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' "${HOME}/.local/bin/pantheon-snip"
+# 8. Super+Shift+S -> Snipaste Screenshot (compositor-native trigger w/ fallback)
+if [[ -x "/usr/local/bin/pantheon-snip-trigger" ]]; then
+    set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' '/usr/local/bin/pantheon-snip-trigger'
+else
+    set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' "${HOME}/.local/bin/pantheon-snip"
+fi
 
 echo "==> Done! Active summary:"
 printf '  font-name:       %s\n' "$(gsettings get org.gnome.desktop.interface font-name)"

@@ -32,7 +32,7 @@ Component flags (combine freely, or use --all):
   --theme        Install icons (elementary-pantheon-milo), GTK3/GTK4 CSS, and fontconfig
   --apps         Install pantheon-plus GUI, pantheon-clip (daemon + UI + systemd unit), pantheon-snip, pantheon-pin, satty config
   --input        Install Fcitx5 configs, elementary-pantheon light/dark themes, and build ibusxwaylandscale addon
-  --plugins      Build & install gala-rounded-corners, gala-kimpanel, wingpanel-tray, wingpanel-datetime-zh
+  --plugins      Build & install gala-rounded-corners, gala-kimpanel, gala-snip, wingpanel-tray, wingpanel-datetime-zh
   --patches      Build & install patched Gala, Dock, Wingpanel, libwingpanel-interface, notifications, and portal-no-flash
   --settings     Apply Pantheon 8 gsettings (fonts, icon theme, Super overview, shortcuts, 5m idle-delay)
 
@@ -231,6 +231,7 @@ install_plugins() {
     # Gala plugins install to /usr/local/lib/gala/plugins (loaded ahead of system plugins by patched Gala)
     build_meson_plugin "gala-rounded-corners" "${REPO_ROOT}/plugins/gala-rounded-corners" "/usr/local" "lib"
     build_meson_plugin "gala-kimpanel" "${REPO_ROOT}/plugins/gala-kimpanel" "/usr/local" "lib"
+    build_meson_plugin "gala-snip" "${REPO_ROOT}/plugins/gala-snip" "/usr/local" "lib"
     # Wingpanel tray installs dynamically to pkg-config indicatorsdir
     build_meson_plugin "wingpanel-tray" "${REPO_ROOT}/plugins/wingpanel-tray" "/usr" "${MESON_LIBDIR}"
     # Natural Simplified Chinese datetime indicator (pacman hook on Arch, dpkg-divert on Debian)

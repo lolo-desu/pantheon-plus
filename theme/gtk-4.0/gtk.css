@@ -38,31 +38,53 @@ panel.maximized > box {
     box-shadow: none;
 }
 
-/* Keep text & icons crisp over wallpaper when panel is 100% transparent */
-panel.translucent.color-dark .composited-indicator {
+/* Keep text & icons crisp and uniform over wallpaper when panel is transparent.
+ * Use filter: drop-shadow(...) with -gtk-icon-shadow: none so ALL top-bar icons
+ * (GtkImage tray pixmaps/symbolic, GtkSvg bell, -gtk-icon-transform scaled Sound/
+ * Network, and GtkSpinner background-image Bluetooth/Night Light/Mic) share one
+ * consistent, stronger shadow without double-shadowing or transform shrinkage. */
+panel revealer.composited-indicator,
+panel.translucent.color-dark revealer.composited-indicator {
     text-shadow:
-        0 0 2px alpha(black, 0.35),
-        0 1px 2px alpha(black, 0.65);
+        0 0 2px alpha(black, 0.45),
+        0 1px 2px alpha(black, 0.75);
 }
 
-panel.translucent.color-dark .composited-indicator image,
-panel.translucent.color-dark .composited-indicator spinner {
-    -gtk-icon-shadow:
-        0 0 2px alpha(black, 0.35),
-        0 1px 2px alpha(black, 0.65);
+panel revealer.composited-indicator image,
+panel revealer.composited-indicator spinner,
+panel.translucent.color-dark revealer.composited-indicator image,
+panel.translucent.color-dark revealer.composited-indicator spinner {
+    -gtk-icon-shadow: none;
+    filter:
+        drop-shadow(0 0 1.5px alpha(black, 0.45))
+        drop-shadow(0 1px 2px alpha(black, 0.75));
 }
 
-panel.translucent.color-light .composited-indicator {
+panel.color-light revealer.composited-indicator,
+panel.translucent.color-light revealer.composited-indicator {
     text-shadow:
-        0 0 2px alpha(white, 0.35),
-        0 1px 0 alpha(white, 0.3);
+        0 0 2px alpha(white, 0.45),
+        0 1px 1px alpha(white, 0.45);
 }
 
-panel.translucent.color-light .composited-indicator image,
-panel.translucent.color-light .composited-indicator spinner {
-    -gtk-icon-shadow:
-        0 0 2px alpha(white, 0.35),
-        0 1px 0 alpha(white, 0.3);
+panel.color-light revealer.composited-indicator image,
+panel.color-light revealer.composited-indicator spinner,
+panel.translucent.color-light revealer.composited-indicator image,
+panel.translucent.color-light revealer.composited-indicator spinner {
+    -gtk-icon-shadow: none;
+    filter:
+        drop-shadow(0 0 1.5px alpha(white, 0.45))
+        drop-shadow(0 1px 1px alpha(white, 0.45));
+}
+
+panel.maximized revealer.composited-indicator {
+    text-shadow: none;
+}
+
+panel.maximized revealer.composited-indicator image,
+panel.maximized revealer.composited-indicator spinner {
+    -gtk-icon-shadow: none;
+    filter: none;
 }
 
 /* -------------------------------------------------------------------------
@@ -84,6 +106,7 @@ panel.translucent.color-light .composited-indicator spinner {
     margin-left: -1px;
     padding: 0;
     opacity: 0;
+    filter: none;
 }
 
 #app-launcher\/entry > revealer.composited-indicator > grid > image + label {

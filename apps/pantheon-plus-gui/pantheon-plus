@@ -1147,6 +1147,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._dock_dot_sw: Gtk.Switch | None = None
         self._dock_ws_delete_sw: Gtk.Switch | None = None
         self._tray_click_sw: Gtk.Switch | None = None
+        self._wp_popover_anim_sw: Gtk.Switch | None = None
         self._clock_dd: Gtk.DropDown | None = None
         self._hide_app_icon_sw: Gtk.Switch | None = None
         self._panel_trans_sw: Gtk.Switch | None = None
@@ -1443,7 +1444,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         wp_libs = get_process_loaded_libs(wp_pids)
 
         loaded_core = 0
-        total_core = 5
+        total_core = 6
 
         def _clear_list(lb: Gtk.ListBox) -> None:
             while True:
@@ -1472,6 +1473,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             gala_specs = [
                 ("全局统一圆角着色器", "librounded-corners.so", "/usr/local/lib/gala/plugins/librounded-corners.so"),
                 ("原生输入法候选面板", "libkimpanel.so", "/usr/local/lib/gala/plugins/libkimpanel.so"),
+                ("合成器原生冻结截图", "libpantheon-snip.so", "/usr/local/lib/gala/plugins/libpantheon-snip.so"),
                 ("顶栏动态避让桥接", "libwingpanel-interface.so", "/usr/local/lib/gala/plugins/libwingpanel-interface.so"),
             ]
             for title, desc, path in gala_specs:
@@ -1765,6 +1767,16 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             )[0]
         )
 
+        self._wp_popover_anim_sw = Gtk.Switch()
+        self._wp_popover_anim_sw.connect("notify::active", self._on_dock_tray_changed)
+        card_wp.append(
+            make_setting_row(
+                "顶栏菜单悬停连贯切换动画",
+                "打开顶栏菜单后移动鼠标切换其他指示器时，浮窗平滑滑动变形并融合箭头（即时热生效）",
+                self._wp_popover_anim_sw,
+            )[0]
+        )
+
         page.append(card_wp)
 
         # Inline Quick Reload Bar
@@ -1992,6 +2004,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._dock_ws_delete_sw.set_active(parse_bool(pp.get("dock_workspace_right_click_delete"), True))
             if self._tray_click_sw:
                 self._tray_click_sw.set_active(parse_bool(pp.get("tray_left_click_activate"), True))
+            if self._wp_popover_anim_sw:
+                self._wp_popover_anim_sw.set_active(parse_bool(pp.get("wingpanel_popover_animation"), True))
 
             # 5. Clock format & GTK4 CSS toggles
             s_iface = get_gsettings("org.gnome.desktop.interface")
@@ -2167,6 +2181,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             and self._dock_dot_sw
             and self._dock_ws_delete_sw
             and self._tray_click_sw
+            and self._wp_popover_anim_sw
         ):
             return
         update_kv_file(
@@ -2176,10 +2191,11 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 "dock_tray_dot": "true" if self._dock_dot_sw.get_active() else "false",
                 "dock_workspace_right_click_delete": "true" if self._dock_ws_delete_sw.get_active() else "false",
                 "tray_left_click_activate": "true" if self._tray_click_sw.get_active() else "false",
+                "wingpanel_popover_animation": "true" if self._wp_popover_anim_sw.get_active() else "false",
             },
-            header_comment="# Pantheon Plus Dock & Tray settings",
+            header_comment="# Pantheon Plus Dock & Panel settings",
         )
-        self._show_toast("Dock / 托盘配置已保存")
+        self._show_toast("顶栏 / Dock 配置已保存")
 
     def _on_clock_format_changed(self, dd: Gtk.DropDown, _pspec: Any) -> None:
         if self._loading:

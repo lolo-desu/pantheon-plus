@@ -9,6 +9,9 @@ set -euo pipefail
 #     so the Applications Menu (libslingshot.so) and Wingpanel indicators use custom icon themes
 #   - Wayland popover focus & Super+Space reliability fix (prevents :backdrop grayed icons
 #     and silent xdg_popup.grab dismissal)
+#   - Seamless popover arrow fusion (removes top inset highlight seam & corner collision)
+#     and smooth continuous hover-switch/open/close popover animations
+#     (hot-toggleable via ~/.config/pantheon-plus/settings.conf: wingpanel_popover_animation=true)
 #
 # Installed to /usr/local/bin/io.elementary.wingpanel (ahead of /usr/bin in Gala's PATH), so it
 # survives package upgrades without touching system /usr/bin/io.elementary.wingpanel.
@@ -20,6 +23,7 @@ source "${REPO_ROOT}/lib/distro.sh"
 
 PATCH_ICON_THEME="${SCRIPT_DIR}/wingpanel-respect-icon-theme.patch"
 PATCH_POPOVER_FOCUS="${SCRIPT_DIR}/wingpanel-wayland-popover-focus.patch"
+PATCH_POPOVER_ANIMATION="${SCRIPT_DIR}/wingpanel-popover-animation-and-arrow.patch"
 
 TAG="${UPSTREAM_TAG:-${WINGPANEL_TAG:-}}"
 while [[ $# -gt 0 ]]; do
@@ -73,6 +77,7 @@ fi
 echo "==> Applying pantheon-plus Wingpanel patches..."
 git -C "$WORKDIR/src" apply "$PATCH_ICON_THEME"
 git -C "$WORKDIR/src" apply "$PATCH_POPOVER_FOCUS"
+git -C "$WORKDIR/src" apply "$PATCH_POPOVER_ANIMATION"
 
 meson setup "$WORKDIR/build" "$WORKDIR/src" \
     --prefix=/usr \
