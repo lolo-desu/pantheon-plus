@@ -13,6 +13,10 @@ set -euo pipefail
 #      and 100% hollow pure-line double-rim window outline preview
 #   5. Gala.Icon respects org.gnome.desktop.interface icon-theme (with live reload and "elementary"
 #      fallback) via /usr/local/lib/gala/libgala.so.0 resolved through /usr/local/bin/gala's RUNPATH
+#   6. Bottom-edge Dock reveal fix (destroy leaked Meta.Barrier & disconnect external HideTracker
+#      signals on Dock restart, allow reveal when fullscreen window is not focused, fix bottom
+#      barrier release threshold) + clicking Dock icons inside Multitasking View activates the
+#      window (and auto-closes on newly launched / tray-woken normal windows)
 #
 # Installs a user-level systemd drop-in for io.elementary.gala@wayland.service so it survives
 # package upgrades and does NOT touch system /usr/lib*/libgala.so.0 or interrupt live Wayland.
@@ -26,6 +30,7 @@ PATCH_OVERVIEW="${SCRIPT_DIR}/gala-multitaskingview-mid-animation-restack.patch"
 PATCH_MRU_PLUGINS="${SCRIPT_DIR}/gala-mru-unmapped-and-local-plugins.patch"
 PATCH_WINDOW_SWITCHER="${SCRIPT_DIR}/gala-windowswitcher-clean-concentric-xfce-preview.patch"
 PATCH_ICON_THEME="${SCRIPT_DIR}/gala-icon-respect-user-theme.patch"
+PATCH_DOCK_MULTITASKING_BARRIER="${SCRIPT_DIR}/gala-multitaskingview-dock-activate-and-barrier-fix.patch"
 DROPIN_SRC="${SCRIPT_DIR}/fix-overview-switch.conf"
 
 TAG="${UPSTREAM_TAG:-${GALA_TAG:-}}"
@@ -91,6 +96,7 @@ git -C "$WORKDIR/src" apply "$PATCH_OVERVIEW"
 git -C "$WORKDIR/src" apply "$PATCH_MRU_PLUGINS"
 git -C "$WORKDIR/src" apply "$PATCH_WINDOW_SWITCHER"
 git -C "$WORKDIR/src" apply "$PATCH_ICON_THEME"
+git -C "$WORKDIR/src" apply "$PATCH_DOCK_MULTITASKING_BARRIER"
 
 # Configure with --prefix=/usr and distro libdir so PLUGINDIR and LOCALEDIR match system Gala,
 # then stage via --destdir so Meson strips build-tree RPATH and sets install_rpath.

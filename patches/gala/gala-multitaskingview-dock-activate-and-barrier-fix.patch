@@ -1,0 +1,422 @@
+diff --git a/src/HotCorners/Barrier.vala b/src/HotCorners/Barrier.vala
+index 1ebb42d..d976b7d 100644
+--- a/src/HotCorners/Barrier.vala
++++ b/src/HotCorners/Barrier.vala
+@@ -56,7 +56,9 @@ public class Gala.Barrier : Object {
+     }
+ 
+     ~Barrier () {
+-        barrier.destroy ();
++        if (barrier != null) {
++            barrier.destroy ();
++        }
+     }
+ 
+     private void on_hit (Meta.BarrierEvent event) {
+diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
+index 8bd2880..cf0b631 100644
+--- a/src/Misc/DesktopIntegration.vala
++++ b/src/Misc/DesktopIntegration.vala
+@@ -157,9 +157,18 @@ public class Gala.DesktopIntegration : GLib.Object {
+ 
+     public void focus_window (uint64 uid) throws GLib.DBusError, GLib.IOError {
+         var window = find_window_by_uid (uid);
++        unowned var multitasking_view = wm.multitasking_view;
++        if (multitasking_view != null && multitasking_view.opened) {
++            multitasking_view.activate_window (window);
++            return;
++        }
++
+         if (window.has_focus ()) {
+             notify_already_focused (window);
+         } else {
++            if (window.minimized) {
++                window.unminimize ();
++            }
+             window.get_workspace ().activate_with_focus (window, wm.get_display ().get_current_time ());
+         }
+     }
+@@ -244,12 +253,46 @@ public class Gala.DesktopIntegration : GLib.Object {
+         ((Meta.WindowActor) window.get_compositor_private ()).add_transition ("notify-already-focused", transition);
+     }
+ 
++    private Meta.Window? get_mru_eligible_window (App app) {
++        unowned var active_workspace = wm.get_display ().get_workspace_manager ().get_active_workspace ();
++        Meta.Window? best = null;
++        uint32 best_time = 0;
++
++        foreach (weak Meta.Window window in app.get_windows ()) {
++            if (!is_eligible_window (window)) {
++                continue;
++            }
++
++            var user_time = window.get_user_time ();
++            if (best == null ||
++                user_time > best_time ||
++                (user_time == best_time &&
++                    window.located_on_workspace (active_workspace) &&
++                    !best.located_on_workspace (active_workspace))
++            ) {
++                best = window;
++                best_time = user_time;
++            }
++        }
++
++        return best;
++    }
++
+     public void show_windows_for (string app_id) throws IOError, DBusError {
+         App app;
+         if ((app = AppSystem.get_default ().lookup_app (app_id)) == null) {
+             throw new IOError.NOT_FOUND ("App not found");
+         }
+ 
++        unowned var multitasking_view = wm.multitasking_view;
++        if (multitasking_view != null && multitasking_view.opened) {
++            var target_window = get_mru_eligible_window (app);
++            if (target_window != null) {
++                multitasking_view.activate_window (target_window);
++                return;
++            }
++        }
++
+         uint64[] window_ids = {};
+         foreach (var window in app.get_windows ()) {
+             window_ids += window.get_id ();
+diff --git a/src/ShellClients/HideTracker.vala b/src/ShellClients/HideTracker.vala
+index e7fc441..5e8726e 100644
+--- a/src/ShellClients/HideTracker.vala
++++ b/src/ShellClients/HideTracker.vala
+@@ -27,6 +27,14 @@ public class Gala.HideTracker : Object {
+ 
+     private uint hide_timeout_id = 0;
+ 
++    private ulong panel_unmanaging_id = 0;
++    private ulong panel_anchor_id = 0;
++    private ulong cursor_position_id = 0;
++    private ulong window_created_id = 0;
++    private ulong focus_window_id = 0;
++    private ulong monitors_changed_id = 0;
++    private ulong barrier_trigger_id = 0;
++
+     public HideTracker (Meta.Display display, PanelWindow panel) {
+         Object (display: display, panel: panel);
+     }
+@@ -36,15 +44,9 @@ public class Gala.HideTracker : Object {
+     }
+ 
+     construct {
+-        panel.window.unmanaging.connect_after (() => {
+-            /* The window was unmanaged so the panel will be freed because we only hold a weak reference,
+-               therefore set it to null to avoid a dangling pointer */
++        panel_unmanaging_id = panel.window.unmanaging.connect_after (() => {
++            cleanup ();
+             panel = null;
+-
+-            // The timeouts hold refs on us so we stay connected to signal handlers that might
+-            // access the panel which was already freed. To prevent that make sure we reset
+-            // the timeouts so that we get freed immediately
+-            reset_hide_timeout ();
+         });
+ 
+ #if HAS_MUTTER48
+@@ -52,7 +54,7 @@ public class Gala.HideTracker : Object {
+ #else
+         unowned var cursor_tracker = display.get_cursor_tracker ();
+ #endif
+-        cursor_tracker.position_invalidated.connect (() => {
++        cursor_position_id = cursor_tracker.position_invalidated.connect (() => {
+             if (panel == null) {
+                 return;
+             }
+@@ -65,19 +67,82 @@ public class Gala.HideTracker : Object {
+             }
+         });
+ 
+-        display.window_created.connect (on_window_created);
+-        display.notify["focus-window"].connect (check_trigger_conditions);
++        window_created_id = display.window_created.connect (on_window_created);
++        focus_window_id = display.notify["focus-window"].connect (check_trigger_conditions);
+ 
+-        panel.notify["anchor"].connect (setup_barrier);
++        panel_anchor_id = panel.notify["anchor"].connect (setup_barrier);
+ 
+-        var monitor_manager = display.get_context ().get_backend ().get_monitor_manager ();
+-        monitor_manager.monitors_changed.connect (() => {
++        unowned var monitor_manager = display.get_context ().get_backend ().get_monitor_manager ();
++        monitors_changed_id = monitor_manager.monitors_changed.connect (() => {
+             setup_barrier (); // Make sure barriers are still on the primary monitor
+         });
+ 
+         setup_barrier ();
+     }
+ 
++    ~HideTracker () {
++        cleanup ();
++    }
++
++    private void cleanup () {
++        reset_hide_timeout ();
++        destroy_barrier ();
++
++        if (panel != null) {
++            if (panel_anchor_id != 0) {
++                panel.disconnect (panel_anchor_id);
++                panel_anchor_id = 0;
++            }
++
++            if (panel_unmanaging_id != 0) {
++                panel.window.disconnect (panel_unmanaging_id);
++                panel_unmanaging_id = 0;
++            }
++        }
++
++        if (display != null) {
++            if (cursor_position_id != 0) {
++#if HAS_MUTTER48
++                unowned var compositor = display.get_compositor ();
++                if (compositor != null) {
++                    compositor.get_backend ().get_cursor_tracker ().disconnect (cursor_position_id);
++                }
++#else
++                display.get_cursor_tracker ().disconnect (cursor_position_id);
++#endif
++                cursor_position_id = 0;
++            }
++
++            if (window_created_id != 0) {
++                display.disconnect (window_created_id);
++                window_created_id = 0;
++            }
++
++            if (focus_window_id != 0) {
++                display.disconnect (focus_window_id);
++                focus_window_id = 0;
++            }
++
++            if (monitors_changed_id != 0) {
++                unowned var context = display.get_context ();
++                if (context != null) {
++                    context.get_backend ().get_monitor_manager ().disconnect (monitors_changed_id);
++                }
++                monitors_changed_id = 0;
++            }
++        }
++    }
++
++    private void destroy_barrier () {
++        if (barrier != null) {
++            if (barrier_trigger_id != 0) {
++                barrier.disconnect (barrier_trigger_id);
++                barrier_trigger_id = 0;
++            }
++            barrier = null;
++        }
++    }
++
+     private void on_window_created (Meta.Window new_window) {
+         InternalUtils.wait_for_window_actor (new_window, (new_window_actor) => {
+             if (panel == null) {
+@@ -135,6 +200,8 @@ public class Gala.HideTracker : Object {
+     }
+ 
+     private void setup_barrier () {
++        destroy_barrier ();
++
+         if (panel == null) {
+             return;
+         }
+@@ -172,7 +239,7 @@ public class Gala.HideTracker : Object {
+             int.MAX
+         );
+ 
+-        barrier.trigger.connect (on_barrier_triggered);
++        barrier_trigger_id = barrier.trigger.connect (on_barrier_triggered);
+     }
+ 
+     private void setup_barrier_bottom (Mtk.Rectangle monitor_geom, int offset) {
+@@ -183,13 +250,13 @@ public class Gala.HideTracker : Object {
+             monitor_geom.x + monitor_geom.width - offset,
+             monitor_geom.y + monitor_geom.height,
+             NEGATIVE_Y,
+-            2.5,
+-            0,
++            2.0,
++            2.0,
+             int.MAX,
+             int.MAX
+         );
+ 
+-        barrier.trigger.connect (on_barrier_triggered);
++        barrier_trigger_id = barrier.trigger.connect (on_barrier_triggered);
+     }
+ 
+     private void on_barrier_triggered () {
+@@ -198,7 +265,13 @@ public class Gala.HideTracker : Object {
+             return;
+         }
+ 
+-        if (!display.get_monitor_in_fullscreen (panel.window.get_monitor ()) ||
++        var panel_monitor = panel.window.get_monitor ();
++        unowned var focus_window = display.focus_window;
++        var focused_fullscreen = focus_window != null &&
++            focus_window.fullscreen &&
++            focus_window.get_monitor () == panel_monitor;
++
++        if (!focused_fullscreen ||
+             behavior_settings.get_boolean ("enable-hotcorners-in-fullscreen")
+         ) {
+             trigger_show ();
+diff --git a/src/Widgets/MultitaskingView/MultitaskingView.vala b/src/Widgets/MultitaskingView/MultitaskingView.vala
+index 6392ba7..b1e2295 100644
+--- a/src/Widgets/MultitaskingView/MultitaskingView.vala
++++ b/src/Widgets/MultitaskingView/MultitaskingView.vala
+@@ -46,6 +46,9 @@ public class Gala.MultitaskingView : Root, RootTarget {
+     private Drawing.StyleManager style_manager;
+     private GlobalTrigger workspaces_trigger;
+ 
++    private bool activating_window = false;
++    private uint open_generation = 0;
++
+ #if HAS_MUTTER49
+     private Clutter.PanGesture pan_action;
+ #else
+@@ -141,6 +144,11 @@ public class Gala.MultitaskingView : Root, RootTarget {
+ #endif
+ 
+         wm.stage.add_action_full ("panel-swipe-gesture", CAPTURE, pan_action);
++
++        display.window_created.connect (on_window_created);
++        foreach (unowned var window in display.list_all_windows ()) {
++            track_window_minimized (window);
++        }
+     }
+ 
+     /**
+@@ -253,6 +261,7 @@ public class Gala.MultitaskingView : Root, RootTarget {
+     public override void start_progress (GestureAction action) {
+         if (!visible) {
+             opened = true;
++            open_generation++;
+ 
+             wm.background_group.hide ();
+             wm.window_group.hide ();
+@@ -378,6 +387,94 @@ public class Gala.MultitaskingView : Root, RootTarget {
+         }
+     }
+ 
++    private bool is_auto_close_window (Meta.Window window) {
++        if (window.is_override_redirect () || window.is_skip_taskbar ()) {
++            return false;
++        }
++
++        if (window.window_type != Meta.WindowType.NORMAL) {
++            return false;
++        }
++
++        unowned var shell_clients = ShellClientsManager.get_instance ();
++        if (shell_clients != null && shell_clients.is_shell_window (window)) {
++            return false;
++        }
++
++        return true;
++    }
++
++    private void track_window_minimized (Meta.Window window) {
++        window.notify["minimized"].connect (on_window_minimized_changed);
++    }
++
++    private void on_window_created (Meta.Window window) {
++        track_window_minimized (window);
++
++        if (!opened || activating_window) {
++            return;
++        }
++
++        var generation = open_generation;
++        InternalUtils.wait_for_window_actor_visible (window, (window_actor) => {
++            if (!opened || activating_window || open_generation != generation ||
++                workspaces_gesture_controller.recognizing
++            ) {
++                return;
++            }
++
++            unowned var win = window_actor.meta_window;
++            if (win.minimized || !is_auto_close_window (win)) {
++                return;
++            }
++
++            activate_window (win);
++        });
++    }
++
++    private void on_window_minimized_changed (Object obj, ParamSpec pspec) {
++        unowned var window = (Meta.Window) obj;
++        if (window.minimized || !opened || activating_window ||
++            workspaces_gesture_controller.recognizing
++        ) {
++            return;
++        }
++
++        if (!is_auto_close_window (window)) {
++            return;
++        }
++
++        activate_window (window);
++    }
++
++    public void activate_window (Meta.Window window) {
++        if (activating_window) {
++            return;
++        }
++
++        activating_window = true;
++
++        if (window.minimized) {
++            window.unminimize ();
++        }
++
++        var time = display.get_current_time ();
++        unowned var active_workspace = display.get_workspace_manager ().get_active_workspace ();
++        unowned var window_workspace = window.get_workspace ();
++
++        if (!window.on_all_workspaces && window_workspace != null && window_workspace != active_workspace) {
++            window_workspace.activate_with_focus (window, time);
++        }
++
++        window.activate (time);
++
++        if (opened) {
++            close ();
++        }
++
++        activating_window = false;
++    }
++
+     public void toggle () {
+         if (!opened) {
+             open ();
+@@ -390,7 +487,7 @@ public class Gala.MultitaskingView : Root, RootTarget {
+         multitasking_gesture_controller.goto (1);
+     }
+ 
+-    private void close () {
++    public void close () {
+         multitasking_gesture_controller.goto (0);
+     }
+ 
+diff --git a/src/WindowManager.vala b/src/WindowManager.vala
+index 173a4e5..c8bb40b 100644
+--- a/src/WindowManager.vala
++++ b/src/WindowManager.vala
+@@ -60,6 +60,10 @@ namespace Gala {
+ 
+         private LayoutManager layout_manager;
+ 
++        internal MultitaskingView? multitasking_view {
++            get { return layout_manager != null ? layout_manager.multitasking_view : null; }
++        }
++
+         public ScreenSaverManager? screensaver { get; private set; }
+ 
+         private HotCornerManager? hot_corner_manager = null;

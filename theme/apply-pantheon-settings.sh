@@ -60,6 +60,9 @@ fi
 if has_schema io.elementary.desktop.wm.behavior; then
     gsettings set io.elementary.desktop.wm.behavior overlay-action \
         'dbus-send --session --dest=org.pantheon.gala --print-reply /org/pantheon/gala org.pantheon.gala.PerformAction int32:1'
+    if has_key io.elementary.desktop.wm.behavior enable-hotcorners-in-fullscreen; then
+        gsettings set io.elementary.desktop.wm.behavior enable-hotcorners-in-fullscreen true
+    fi
 fi
 
 echo "==> Clearing Super+Space input-source conflict..."
@@ -173,6 +176,9 @@ if has_key org.gnome.mutter.wayland xwayland-scaling-factor; then
 fi
 if has_schema io.elementary.desktop.wm.behavior; then
     printf '  overlay-action:  %s\n' "$(gsettings get io.elementary.desktop.wm.behavior overlay-action)"
+    if has_key io.elementary.desktop.wm.behavior enable-hotcorners-in-fullscreen; then
+        printf '  hotcorners-fs:   %s\n' "$(gsettings get io.elementary.desktop.wm.behavior enable-hotcorners-in-fullscreen)"
+    fi
 fi
 printf '  close:           %s\n' "$(gsettings get org.gnome.desktop.wm.keybindings close)"
 printf '  www:             %s\n' "$(gsettings get org.gnome.settings-daemon.plugins.media-keys www)"
