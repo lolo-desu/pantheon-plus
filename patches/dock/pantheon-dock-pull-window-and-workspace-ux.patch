@@ -1,8 +1,8 @@
 diff --git a/data/Application.css b/data/Application.css
-index bfd5c8a..d5f43b6 100644
+index bfd5c8a..046bedb 100644
 --- a/data/Application.css
 +++ b/data/Application.css
-@@ -142,6 +142,20 @@ icongroup:drop(active) .icon-group-bin {
+@@ -142,6 +142,28 @@ icongroup:drop(active) .icon-group-bin {
          transform 300ms cubic-bezier(0.4, 3, 0.2, 1);
  }
  
@@ -20,25 +20,56 @@ index bfd5c8a..d5f43b6 100644
 +        transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
 +}
 +
++icongroup.workspace-morphed .icon-group-bin {
++    opacity: 0.35;
++    transform: translateY(-4px) scale(0.94);
++    transition:
++        opacity 180ms cubic-bezier(0.4, 0, 0.2, 1),
++        transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
++}
++
  .reduce-transparency icongroup bin {
      background: @base_color;
  }
-@@ -176,3 +190,72 @@ backgrounditem .close-button {
+@@ -176,3 +198,95 @@ backgrounditem .close-button {
  .running-indicator:disabled {
      color: @fg_color;
  }
 +
++popover.workspace-grid-popover,
 +popover.workspace-grid-popover > contents {
-+    padding: 0;
++    background: transparent;
++    border: none;
++    box-shadow: none;
++    padding: 14px 14px 8px 14px;
++    margin: 0;
 +}
 +
-+popover.workspace-grid-popover.dragging-out {
-+    opacity: 0.45;
++.workspace-grid-card {
++    background: alpha(@bg_color, 0.94);
++    box-shadow:
++        inset 0 -1px 0 0 alpha(@highlight_color, 0.25),
++        inset 0 1px 0 0 alpha(@highlight_color, 0.45),
++        inset 1px 0 0 0 alpha(@highlight_color, 0.12),
++        inset -1px 0 0 0 alpha(@highlight_color, 0.12),
++        0 0 0 1px @borders,
++        0 6px 20px alpha(black, 0.32),
++        0 2px 6px alpha(black, 0.22);
++    border-radius: 12px;
++    transition: opacity 140ms ease;
++}
++
++.reduce-transparency .workspace-grid-card {
++    background: @bg_color;
++}
++
++popover.workspace-grid-popover.dragging-out .workspace-grid-card {
++    opacity: 0.52;
 +}
 +
 +.workspace-grid-box {
-+    padding: 10px 12px;
-+    min-width: 204px;
++    padding: 12px 14px;
++    min-width: 216px;
 +}
 +
 +.workspace-grid-header {
@@ -97,7 +128,7 @@ index bfd5c8a..d5f43b6 100644
 +    font-size: 0.85em;
 +}
 diff --git a/src/AppSystem/Launcher.vala b/src/AppSystem/Launcher.vala
-index ac64b5f..d6c3b6a 100644
+index ac64b5f..bac977e 100644
 --- a/src/AppSystem/Launcher.vala
 +++ b/src/AppSystem/Launcher.vala
 @@ -61,6 +61,9 @@ public class Dock.Launcher : BaseItem {
@@ -148,7 +179,25 @@ index ac64b5f..d6c3b6a 100644
          base.cleanup ();
          bounce_down = null;
          bounce_up = null;
-@@ -406,7 +427,74 @@ public class Dock.Launcher : BaseItem {
+@@ -332,7 +353,16 @@ public class Dock.Launcher : BaseItem {
+     }
+ 
+     private void on_click_released (int n_press, double x, double y) {
+-        var event_display = gesture_click.get_current_event ().get_display ();
++        if (moving) {
++            return;
++        }
++
++        var current_event = gesture_click.get_current_event ();
++        if (current_event == null) {
++            return;
++        }
++
++        var event_display = current_event.get_display ();
+         var context = event_display.get_app_launch_context ();
+         context.set_timestamp (gesture_click.get_current_event_time ());
+ 
+@@ -406,7 +436,71 @@ public class Dock.Launcher : BaseItem {
          );
      }
  
@@ -211,20 +260,17 @@ index ac64b5f..d6c3b6a 100644
 +                return true;
 +            }
 +
-+            if (reason == NO_TARGET) {
-+                // Never unpin or poof pinned apps when pull-to-window is active;
-+                // intentional unpinning remains in the right-click menu ("Keep in Dock").
-+                return true;
-+            }
-+
-+            return base.drag_cancelled (drag, reason);
++            // Never unpin or poof pinned apps when pull-to-window is active;
++            // intentional unpinning remains in the right-click menu ("Keep in Dock").
++            // Return false so GTK4 always runs its clean standard cancel teardown.
++            return false;
 +        }
 +
          if (app.pinned && reason == NO_TARGET) {
              var popover = new PoofPopover ();
  
 diff --git a/src/BaseItem.vala b/src/BaseItem.vala
-index 3973605..ad91dd7 100644
+index 3973605..e4e8c1e 100644
 --- a/src/BaseItem.vala
 +++ b/src/BaseItem.vala
 @@ -58,6 +58,7 @@ public class Dock.BaseItem : Gtk.Box {
@@ -258,12 +304,13 @@ index 3973605..ad91dd7 100644
              set_zoom_pressed (false);
              ItemManager.get_default ().wake_zoom_animation ();
          }
-@@ -356,13 +362,16 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -356,13 +362,17 @@ public class Dock.BaseItem : Gtk.Box {
          return new Gdk.ContentProvider.for_value (val);
      }
  
 -    private void on_drag_begin (Gtk.DragSource drag_source, Gdk.Drag drag) {
 +    private void on_drag_begin (Gtk.DragSource source, Gdk.Drag drag) {
++        WorkspaceGridPopover.close_active ();
          var paintable = new Gtk.WidgetPaintable (overlay);
 -        drag_source.set_icon (paintable.get_current_image (), drag_offset_x, drag_offset_y);
 +        source.set_icon (paintable.get_current_image (), drag_offset_x, drag_offset_y);
@@ -277,7 +324,7 @@ index 3973605..ad91dd7 100644
      private bool on_drag_cancel (Gdk.Drag drag, Gdk.DragCancelReason reason) {
          moving = false;
          return drag_cancelled (drag, reason);
-@@ -376,17 +385,60 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -376,17 +386,66 @@ public class Dock.BaseItem : Gtk.Box {
          if (moving) {
              moving = false;
          }
@@ -296,6 +343,9 @@ index 3973605..ad91dd7 100644
 +                return MOVE;
 +            }
 +            var obj = val.get_object ();
++            if (obj == this) {
++                return MOVE;
++            }
 +            if (obj != null) {
 +                return on_foreign_drop_enter (obj, x, y);
 +            }
@@ -311,6 +361,9 @@ index 3973605..ad91dd7 100644
 +                return MOVE;
 +            }
 +            var obj = val.get_object ();
++            if (obj == this) {
++                return MOVE;
++            }
 +            if (obj != null) {
 +                return on_foreign_drop_motion (obj, x, y);
 +            }
@@ -340,11 +393,15 @@ index 3973605..ad91dd7 100644
      /**
       * Calculates which side of #this source should be moved to.
       * Depends on the direction from which the mouse cursor entered
-@@ -406,6 +458,13 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -406,6 +465,17 @@ public class Dock.BaseItem : Gtk.Box {
              ((BaseItem) val.get_object ()).moving = false;
              return true;
          }
 +        var obj = val.get_object ();
++        if (obj == this) {
++            moving = false;
++            return true;
++        }
 +        if (obj != null && on_foreign_drop (obj)) {
 +            if (obj is BaseItem) {
 +                ((BaseItem) obj).moving = false;
@@ -477,6 +534,59 @@ index 896513a..4663cca 100644
          if (new_hover_zoom != dock_hover_zoom) {
              dock_hover_zoom = new_hover_zoom;
          }
+diff --git a/src/MainWindow.vala b/src/MainWindow.vala
+index 2d05ae0..f867fe1 100644
+--- a/src/MainWindow.vala
++++ b/src/MainWindow.vala
+@@ -78,6 +78,48 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
+         }
+ 
+         window_drag_manager = new WindowDragManager (this);
++
++        var dismiss_click = new Gtk.GestureClick () {
++            button = 0,
++            propagation_phase = Gtk.PropagationPhase.CAPTURE
++        };
++        dismiss_click.pressed.connect ((n_press, x, y) => {
++            var active_grid = WorkspaceGridPopover.active_popover;
++            if (active_grid == null || !active_grid.visible) {
++                return;
++            }
++            var picked = pick (x, y, Gtk.PickFlags.DEFAULT);
++            if (picked != null) {
++                var anchor = active_grid.get_parent ();
++                if (picked == active_grid || picked.is_ancestor (active_grid) ||
++                    (anchor != null && (picked == anchor || picked.is_ancestor (anchor)))) {
++                    return;
++                }
++            }
++            active_grid.close_grid_animated ();
++        });
++        ((Gtk.Widget) this).add_controller (dismiss_click);
++
++        var dismiss_key = new Gtk.EventControllerKey () {
++            propagation_phase = Gtk.PropagationPhase.CAPTURE
++        };
++        dismiss_key.key_pressed.connect ((keyval, keycode, state) => {
++            if (keyval == Gdk.Key.Escape) {
++                var active_grid = WorkspaceGridPopover.active_popover;
++                if (active_grid != null && active_grid.visible) {
++                    active_grid.close_grid_animated ();
++                    return true;
++                }
++            }
++            return false;
++        });
++        ((Gtk.Widget) this).add_controller (dismiss_key);
++
++        notify["is-active"].connect (() => {
++            if (!is_active) {
++                WorkspaceGridPopover.dismiss_on_focus_loss ();
++            }
++        });
+     }
+ 
+     private void update_transparency () {
 diff --git a/src/WindowSystem/DesktopIntegration.vala b/src/WindowSystem/DesktopIntegration.vala
 index a29cda8..a02002b 100644
 --- a/src/WindowSystem/DesktopIntegration.vala
@@ -813,7 +923,7 @@ index 1e8f22a..04bd1a7 100644
                      int last_populated = (int) WorkspaceSystem.get_default ().workspaces.get_n_items () - 1;
                      if (last_populated >= 0) {
 diff --git a/src/WorkspaceSystem/IconGroup.vala b/src/WorkspaceSystem/IconGroup.vala
-index 57b7fc0..b584776 100644
+index 57b7fc0..6a73862 100644
 --- a/src/WorkspaceSystem/IconGroup.vala
 +++ b/src/WorkspaceSystem/IconGroup.vala
 @@ -10,6 +10,10 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
@@ -827,7 +937,7 @@ index 57b7fc0..b584776 100644
      public WorkspaceIconGroup (Workspace workspace) {
          var additional_icons = new GLib.ListStore (typeof (GLib.Icon));
  
-@@ -32,20 +36,153 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
+@@ -32,20 +36,164 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
      }
  
      construct {
@@ -850,6 +960,16 @@ index 57b7fc0..b584776 100644
 +
 +        grid_popover = new WorkspaceGridPopover (workspace);
 +        grid_popover.set_parent (this);
++        grid_popover.morph_state_changed.connect ((expanded) => {
++            if (expanded) {
++                add_css_class ("workspace-morphed");
++            } else {
++                remove_css_class ("workspace-morphed");
++            }
++        });
++        grid_popover.closed.connect (() => {
++            remove_css_class ("workspace-morphed");
++        });
 +        popover_menu = grid_popover;
 +
          workspace.bind_property ("is-active-workspace", this, "state", SYNC_CREATE, (binding, from_value, ref to_value) => {
@@ -915,6 +1035,7 @@ index 57b7fc0..b584776 100644
 +            dot_setting_id = 0;
 +        }
 +        if (grid_popover != null) {
++            remove_css_class ("workspace-morphed");
 +            var gp = grid_popover;
 +            grid_popover = null;
 +            popover_menu = null;
@@ -983,12 +1104,12 @@ index 57b7fc0..b584776 100644
              gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
          }
      }
-@@ -63,14 +200,31 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
+@@ -63,14 +211,27 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
          switch (gesture_click.get_current_button ()) {
              case Gdk.BUTTON_PRIMARY:
                  gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
 +                if (grid_popover != null && grid_popover.visible) {
-+                    grid_popover.popdown ();
++                    grid_popover.close_grid_animated ();
 +                }
                  workspace.activate ();
                  break;
@@ -998,7 +1119,7 @@ index 57b7fc0..b584776 100644
 +                if (TrayBridge.get_default ().dock_workspace_middle_click_delete) {
                      gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
 +                    if (grid_popover != null && grid_popover.visible) {
-+                        grid_popover.popdown ();
++                        grid_popover.close_grid_immediate ();
 +                    }
                      WorkspaceSystem.get_default ().delete_workspace.begin ((int) pos);
                  }
@@ -1007,11 +1128,7 @@ index 57b7fc0..b584776 100644
 +                gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
 +                popover_tooltip.popdown ();
 +                if (grid_popover != null) {
-+                    if (grid_popover.visible) {
-+                        grid_popover.popdown ();
-+                    } else {
-+                        grid_popover.open_grid ();
-+                    }
++                    grid_popover.toggle_grid ();
 +                }
 +                break;
          }
@@ -1019,22 +1136,244 @@ index 57b7fc0..b584776 100644
  
 diff --git a/src/WorkspaceSystem/WorkspaceGridPopover.vala b/src/WorkspaceSystem/WorkspaceGridPopover.vala
 new file mode 100644
-index 0000000..5d49890
+index 0000000..c99b70c
 --- /dev/null
 +++ b/src/WorkspaceSystem/WorkspaceGridPopover.vala
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,823 @@
 +/*
 + * SPDX-License-Identifier: GPL-3.0
 + *
-+ * macOS Dock Folder-Grid Popover in elementary OS 8 GTK4 style for virtual workspaces.
-+ * Right-clicking a virtual desktop icon expands its windows in a crisp icon grid where
-+ * tiles can be clicked to focus, middle-clicked to close, or dragged onto another
-+ * virtual desktop (or out of the Dock onto the active workspace).
++ * macOS Dock Folder-Grid Morph Popover in elementary OS 8 GTK4 style for virtual workspaces.
++ * Right-clicking a small square virtual desktop smoothly morphs the square upward into a
++ * glass window grid (GPU-composited bottom-center scale/lift via native Gdk.FrameClock)
++ * and collapses it smoothly back into the square when closing.
++ *
++ * Uses autohide=false permanently (never mutated while mapped) to avoid GTK4/Wayland
++ * xdg_popup grab conflicts with Gtk.DragSource that could otherwise wedge Dock clicks/drags.
 + */
 +
-+public class Dock.WorkspaceGridPopover : Gtk.Popover {
-+    public Workspace workspace { get; construct; }
++public class Dock.WorkspaceMorphBin : Granite.Bin {
++    private const double OPEN_DURATION_MS = 260.0;
++    private const double CLOSE_DURATION_MS = 180.0;
++    private const double SPRING_OVERSHOOT_S = 0.65; // Crisp ~1.4% macOS Dock folder spring settle
++    private const float MORPH_LIFT_PX = 36.0f;
 +
++    public float anchor_size { get; set; default = 48.0f; }
++
++    private double progress = 1.0;
++    private double start_progress = 1.0;
++    private double target_progress = 1.0;
++    private int64 start_time_us = 0;
++    private double duration_ms = OPEN_DURATION_MS;
++    private bool animating = false;
++    private uint tick_id = 0;
++
++    public signal void close_animation_finished ();
++
++    construct {
++        overflow = Gtk.Overflow.VISIBLE;
++        map.connect (() => {
++            if (animating && tick_id == 0) {
++                start_time_us = 0;
++                start_tick ();
++            }
++        });
++        unmap.connect (stop_tick);
++    }
++
++    ~WorkspaceMorphBin () {
++        stop_tick ();
++    }
++
++    public bool is_closing () {
++        return animating && target_progress <= 0.0;
++    }
++
++    private static bool animations_enabled () {
++        unowned var gtk_settings = Gtk.Settings.get_default ();
++        return gtk_settings == null || gtk_settings.gtk_enable_animations;
++    }
++
++    public void prepare_open () {
++        stop_tick ();
++        if (!animations_enabled ()) {
++            progress = 1.0;
++            start_progress = 1.0;
++            target_progress = 1.0;
++            animating = false;
++            queue_draw ();
++            return;
++        }
++
++        if (!animating || target_progress <= 0.0) {
++            if (progress <= 0.01 || progress >= 0.99) {
++                progress = 0.0;
++            }
++        }
++        start_progress = progress;
++        target_progress = 1.0;
++        duration_ms = OPEN_DURATION_MS * double.max (0.25, 1.0 - start_progress);
++        start_time_us = 0;
++        animating = true;
++        queue_draw ();
++        start_tick ();
++    }
++
++    public void start_close () {
++        stop_tick ();
++        if (!animations_enabled () || !get_mapped ()) {
++            progress = 0.0;
++            start_progress = 0.0;
++            target_progress = 0.0;
++            animating = false;
++            close_animation_finished ();
++            return;
++        }
++
++        start_progress = progress.clamp (0.0, 1.0);
++        if (start_progress <= 0.01) {
++            progress = 0.0;
++            target_progress = 0.0;
++            animating = false;
++            close_animation_finished ();
++            return;
++        }
++
++        target_progress = 0.0;
++        duration_ms = CLOSE_DURATION_MS * double.max (0.25, start_progress);
++        start_time_us = 0;
++        animating = true;
++        start_tick ();
++    }
++
++    public void reset_immediate () {
++        stop_tick ();
++        progress = 1.0;
++        start_progress = 1.0;
++        target_progress = 1.0;
++        animating = false;
++    }
++
++    private void start_tick () {
++        if (tick_id == 0) {
++            tick_id = add_tick_callback (on_tick);
++        }
++    }
++
++    public void stop_tick () {
++        if (tick_id != 0) {
++            remove_tick_callback (tick_id);
++            tick_id = 0;
++        }
++        start_time_us = 0;
++    }
++
++    private static double ease_out_back_subtle (double t) {
++        double p = t - 1.0;
++        return p * p * ((SPRING_OVERSHOOT_S + 1.0) * p + SPRING_OVERSHOOT_S) + 1.0;
++    }
++
++    private static double ease_in_cubic (double t) {
++        return t * t * t;
++    }
++
++    private bool on_tick (Gtk.Widget widget, Gdk.FrameClock frame_clock) {
++        int64 now_us = frame_clock.get_frame_time ();
++        if (start_time_us == 0) {
++            start_time_us = now_us;
++        }
++
++        double elapsed_ms = (double) (now_us - start_time_us) / 1000.0;
++        double raw_t = (duration_ms > 0.0) ? (elapsed_ms / duration_ms).clamp (0.0, 1.0) : 1.0;
++
++        if (target_progress > 0.5) {
++            double eased = ease_out_back_subtle (raw_t);
++            progress = start_progress + (1.0 - start_progress) * eased;
++        } else {
++            double eased = ease_in_cubic (raw_t);
++            progress = start_progress * (1.0 - eased);
++        }
++
++        queue_draw ();
++
++        if (raw_t >= 1.0) {
++            progress = target_progress;
++            animating = false;
++            tick_id = 0;
++            start_time_us = 0;
++
++            if (target_progress <= 0.0) {
++                close_animation_finished ();
++            }
++            return Source.REMOVE;
++        }
++
++        return Source.CONTINUE;
++    }
++
++    public override void snapshot (Gtk.Snapshot snapshot) {
++        if (child == null) {
++            return;
++        }
++
++        if (!animating && Math.fabs (progress - 1.0) <= 1e-4) {
++            base.snapshot (snapshot);
++            return;
++        }
++
++        float w = (float) get_width ();
++        float h = (float) get_height ();
++        if (w <= 1.0f || h <= 1.0f) {
++            base.snapshot (snapshot);
++            return;
++        }
++
++        float p = (float) progress;
++        float sx0 = (anchor_size / w).clamp (0.14f, 0.55f);
++        float sy0 = (anchor_size / h).clamp (0.18f, 0.60f);
++
++        float sx = (sx0 + (1.0f - sx0) * p).clamp (0.10f, 1.08f);
++        float sy = (sy0 + (1.0f - sy0) * p).clamp (0.10f, 1.08f);
++        float ty = (1.0f - p) * MORPH_LIFT_PX;
++        float alpha = (p * 2.4f).clamp (0.0f, 1.0f);
++
++        if (alpha <= 0.002f) {
++            return;
++        }
++
++        float cx = w * 0.5f;
++
++        snapshot.save ();
++        snapshot.push_opacity (alpha);
++        snapshot.translate (Graphene.Point () {
++            x = cx,
++            y = h + ty
++        });
++        snapshot.scale (sx, sy);
++        snapshot.translate (Graphene.Point () {
++            x = -cx,
++            y = -h
++        });
++
++        base.snapshot (snapshot);
++
++        snapshot.pop ();
++        snapshot.restore ();
++    }
++}
++
++public class Dock.WorkspaceGridPopover : Gtk.Popover {
++    public static unowned WorkspaceGridPopover? active_popover { get; private set; default = null; }
++
++    public Workspace workspace { get; construct; }
++    public bool is_dragging_out { get { return dragging_out; } }
++
++    public signal void morph_state_changed (bool expanded);
++
++    private static GLib.Settings? dock_settings = null;
++
++    private WorkspaceMorphBin morph_bin;
++    private Gtk.Box root_box;
 +    private Gtk.Label title_label;
 +    private Gtk.Label count_label;
 +    private Gtk.Label hint_label;
@@ -1046,24 +1385,46 @@ index 0000000..5d49890
 +    private bool drag_left_popover = false;
 +    private bool pointer_over_popover = false;
 +    private bool pending_rebuild = false;
++    private uint64 focused_uid_at_open = 0;
 +
 +    private ulong items_changed_id = 0;
 +    private ulong ws_index_id = 0;
++    private ulong active_ws_id = 0;
++    private ulong win_changed_id = 0;
++    private ulong icon_size_id = 0;
++
++    static construct {
++        dock_settings = new GLib.Settings ("io.elementary.dock");
++    }
 +
 +    public WorkspaceGridPopover (Workspace workspace) {
 +        Object (workspace: workspace);
 +    }
 +
++    public static void close_active (WorkspaceGridPopover? except = null) {
++        if (active_popover != null && active_popover != except) {
++            active_popover.close_grid_animated ();
++        }
++    }
++
++    public static void dismiss_on_focus_loss () {
++        if (active_popover != null && active_popover.visible && !active_popover.dragging_out) {
++            active_popover.close_grid_animated ();
++        }
++    }
++
 +    construct {
 +        position = Gtk.PositionType.TOP;
-+        autohide = true;
-+        has_arrow = true;
-+        set_offset (0, -1);
++        autohide = false;
++        has_arrow = false;
++        can_focus = true;
++        set_offset (0, -4);
 +        add_css_class ("workspace-grid-popover");
 +
 +        bool zh = is_zh_locale ();
 +
-+        var root_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
++        root_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
++        root_box.add_css_class ("workspace-grid-card");
 +        root_box.add_css_class ("workspace-grid-box");
 +
 +        var header_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
@@ -1087,6 +1448,7 @@ index 0000000..5d49890
 +        header_box.append (count_label);
 +
 +        flow_box = new Gtk.FlowBox () {
++            halign = Gtk.Align.CENTER,
 +            min_children_per_line = 2,
 +            max_children_per_line = 4,
 +            column_spacing = 8,
@@ -1137,19 +1499,82 @@ index 0000000..5d49890
 +        });
 +        root_box.add_controller (drop_motion);
 +
-+        child = root_box;
++        morph_bin = new WorkspaceMorphBin () {
++            child = root_box,
++            anchor_size = (float) dock_settings.get_int ("icon-size")
++        };
++        morph_bin.close_animation_finished.connect (() => {
++            if (visible) {
++                popdown ();
++            }
++        });
++
++        icon_size_id = dock_settings.changed["icon-size"].connect (() => {
++            morph_bin.anchor_size = (float) dock_settings.get_int ("icon-size");
++        });
++
++        child = morph_bin;
++
++        var key_ctrl = new Gtk.EventControllerKey ();
++        key_ctrl.key_pressed.connect ((keyval, keycode, state) => {
++            if (keyval == Gdk.Key.Escape) {
++                close_grid_animated ();
++                return true;
++            }
++            return false;
++        });
++        ((Gtk.Widget) this).add_controller (key_ctrl);
++
++        var focus_ctrl = new Gtk.EventControllerFocus ();
++        focus_ctrl.leave.connect (() => {
++            if (!dragging_out && visible && !morph_bin.is_closing ()) {
++                close_grid_animated ();
++            }
++        });
++        ((Gtk.Widget) this).add_controller (focus_ctrl);
++
++        closed.connect (() => {
++            morph_bin.reset_immediate ();
++            dragging_out = false;
++            drag_left_popover = false;
++            pointer_over_popover = false;
++            pending_rebuild = false;
++            remove_css_class ("dragging-out");
++            if (active_popover == this) {
++                active_popover = null;
++            }
++            morph_state_changed (false);
++        });
 +
 +        items_changed_id = workspace.windows.items_changed.connect (() => {
 +            if (dragging_out) {
 +                pending_rebuild = true;
 +                return;
 +            }
-+            if (visible) {
++            if (visible && !morph_bin.is_closing ()) {
 +                rebuild ();
 +            }
 +        });
 +
 +        ws_index_id = workspace.notify["index"].connect (update_header);
++
++        unowned var ws_sys = WindowSystem.get_default ();
++        active_ws_id = ws_sys.notify["active-workspace"].connect (() => {
++            if (visible && !dragging_out && !morph_bin.is_closing ()) {
++                close_grid_animated ();
++            }
++        });
++        win_changed_id = ws_sys.notify["windows"].connect (() => {
++            if (!visible || dragging_out || morph_bin.is_closing ()) {
++                return;
++            }
++            uint64 now_focused = get_current_focused_uid ();
++            if (now_focused != 0 && now_focused != focused_uid_at_open) {
++                focused_uid_at_open = now_focused;
++                close_grid_animated ();
++            }
++        });
++
 +        update_header ();
 +    }
 +
@@ -1158,6 +1583,12 @@ index 0000000..5d49890
 +    }
 +
 +    public void cleanup () {
++        if (morph_bin != null) {
++            morph_bin.stop_tick ();
++        }
++        if (active_popover == this) {
++            active_popover = null;
++        }
 +        if (items_changed_id != 0) {
 +            if (SignalHandler.is_connected (workspace.windows, items_changed_id)) {
 +                SignalHandler.disconnect (workspace.windows, items_changed_id);
@@ -1170,11 +1601,95 @@ index 0000000..5d49890
 +            }
 +            ws_index_id = 0;
 +        }
++        unowned var ws_sys = WindowSystem.get_default ();
++        if (active_ws_id != 0) {
++            if (SignalHandler.is_connected (ws_sys, active_ws_id)) {
++                SignalHandler.disconnect (ws_sys, active_ws_id);
++            }
++            active_ws_id = 0;
++        }
++        if (win_changed_id != 0) {
++            if (SignalHandler.is_connected (ws_sys, win_changed_id)) {
++                SignalHandler.disconnect (ws_sys, win_changed_id);
++            }
++            win_changed_id = 0;
++        }
++        if (icon_size_id != 0 && dock_settings != null) {
++            if (SignalHandler.is_connected (dock_settings, icon_size_id)) {
++                SignalHandler.disconnect (dock_settings, icon_size_id);
++            }
++            icon_size_id = 0;
++        }
++    }
++
++    private static uint64 get_current_focused_uid () {
++        unowned var windows = WindowSystem.get_default ().windows;
++        for (uint i = 0; i < windows.length; i++) {
++            var w = windows[i];
++            if (w.has_focus) {
++                return w.uid;
++            }
++        }
++        return 0;
++    }
++
++    public void toggle_grid () {
++        if (visible && !morph_bin.is_closing ()) {
++            close_grid_animated ();
++        } else {
++            open_grid ();
++        }
 +    }
 +
 +    public void open_grid () {
++        close_active (this);
++
++        dragging_out = false;
++        remove_css_class ("dragging-out");
++        focused_uid_at_open = get_current_focused_uid ();
++
 +        rebuild ();
-+        popup ();
++        morph_bin.prepare_open ();
++
++        active_popover = this;
++        morph_state_changed (true);
++
++        if (!visible) {
++            popup ();
++        }
++
++        Idle.add_once (() => {
++            if (visible && !morph_bin.is_closing ()) {
++                grab_focus ();
++            }
++        });
++    }
++
++    public void close_grid_animated () {
++        if (!visible) {
++            if (active_popover == this) {
++                active_popover = null;
++            }
++            morph_state_changed (false);
++            return;
++        }
++        if (morph_bin.is_closing ()) {
++            return;
++        }
++
++        morph_state_changed (false);
++        morph_bin.start_close ();
++    }
++
++    public void close_grid_immediate () {
++        morph_bin.reset_immediate ();
++        morph_state_changed (false);
++        if (active_popover == this) {
++            active_popover = null;
++        }
++        if (visible) {
++            popdown ();
++        }
 +    }
 +
 +    private static bool is_zh_locale () {
@@ -1298,18 +1813,19 @@ index 0000000..5d49890
 +            button = 0
 +        };
 +        click.pressed.connect ((n_press, x, y) => {
++            // Never claim BUTTON_PRIMARY on press so Gtk.DragSource can initiate drags cleanly
 +            if (click.get_current_button () == Gdk.BUTTON_MIDDLE) {
 +                click.set_state (Gtk.EventSequenceState.CLAIMED);
 +            }
 +        });
 +        click.released.connect ((n_press, x, y) => {
-+            if (dragging_out || !tile_box.contains (x, y)) {
++            if (dragging_out || morph_bin.is_closing () || !tile_box.contains (x, y)) {
 +                return;
 +            }
 +            switch (click.get_current_button ()) {
 +                case Gdk.BUTTON_PRIMARY:
 +                    click.set_state (Gtk.EventSequenceState.CLAIMED);
-+                    popdown ();
++                    close_grid_animated ();
 +                    WindowSystem.get_default ().focus_window.begin (win.uid);
 +                    break;
 +                case Gdk.BUTTON_MIDDLE:
@@ -1349,7 +1865,6 @@ index 0000000..5d49890
 +            dragging_out = true;
 +            drag_left_popover = false;
 +            pointer_over_popover = true;
-+            autohide = false;
 +            add_css_class ("dragging-out");
 +        });
 +        tile_drag.drag_cancel.connect ((drag, reason) => {
@@ -1359,7 +1874,8 @@ index 0000000..5d49890
 +            if (reason == Gdk.DragCancelReason.NO_TARGET && left) {
 +                pull_window_to_active_workspace.begin (win);
 +            }
-+            return true;
++            // Return false so GTK4 always runs its complete drag-cancel cleanup
++            return false;
 +        });
 +        tile_drag.drag_end.connect ((drag, delete_data) => {
 +            finish_drag_ui (true);
@@ -1373,26 +1889,25 @@ index 0000000..5d49890
 +        };
 +    }
 +
-+    private void finish_drag_ui (bool should_popdown) {
++    private void finish_drag_ui (bool should_close) {
 +        if (!dragging_out) {
 +            return;
 +        }
 +        dragging_out = false;
 +        remove_css_class ("dragging-out");
-+        autohide = true;
 +
 +        bool need_rebuild = pending_rebuild;
 +        pending_rebuild = false;
 +
-+        if (should_popdown) {
++        if (should_close) {
 +            Idle.add_once (() => {
 +                if (visible) {
-+                    popdown ();
++                    close_grid_animated ();
 +                }
 +            });
 +        } else if (need_rebuild && visible) {
 +            Idle.add_once (() => {
-+                if (visible && !dragging_out) {
++                if (visible && !dragging_out && !morph_bin.is_closing ()) {
 +                    rebuild ();
 +                }
 +            });
