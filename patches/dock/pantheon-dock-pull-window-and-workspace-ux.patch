@@ -1,37 +1,157 @@
 diff --git a/data/Application.css b/data/Application.css
-index bfd5c8a..046bedb 100644
+index bfd5c8a..25df93e 100644
 --- a/data/Application.css
 +++ b/data/Application.css
-@@ -142,6 +142,28 @@ icongroup:drop(active) .icon-group-bin {
+@@ -45,6 +45,19 @@ launcher {
+     padding-bottom: 0px;
+ }
+ 
++launcher.drag-placeholder .item-bin {
++    background: alpha(@bg_color, 0.28);
++    border-radius: 10px;
++    outline: 1px dashed alpha(@fg_color, 0.28);
++    outline-offset: -1px;
++    box-shadow: inset 0 0 0 1px alpha(@highlight_color, 0.16);
++}
++
++launcher.drag-placeholder .item-overlay {
++    opacity: 0.28;
++    transition: opacity 120ms ease;
++}
++
+ launcher progressbar {
+     margin-left: 6px;
+     margin-right: 6px;
+@@ -81,15 +94,15 @@ icongroup {
+ }
+ 
+ icongroup .icon-group-bin {
+-    background: alpha(@base_color, 0.4);
++    background: alpha(@bg_color, 0.62);
+     box-shadow:
+-        inset 0 -1px 0 0 alpha(@highlight_color, 0.2),
+-        inset 0 1px 0 0 alpha(@highlight_color, 0.3),
+-        inset 1px 0 0 0 alpha(@highlight_color, 0.07),
+-        inset -1px 0 0 0 alpha(@highlight_color, 0.07),
+-        0 0 0 1px alpha(@borders, 0.3),
+-        0 1px 1px alpha(@borders, 0.2),
+-        0 1px 4px alpha(@borders, 0.4);
++        inset 0 -1px 0 0 alpha(@highlight_color, 0.18),
++        inset 0 1px 0 0 alpha(@highlight_color, 0.34),
++        inset 1px 0 0 0 alpha(@highlight_color, 0.08),
++        inset -1px 0 0 0 alpha(@highlight_color, 0.08),
++        0 0 0 1px alpha(@borders, 0.55),
++        0 1px 2px alpha(black, 0.14),
++        0 2px 5px alpha(black, 0.18);
+     border-radius: 6px;
+     border-spacing: 3px;
+     transition:
+@@ -99,13 +112,13 @@ icongroup .icon-group-bin {
+ }
+ 
+ icongroup.running .icon-group-bin {
+-    background: alpha(@base_color, 0.7);
++    background: alpha(@bg_color, 0.78);
+     box-shadow:
+-        inset 0 -1px 0 0 alpha(@highlight_color, 0.2),
+-        inset 0 1px 0 0 alpha(@highlight_color, 0.3),
+-        inset 1px 0 0 0 alpha(@highlight_color, 0.07),
+-        inset -1px 0 0 0 alpha(@highlight_color, 0.07),
+-        0 0 0 1px alpha(@borders, 0.3),
++        inset 0 -1px 0 0 alpha(@highlight_color, 0.20),
++        inset 0 1px 0 0 alpha(@highlight_color, 0.36),
++        inset 1px 0 0 0 alpha(@highlight_color, 0.08),
++        inset -1px 0 0 0 alpha(@highlight_color, 0.08),
++        0 0 0 1px alpha(@borders, 0.60),
+         0 4px 6px -1px alpha(@borders, 0.8),
+         0 3px 2px -1px alpha(@borders, 0.6);
+ }
+@@ -113,11 +126,11 @@ icongroup.running .icon-group-bin {
+ icongroup:active .icon-group-bin,
+ icongroup.running:active .icon-group-bin {
+     box-shadow:
+-        inset 0 -1px 0 0 alpha(@highlight_color, 0.2),
+-        inset 0 1px 0 0 alpha(@highlight_color, 0.3),
+-        inset 1px 0 0 0 alpha(@highlight_color, 0.07),
+-        inset -1px 0 0 0 alpha(@highlight_color, 0.07),
+-        0 0 0 1px alpha(@borders, 0.3),
++        inset 0 -1px 0 0 alpha(@highlight_color, 0.18),
++        inset 0 1px 0 0 alpha(@highlight_color, 0.34),
++        inset 1px 0 0 0 alpha(@highlight_color, 0.08),
++        inset -1px 0 0 0 alpha(@highlight_color, 0.08),
++        0 0 0 1px alpha(@borders, 0.55),
+         0 2px 4px alpha(@borders, 0.4),
+         0 2px 1px alpha(@borders, 0.3);
+     transform: scale(0.92);
+@@ -127,23 +140,57 @@ icongroup.running:active .icon-group-bin {
+ }
+ 
+ icongroup:drop(active) .icon-group-bin {
+-    background: alpha(@base_color, 0.5);
++    background: alpha(@bg_color, 0.72);
+     box-shadow:
+-        inset 0 -1px 0 0 alpha(@highlight_color, 0.2),
+-        inset 0 1px 0 0 alpha(@highlight_color, 0.3),
+-        inset 1px 0 0 0 alpha(@highlight_color, 0.07),
+-        inset -1px 0 0 0 alpha(@highlight_color, 0.07),
+-        0 0 0 1px alpha(@borders, 0.3),
+-        0 1px 1px alpha(@borders, 0.2),
+-        0 1px 4px alpha(@borders, 0.4);
++        inset 0 -1px 0 0 alpha(@highlight_color, 0.22),
++        inset 0 1px 0 0 alpha(@highlight_color, 0.36),
++        inset 1px 0 0 0 alpha(@highlight_color, 0.08),
++        inset -1px 0 0 0 alpha(@highlight_color, 0.08),
++        0 0 0 1px alpha(@borders, 0.60),
++        0 1px 2px alpha(black, 0.16),
++        0 2px 6px alpha(black, 0.22);
+     transform: scale(1.1);
+     transition:
+         box-shadow 300ms cubic-bezier(0.4, 0, 0.2, 1),
          transform 300ms cubic-bezier(0.4, 3, 0.2, 1);
  }
  
+-.reduce-transparency icongroup bin {
+-    background: @base_color;
 +icongroup.workspace-drop-target .icon-group-bin {
-+    background: alpha(@accent_color, 0.22);
++    background: alpha(@bg_color, 0.78);
 +    box-shadow:
-+        inset 0 -1px 0 0 alpha(@highlight_color, 0.25),
-+        inset 0 1px 0 0 alpha(@highlight_color, 0.35),
-+        0 0 0 2px @accent_color,
-+        0 2px 6px alpha(@accent_color, 0.25);
-+    transform: scale(1.08);
++        inset 0 1px 0 0 alpha(@highlight_color, 0.55),
++        0 0 0 1px alpha(@highlight_color, 0.45),
++        0 2px 8px alpha(black, 0.22);
++    transform: scale(1.06);
 +    transition:
 +        background 150ms cubic-bezier(0.4, 0, 0.2, 1),
 +        box-shadow 150ms cubic-bezier(0.4, 0, 0.2, 1),
 +        transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
 +}
 +
-+icongroup.workspace-morphed .icon-group-bin {
-+    opacity: 0.35;
-+    transform: translateY(-4px) scale(0.94);
-+    transition:
-+        opacity 180ms cubic-bezier(0.4, 0, 0.2, 1),
-+        transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
++icongroup .icon-group-bin flowbox {
++    transition: opacity 140ms ease;
 +}
 +
- .reduce-transparency icongroup bin {
-     background: @base_color;
++icongroup.workspace-morphed .icon-group-bin flowbox {
++    opacity: 0;
++    transition: opacity 80ms ease;
++}
++
++icongroup .workspace-collapse-arrow {
++    color: alpha(@fg_color, 0.85);
++    opacity: 0;
++    transition: opacity 140ms ease;
++}
++
++icongroup.workspace-morphed .workspace-collapse-arrow {
++    opacity: 1;
++    transition: opacity 180ms ease;
++}
++
++.reduce-transparency icongroup bin,
++.reduce-transparency icongroup .icon-group-bin {
++    background: @bg_color;
  }
-@@ -176,3 +198,95 @@ backgrounditem .close-button {
+ 
+ icongroup .add-image {
+@@ -176,3 +223,109 @@ backgrounditem .close-button {
  .running-indicator:disabled {
      color: @fg_color;
  }
@@ -46,47 +166,49 @@ index bfd5c8a..046bedb 100644
 +}
 +
 +.workspace-grid-card {
-+    background: alpha(@bg_color, 0.94);
++    background: alpha(@bg_color, 0.52);
 +    box-shadow:
-+        inset 0 -1px 0 0 alpha(@highlight_color, 0.25),
-+        inset 0 1px 0 0 alpha(@highlight_color, 0.45),
-+        inset 1px 0 0 0 alpha(@highlight_color, 0.12),
-+        inset -1px 0 0 0 alpha(@highlight_color, 0.12),
-+        0 0 0 1px @borders,
-+        0 6px 20px alpha(black, 0.32),
-+        0 2px 6px alpha(black, 0.22);
++        inset 0 -1px 0 0 alpha(@highlight_color, 0.24),
++        inset 0 1px 0 0 alpha(@highlight_color, 0.36),
++        inset 1px 0 0 0 alpha(@highlight_color, 0.09),
++        inset -1px 0 0 0 alpha(@highlight_color, 0.09),
++        0 0 0 1px alpha(@borders, 0.85),
++        0 6px 20px alpha(black, 0.30),
++        0 2px 6px alpha(black, 0.20);
 +    border-radius: 12px;
 +    transition: opacity 140ms ease;
 +}
 +
-+.reduce-transparency .workspace-grid-card {
++.workspace-grid-arrow {
++    background: alpha(@bg_color, 0.52);
++    box-shadow:
++        inset 0 -1px 0 0 alpha(@highlight_color, 0.24),
++        inset -1px 0 0 0 alpha(@highlight_color, 0.09),
++        0 0 0 1px alpha(@borders, 0.85),
++        0 3px 8px alpha(black, 0.22);
++    border-radius: 3px;
++    transition: opacity 140ms ease;
++}
++
++.workspace-grid-content {
++    padding: 12px;
++    transition: opacity 140ms ease;
++}
++
++.reduce-transparency .workspace-grid-card,
++.reduce-transparency .workspace-grid-arrow {
 +    background: @bg_color;
 +}
 +
-+popover.workspace-grid-popover.dragging-out .workspace-grid-card {
++popover.workspace-grid-popover.dragging-out .workspace-grid-card,
++popover.workspace-grid-popover.dragging-out .workspace-grid-arrow,
++popover.workspace-grid-popover.dragging-out .workspace-grid-content {
 +    opacity: 0.52;
 +}
 +
-+.workspace-grid-box {
-+    padding: 12px 14px;
-+    min-width: 216px;
-+}
-+
-+.workspace-grid-header {
-+    padding: 0 2px;
-+}
-+
-+.workspace-grid-count {
-+    font-size: 0.85em;
-+}
-+
 +.workspace-grid-empty {
-+    padding: 18px 16px;
-+}
-+
-+.workspace-grid-hint {
-+    font-size: 0.8em;
-+    padding-top: 2px;
++    color: @fg_color;
++    opacity: 0.42;
 +}
 +
 +.workspace-window-tile {
@@ -101,6 +223,18 @@ index bfd5c8a..046bedb 100644
 +.workspace-grid-flowbox flowboxchild {
 +    padding: 0;
 +    border-radius: 6px;
++    outline: none;
++    outline-width: 0;
++    box-shadow: none;
++}
++
++.workspace-grid-flowbox flowboxchild:focus,
++.workspace-grid-flowbox flowboxchild:focus-visible,
++.workspace-window-tile:focus,
++.workspace-window-tile:focus-visible {
++    outline: none;
++    outline-width: 0;
++    box-shadow: none;
 +}
 +
 +.workspace-window-tile:hover {
@@ -112,12 +246,12 @@ index bfd5c8a..046bedb 100644
 +}
 +
 +.workspace-window-tile.focused {
-+    background: alpha(@accent_color, 0.12);
-+    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.35);
++    background: alpha(@fg_color, 0.11);
++    box-shadow: inset 0 1px 0 0 alpha(@highlight_color, 0.25);
 +}
 +
 +.workspace-window-tile.focused:hover {
-+    background: alpha(@accent_color, 0.18);
++    background: alpha(@fg_color, 0.15);
 +}
 +
 +.workspace-window-tile.hidden-window {
@@ -128,7 +262,7 @@ index bfd5c8a..046bedb 100644
 +    font-size: 0.85em;
 +}
 diff --git a/src/AppSystem/Launcher.vala b/src/AppSystem/Launcher.vala
-index ac64b5f..bac977e 100644
+index ac64b5f..5b2d686 100644
 --- a/src/AppSystem/Launcher.vala
 +++ b/src/AppSystem/Launcher.vala
 @@ -61,6 +61,9 @@ public class Dock.Launcher : BaseItem {
@@ -197,7 +331,7 @@ index ac64b5f..bac977e 100644
          var context = event_display.get_app_launch_context ();
          context.set_timestamp (gesture_click.get_current_event_time ());
  
-@@ -406,7 +436,71 @@ public class Dock.Launcher : BaseItem {
+@@ -406,7 +436,70 @@ public class Dock.Launcher : BaseItem {
          );
      }
  
@@ -205,7 +339,7 @@ index ac64b5f..bac977e 100644
 +        pulled_to_window = false;
 +        dragging_pull = false;
 +
-+        if (TrayBridge.get_default ().dock_pull_to_window) {
++        if (!edit_drag_mode && TrayBridge.get_default ().dock_pull_to_window) {
 +            dragging_pull = true;
 +            string app_id = app.app_info.get_id () ?? "";
 +            uint64 preferred_uid = (app.windows.length > 0) ? app.windows[0].uid : 0;
@@ -254,14 +388,13 @@ index ac64b5f..bac977e 100644
 +            WindowSystem.get_default ().end_dock_icon_drag.begin ();
 +        }
 +
-+        if (TrayBridge.get_default ().dock_pull_to_window) {
++        if (!edit_drag_mode) {
 +            if (pulled_to_window) {
 +                pulled_to_window = false;
 +                return true;
 +            }
 +
-+            // Never unpin or poof pinned apps when pull-to-window is active;
-+            // intentional unpinning remains in the right-click menu ("Keep in Dock").
++            // Plain drag without Ctrl/Shift/Alt never unpins or poofs pinned apps.
 +            // Return false so GTK4 always runs its clean standard cancel teardown.
 +            return false;
 +        }
@@ -270,10 +403,49 @@ index ac64b5f..bac977e 100644
              var popover = new PoofPopover ();
  
 diff --git a/src/BaseItem.vala b/src/BaseItem.vala
-index 3973605..e4e8c1e 100644
+index 3973605..a1e3d0f 100644
 --- a/src/BaseItem.vala
 +++ b/src/BaseItem.vala
-@@ -58,6 +58,7 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -30,9 +30,15 @@ public class Dock.BaseItem : Gtk.Box {
+      */
+     public Group group { get; construct; }
+ 
++    private const Gdk.ModifierType EDIT_DRAG_MODIFIERS =
++        Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.ALT_MASK;
++
+     public int icon_size { get; set; }
+     public double current_pos { get; set; }
+     public new string tooltip_text { get; set; }
++    public bool edit_drag_mode { get; protected set; default = false; }
++
++    private bool drag_in_progress = false;
+ 
+     private bool _moving;
+     public bool moving {
+@@ -44,12 +50,21 @@ public class Dock.BaseItem : Gtk.Box {
+                 reset_zoom_state ();
+                 bin.width_request = bin.get_width ();
+                 bin.height_request = bin.get_height ();
++
++                if (group == Group.LAUNCHER && !edit_drag_mode && drag_in_progress) {
++                    overlay.visible = true;
++                    add_css_class ("drag-placeholder");
++                } else {
++                    remove_css_class ("drag-placeholder");
++                    overlay.visible = false;
++                }
+             } else {
+                 bin.width_request = -1;
+                 bin.height_request = -1;
++                remove_css_class ("drag-placeholder");
++                overlay.visible = true;
+             }
+ 
+-            overlay.visible = !value;
+             ItemManager.get_default ().wake_zoom_animation ();
+         }
+     }
+@@ -58,6 +73,7 @@ public class Dock.BaseItem : Gtk.Box {
  
      protected Gtk.Overlay overlay;
      protected Gtk.GestureClick gesture_click;
@@ -281,7 +453,27 @@ index 3973605..e4e8c1e 100644
  
      private ZoomBin zoom_bin;
      protected Granite.Bin bin { get; private set; }
-@@ -245,9 +246,11 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -110,11 +126,13 @@ public class Dock.BaseItem : Gtk.Box {
+         overlay = new Gtk.Overlay () {
+             overflow = VISIBLE
+         };
++        overlay.add_css_class ("item-overlay");
+ 
+         // We need the bin because we need the animation to run even if the overlay is not visible
+         zoom_bin = new ZoomBin () {
+             child = overlay
+         };
++        zoom_bin.add_css_class ("item-bin");
+         bin = zoom_bin;
+ 
+         append (bin);
+@@ -240,15 +258,17 @@ public class Dock.BaseItem : Gtk.Box {
+             return;
+         }
+ 
+-        var drop_target = new Gtk.DropTarget (typeof (BaseItem), MOVE) {
++        var drop_target = new Gtk.DropTarget (typeof (BaseItem), Gdk.DragAction.MOVE | Gdk.DragAction.COPY) {
+             preload = true
          };
          add_controller (drop_target);
          drop_target.enter.connect (on_drop_enter);
@@ -290,11 +482,13 @@ index 3973605..e4e8c1e 100644
          drop_target.drop.connect (on_drop);
  
 -        var drag_source = new Gtk.DragSource () {
+-            actions = MOVE
 +        drag_source = new Gtk.DragSource () {
-             actions = MOVE
++            actions = Gdk.DragAction.MOVE | Gdk.DragAction.COPY
          };
          add_controller (drag_source);
-@@ -280,6 +283,9 @@ public class Dock.BaseItem : Gtk.Box {
+         drag_source.prepare.connect (on_drag_prepare);
+@@ -280,6 +300,9 @@ public class Dock.BaseItem : Gtk.Box {
  
      public void set_revealed (bool revealed) {
          if (!revealed) {
@@ -304,17 +498,46 @@ index 3973605..e4e8c1e 100644
              set_zoom_pressed (false);
              ItemManager.get_default ().wake_zoom_animation ();
          }
-@@ -356,13 +362,17 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -351,19 +374,48 @@ public class Dock.BaseItem : Gtk.Box {
+         drag_offset_x = (int) x;
+         drag_offset_y = (int) y;
+ 
++        if (group == Group.LAUNCHER) {
++            var state = drag_source.get_current_event_state ();
++            edit_drag_mode = ((state & EDIT_DRAG_MODIFIERS) != 0);
++        } else {
++            edit_drag_mode = true;
++        }
++
+         var val = Value (typeof (BaseItem));
+         val.set_object (this);
          return new Gdk.ContentProvider.for_value (val);
      }
  
 -    private void on_drag_begin (Gtk.DragSource drag_source, Gdk.Drag drag) {
 +    private void on_drag_begin (Gtk.DragSource source, Gdk.Drag drag) {
 +        WorkspaceGridPopover.close_active ();
++
++        if (open_tooltip_timeout_id > 0) {
++            GLib.Source.remove (open_tooltip_timeout_id);
++            open_tooltip_timeout_id = 0;
++        }
++        if (popover_tooltip.visible) {
++            popover_tooltip.popdown ();
++        }
++
++        if (group == Group.LAUNCHER && !edit_drag_mode) {
++            var state = source.get_current_event_state ();
++            if ((state & EDIT_DRAG_MODIFIERS) != 0) {
++                edit_drag_mode = true;
++            }
++        }
++
          var paintable = new Gtk.WidgetPaintable (overlay);
 -        drag_source.set_icon (paintable.get_current_image (), drag_offset_x, drag_offset_y);
 +        source.set_icon (paintable.get_current_image (), drag_offset_x, drag_offset_y);
  
++        drag_in_progress = true;
          moving = true;
 +        drag_started (source, drag);
      }
@@ -322,17 +545,38 @@ index 3973605..e4e8c1e 100644
 +    protected virtual void drag_started (Gtk.DragSource source, Gdk.Drag drag) {}
 +
      private bool on_drag_cancel (Gdk.Drag drag, Gdk.DragCancelReason reason) {
++        drag_in_progress = false;
          moving = false;
          return drag_cancelled (drag, reason);
-@@ -376,17 +386,66 @@ public class Dock.BaseItem : Gtk.Box {
+     }
+@@ -373,18 +425,83 @@ public class Dock.BaseItem : Gtk.Box {
+     }
+ 
+     private void on_drag_end () {
++        drag_in_progress = false;
          if (moving) {
              moving = false;
          }
 +        drag_ended ();
-     }
- 
++        edit_drag_mode = false;
++    }
++
 +    protected virtual void drag_ended () {}
 +
++    private static Gdk.DragAction resolve_accepted_action (Gtk.DropTarget drop_target) {
++        var drop = drop_target.get_current_drop ();
++        if (drop != null) {
++            var actions = drop.get_actions ();
++            if ((actions & Gdk.DragAction.MOVE) != 0) {
++                return Gdk.DragAction.MOVE;
++            }
++            if ((actions & Gdk.DragAction.COPY) != 0) {
++                return Gdk.DragAction.COPY;
++            }
++        }
++        return Gdk.DragAction.MOVE;
+     }
+ 
      private Gdk.DragAction on_drop_enter (Gtk.DropTarget drop_target, double x, double y) {
          var val = drop_target.get_value ();
 -        if (val != null && is_allowed_drop (val)) {
@@ -340,38 +584,39 @@ index 3973605..e4e8c1e 100644
 +        if (val != null) {
 +            if (is_allowed_drop (val)) {
 +                calculate_dnd_move ((BaseItem) val.get_object (), x, y);
-+                return MOVE;
++                return resolve_accepted_action (drop_target);
 +            }
 +            var obj = val.get_object ();
 +            if (obj == this) {
-+                return MOVE;
++                return (group == Group.LAUNCHER && !edit_drag_mode) ? (Gdk.DragAction) 0 : resolve_accepted_action (drop_target);
 +            }
 +            if (obj != null) {
 +                return on_foreign_drop_enter (obj, x, y);
 +            }
-+        }
-+
-+        return MOVE;
+         }
+ 
+-        return MOVE;
++        return resolve_accepted_action (drop_target);
 +    }
 +
 +    private Gdk.DragAction on_drop_motion (Gtk.DropTarget drop_target, double x, double y) {
 +        var val = drop_target.get_value ();
 +        if (val != null) {
 +            if (is_allowed_drop (val)) {
-+                return MOVE;
++                return resolve_accepted_action (drop_target);
 +            }
 +            var obj = val.get_object ();
 +            if (obj == this) {
-+                return MOVE;
++                return (group == Group.LAUNCHER && !edit_drag_mode) ? (Gdk.DragAction) 0 : resolve_accepted_action (drop_target);
 +            }
 +            if (obj != null) {
 +                return on_foreign_drop_motion (obj, x, y);
 +            }
-         }
- 
-         return MOVE;
-     }
- 
++        }
++
++        return resolve_accepted_action (drop_target);
++    }
++
 +    private void on_drop_leave () {
 +        on_foreign_drop_leave ();
 +    }
@@ -388,17 +633,18 @@ index 3973605..e4e8c1e 100644
 +
 +    protected virtual bool on_foreign_drop (Object obj) {
 +        return false;
-+    }
-+
+     }
+ 
      /**
-      * Calculates which side of #this source should be moved to.
-      * Depends on the direction from which the mouse cursor entered
-@@ -406,6 +465,17 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -406,23 +523,47 @@ public class Dock.BaseItem : Gtk.Box {
              ((BaseItem) val.get_object ()).moving = false;
              return true;
          }
 +        var obj = val.get_object ();
 +        if (obj == this) {
++            if (group == Group.LAUNCHER && !edit_drag_mode) {
++                return false;
++            }
 +            moving = false;
 +            return true;
 +        }
@@ -411,6 +657,36 @@ index 3973605..e4e8c1e 100644
          return false;
      }
  
+     private bool is_allowed_drop (Value val) {
+         var obj = val.get_object ();
+-        return obj != null && obj is BaseItem && ((BaseItem) obj).group == group && obj != this;
++        if (obj == null || !(obj is BaseItem) || obj == this) {
++            return false;
++        }
++        var source_item = (BaseItem) obj;
++        if (source_item.group != group) {
++            return false;
++        }
++        if (source_item.group == Group.LAUNCHER && !source_item.edit_drag_mode) {
++            return false;
++        }
++        return true;
+     }
+ 
+     private void wait_and_show_tooltip (uint delay_ms) {
+-        if ((popover_menu == null || !popover_menu.visible) && tooltip_text != null) {
++        if (!moving && (popover_menu == null || !popover_menu.visible) && tooltip_text != null) {
+             // Add timeout to avoid "Error 71 (Protocol error) dispatching to Wayland display".
+             // This error is probably caused by a bug in GTK caused by the Nvidia driver at least up to v580.
+             // See https://github.com/elementary/dock/issues/559
+ 
+             open_tooltip_timeout_id = GLib.Timeout.add_once (delay_ms, () => {
+                 open_tooltip_timeout_id = 0;
+-                if (popover_menu == null || !popover_menu.visible) {
++                if (!moving && (popover_menu == null || !popover_menu.visible)) {
+                     popover_tooltip.popup ();
+                 }
+             });
 diff --git a/src/ContainerItem.vala b/src/ContainerItem.vala
 index 4442ea7..87530d8 100644
 --- a/src/ContainerItem.vala
@@ -534,11 +810,74 @@ index 896513a..4663cca 100644
          if (new_hover_zoom != dock_hover_zoom) {
              dock_hover_zoom = new_hover_zoom;
          }
+diff --git a/src/ItemManager.vala b/src/ItemManager.vala
+index 727cbfd..c436fa5 100644
+--- a/src/ItemManager.vala
++++ b/src/ItemManager.vala
+@@ -226,7 +226,11 @@
+ 
+     public void move_launcher_after (BaseItem source, int target_index) {
+         if (source is Launcher) {
+-            AppSystem.get_default ().reorder_app (source.app, target_index);
++            var launcher = (Launcher) source;
++            if (!launcher.edit_drag_mode && source != added_launcher) {
++                return;
++            }
++            AppSystem.get_default ().reorder_app (launcher.app, target_index);
+         } else if (source is WorkspaceIconGroup) {
+             WorkspaceSystem.get_default ().reorder_workspace (source.workspace, target_index);
+         } else {
 diff --git a/src/MainWindow.vala b/src/MainWindow.vala
-index 2d05ae0..f867fe1 100644
+index 2d05ae0..77a77a1 100644
 --- a/src/MainWindow.vala
 +++ b/src/MainWindow.vala
-@@ -78,6 +78,48 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
+@@ -57,7 +57,44 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
+         remove_css_class ("background");
+ 
+         // Fixes DnD reordering of launchers failing on a very small line between two launchers
+-        var drop_target_launcher = new Gtk.DropTarget (typeof (Launcher), MOVE);
++        var drop_target_launcher = new Gtk.DropTarget (typeof (Launcher), Gdk.DragAction.MOVE | Gdk.DragAction.COPY) {
++            preload = true
++        };
++        drop_target_launcher.enter.connect ((x, y) => {
++            var val = drop_target_launcher.get_value ();
++            if (val != null) {
++                var launcher = val.get_object () as Launcher;
++                if (launcher != null && !launcher.edit_drag_mode) {
++                    return (Gdk.DragAction) 0;
++                }
++            }
++            var drop = drop_target_launcher.get_current_drop ();
++            if (drop != null && (drop.get_actions () & Gdk.DragAction.MOVE) == 0 && (drop.get_actions () & Gdk.DragAction.COPY) != 0) {
++                return Gdk.DragAction.COPY;
++            }
++            return Gdk.DragAction.MOVE;
++        });
++        drop_target_launcher.motion.connect ((x, y) => {
++            var val = drop_target_launcher.get_value ();
++            if (val != null) {
++                var launcher = val.get_object () as Launcher;
++                if (launcher != null && !launcher.edit_drag_mode) {
++                    return (Gdk.DragAction) 0;
++                }
++            }
++            var drop = drop_target_launcher.get_current_drop ();
++            if (drop != null && (drop.get_actions () & Gdk.DragAction.MOVE) == 0 && (drop.get_actions () & Gdk.DragAction.COPY) != 0) {
++                return Gdk.DragAction.COPY;
++            }
++            return Gdk.DragAction.MOVE;
++        });
++        drop_target_launcher.drop.connect ((val, x, y) => {
++            var launcher = val.get_object () as Launcher;
++            if (launcher != null && !launcher.edit_drag_mode) {
++                return false;
++            }
++            return true;
++        });
+         launcher_manager.add_controller (drop_target_launcher);
+ 
+         launcher_manager.realize.connect (init_panel);
+@@ -78,6 +115,48 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
          }
  
          window_drag_manager = new WindowDragManager (this);
@@ -588,10 +927,10 @@ index 2d05ae0..f867fe1 100644
  
      private void update_transparency () {
 diff --git a/src/WindowSystem/DesktopIntegration.vala b/src/WindowSystem/DesktopIntegration.vala
-index a29cda8..a02002b 100644
+index a29cda8..8becf2c 100644
 --- a/src/WindowSystem/DesktopIntegration.vala
 +++ b/src/WindowSystem/DesktopIntegration.vala
-@@ -22,14 +22,19 @@ public interface Dock.DesktopIntegration : GLib.Object {
+@@ -22,14 +22,21 @@ public interface Dock.DesktopIntegration : GLib.Object {
      public signal void windows_changed ();
      public signal void active_workspace_changed ();
      public signal void workspace_removed (int index);
@@ -610,6 +949,8 @@ index a29cda8..a02002b 100644
 +    public abstract async void begin_dock_icon_drag (string app_id, uint64 preferred_uid) throws GLib.DBusError, GLib.IOError;
 +    public abstract async void end_dock_icon_drag () throws GLib.DBusError, GLib.IOError;
 +    public abstract async void emerge_window_from_point (uint64 uid, int x, int y) throws GLib.DBusError, GLib.IOError;
++    public abstract async void set_dock_popover_blur (bool active, uint left, uint right, uint top, uint bottom, uint clip_radius) throws GLib.DBusError, GLib.IOError;
++    public abstract async void set_dock_popover_blur_opacity (double opacity) throws GLib.DBusError, GLib.IOError;
  }
 diff --git a/src/WindowSystem/Window.vala b/src/WindowSystem/Window.vala
 index 76dd315..1c0cc35 100644
@@ -687,7 +1028,7 @@ index 76dd315..1c0cc35 100644
      }
  }
 diff --git a/src/WindowSystem/WindowSystem.vala b/src/WindowSystem/WindowSystem.vala
-index de3c9ff..f3c7166 100644
+index de3c9ff..1fe90f0 100644
 --- a/src/WindowSystem/WindowSystem.vala
 +++ b/src/WindowSystem/WindowSystem.vala
 @@ -10,6 +10,7 @@
@@ -708,7 +1049,7 @@ index de3c9ff..f3c7166 100644
          } catch (Error e) {
              critical ("Failed to get desktop integration: %s", e.message);
          }
-@@ -90,4 +94,69 @@
+@@ -90,4 +94,102 @@
              critical ("Failed to move window to workspace: %s", e.message);
          }
      }
@@ -777,9 +1118,42 @@ index de3c9ff..f3c7166 100644
 +            yield focus_window (uid);
 +        }
 +    }
++
++    public async void set_dock_popover_blur (
++        bool active,
++        uint left,
++        uint right,
++        uint top,
++        uint bottom,
++        uint clip_radius
++    ) {
++        if (desktop_integration == null) {
++            return;
++        }
++        try {
++            yield desktop_integration.set_dock_popover_blur (active, left, right, top, bottom, clip_radius);
++        } catch (DBusError.UNKNOWN_METHOD e) {
++            debug ("DesktopIntegration.SetDockPopoverBlur not available on running Gala: %s", e.message);
++        } catch (Error e) {
++            debug ("Failed to set dock popover blur: %s", e.message);
++        }
++    }
++
++    public async void set_dock_popover_blur_opacity (double opacity) {
++        if (desktop_integration == null) {
++            return;
++        }
++        try {
++            yield desktop_integration.set_dock_popover_blur_opacity (opacity);
++        } catch (DBusError.UNKNOWN_METHOD e) {
++            debug ("DesktopIntegration.SetDockPopoverBlurOpacity not available on running Gala: %s", e.message);
++        } catch (Error e) {
++            debug ("Failed to set dock popover blur opacity: %s", e.message);
++        }
++    }
  }
 diff --git a/src/WorkspaceSystem/DynamicWorkspaceItem.vala b/src/WorkspaceSystem/DynamicWorkspaceItem.vala
-index 1e8f22a..04bd1a7 100644
+index 1e8f22a..386f37d 100644
 --- a/src/WorkspaceSystem/DynamicWorkspaceItem.vala
 +++ b/src/WorkspaceSystem/DynamicWorkspaceItem.vala
 @@ -7,6 +7,8 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
@@ -829,7 +1203,7 @@ index 1e8f22a..04bd1a7 100644
          dock_settings.bind_with_mapping (
              "icon-size", image, "pixel_size", DEFAULT | GET,
              (value, variant, user_data) => {
-@@ -46,11 +72,79 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
+@@ -46,11 +72,82 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
          gesture_click.button = 0;
          gesture_click.pressed.connect (on_click_pressed);
          gesture_click.released.connect (on_click_released);
@@ -842,7 +1216,7 @@ index 1e8f22a..04bd1a7 100644
 +            var val = dynamic_drop_target.get_value ();
 +            if (val != null) {
 +                var obj = val.get_object ();
-+                if (obj is Launcher || obj is Dock.Window) {
++                if (obj is Dock.Window || (obj is Launcher && !((Launcher) obj).edit_drag_mode)) {
 +                    add_css_class ("workspace-drop-target");
 +                    return Gdk.DragAction.MOVE;
 +                }
@@ -854,7 +1228,7 @@ index 1e8f22a..04bd1a7 100644
 +            var val = dynamic_drop_target.get_value ();
 +            if (val != null) {
 +                var obj = val.get_object ();
-+                if (obj is Launcher || obj is Dock.Window) {
++                if (obj is Dock.Window || (obj is Launcher && !((Launcher) obj).edit_drag_mode)) {
 +                    add_css_class ("workspace-drop-target");
 +                    return Gdk.DragAction.MOVE;
 +                }
@@ -870,6 +1244,9 @@ index 1e8f22a..04bd1a7 100644
 +            var obj = val.get_object ();
 +            if (obj is Launcher) {
 +                var launcher = (Launcher) obj;
++                if (launcher.edit_drag_mode) {
++                    return false;
++                }
 +                launcher.moving = false;
 +                WorkspaceSystem.get_default ().move_launcher_to_workspace.begin (launcher, -1);
 +                return true;
@@ -911,7 +1288,7 @@ index 1e8f22a..04bd1a7 100644
              gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
          }
      }
-@@ -65,8 +159,8 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
+@@ -65,8 +162,8 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
                  gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
                  switch_to_new_workspace.begin ();
                  break;
@@ -923,21 +1300,22 @@ index 1e8f22a..04bd1a7 100644
                      int last_populated = (int) WorkspaceSystem.get_default ().workspaces.get_n_items () - 1;
                      if (last_populated >= 0) {
 diff --git a/src/WorkspaceSystem/IconGroup.vala b/src/WorkspaceSystem/IconGroup.vala
-index 57b7fc0..6a73862 100644
+index 57b7fc0..1482e65 100644
 --- a/src/WorkspaceSystem/IconGroup.vala
 +++ b/src/WorkspaceSystem/IconGroup.vala
-@@ -10,6 +10,10 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
+@@ -10,6 +10,11 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
  
      public int workspace_index { get { return workspace.index; } }
  
 +    private Gtk.Revealer running_revealer;
++    private Gtk.Image collapse_arrow;
 +    private WorkspaceGridPopover? grid_popover = null;
 +    private ulong dot_setting_id = 0;
 +
      public WorkspaceIconGroup (Workspace workspace) {
          var additional_icons = new GLib.ListStore (typeof (GLib.Icon));
  
-@@ -32,20 +36,164 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
+@@ -32,20 +37,177 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
      }
  
      construct {
@@ -957,6 +1335,16 @@ index 57b7fc0..6a73862 100644
 +            valign = Gtk.Align.END
 +        };
 +        insert_child_after (running_revealer, bin);
++
++        collapse_arrow = new Gtk.Image.from_icon_name ("pan-down-symbolic") {
++            pixel_size = 20,
++            halign = Gtk.Align.CENTER,
++            valign = Gtk.Align.CENTER,
++            can_target = false,
++            focusable = false
++        };
++        collapse_arrow.add_css_class ("workspace-collapse-arrow");
++        overlay.add_overlay (collapse_arrow);
 +
 +        grid_popover = new WorkspaceGridPopover (workspace);
 +        grid_popover.set_parent (this);
@@ -1065,7 +1453,8 @@ index 57b7fc0..6a73862 100644
 +    }
 +
 +    protected override Gdk.DragAction on_foreign_drop_enter (Object obj, double x, double y) {
-+        if (obj is Launcher) {
++        var launcher = obj as Launcher;
++        if (launcher != null && !launcher.edit_drag_mode) {
 +            add_css_class ("workspace-drop-target");
 +            return Gdk.DragAction.MOVE;
 +        }
@@ -1073,7 +1462,8 @@ index 57b7fc0..6a73862 100644
 +    }
 +
 +    protected override Gdk.DragAction on_foreign_drop_motion (Object obj, double x, double y) {
-+        if (obj is Launcher) {
++        var launcher = obj as Launcher;
++        if (launcher != null && !launcher.edit_drag_mode) {
 +            add_css_class ("workspace-drop-target");
 +            return Gdk.DragAction.MOVE;
 +        }
@@ -1086,9 +1476,10 @@ index 57b7fc0..6a73862 100644
 +
 +    protected override bool on_foreign_drop (Object obj) {
 +        remove_css_class ("workspace-drop-target");
-+        if (obj is Launcher) {
++        var launcher = obj as Launcher;
++        if (launcher != null && !launcher.edit_drag_mode) {
 +            int target_ws = resolve_target_workspace_index ();
-+            WorkspaceSystem.get_default ().move_launcher_to_workspace.begin ((Launcher) obj, target_ws);
++            WorkspaceSystem.get_default ().move_launcher_to_workspace.begin (launcher, target_ws);
 +            return true;
 +        }
 +        return false;
@@ -1104,12 +1495,13 @@ index 57b7fc0..6a73862 100644
              gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
          }
      }
-@@ -63,14 +211,27 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
+@@ -63,14 +225,28 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
          switch (gesture_click.get_current_button ()) {
              case Gdk.BUTTON_PRIMARY:
                  gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
 +                if (grid_popover != null && grid_popover.visible) {
 +                    grid_popover.close_grid_animated ();
++                    return;
 +                }
                  workspace.activate ();
                  break;
@@ -1136,10 +1528,10 @@ index 57b7fc0..6a73862 100644
  
 diff --git a/src/WorkspaceSystem/WorkspaceGridPopover.vala b/src/WorkspaceSystem/WorkspaceGridPopover.vala
 new file mode 100644
-index 0000000..c99b70c
+index 0000000..15c2ed6
 --- /dev/null
 +++ b/src/WorkspaceSystem/WorkspaceGridPopover.vala
-@@ -0,0 +1,823 @@
+@@ -0,0 +1,991 @@
 +/*
 + * SPDX-License-Identifier: GPL-3.0
 + *
@@ -1152,13 +1544,16 @@ index 0000000..c99b70c
 + * xdg_popup grab conflicts with Gtk.DragSource that could otherwise wedge Dock clicks/drags.
 + */
 +
-+public class Dock.WorkspaceMorphBin : Granite.Bin {
-+    private const double OPEN_DURATION_MS = 260.0;
-+    private const double CLOSE_DURATION_MS = 180.0;
-+    private const double SPRING_OVERSHOOT_S = 0.65; // Crisp ~1.4% macOS Dock folder spring settle
-+    private const float MORPH_LIFT_PX = 36.0f;
++public class Dock.WorkspaceMorphBin : Gtk.Widget {
++    private const double OPEN_DURATION_MS = 240.0;
++    private const double CLOSE_DURATION_MS = 190.0;
 +
 +    public float anchor_size { get; set; default = 48.0f; }
++    public float morph_travel_y { get; set; default = 66.0f; }
++
++    private Gtk.Widget? card_bg = null;
++    private Gtk.Widget? arrow_widget = null;
++    private Gtk.Widget? content_child = null;
 +
 +    private double progress = 1.0;
 +    private double start_progress = 1.0;
@@ -1168,9 +1563,21 @@ index 0000000..c99b70c
 +    private bool animating = false;
 +    private uint tick_id = 0;
 +
++    public signal void progress_changed (double progress);
 +    public signal void close_animation_finished ();
 +
++    public WorkspaceMorphBin (Gtk.Widget card_bg, Gtk.Widget arrow_widget, Gtk.Widget content_child) {
++        Object ();
++        this.card_bg = card_bg;
++        this.arrow_widget = arrow_widget;
++        this.content_child = content_child;
++        this.card_bg.set_parent (this);
++        this.arrow_widget.set_parent (this);
++        this.content_child.set_parent (this);
++    }
++
 +    construct {
++        layout_manager = new Gtk.BinLayout ();
 +        overflow = Gtk.Overflow.VISIBLE;
 +        map.connect (() => {
 +            if (animating && tick_id == 0) {
@@ -1181,12 +1588,29 @@ index 0000000..c99b70c
 +        unmap.connect (stop_tick);
 +    }
 +
-+    ~WorkspaceMorphBin () {
++    public override void dispose () {
 +        stop_tick ();
++        if (card_bg != null) {
++            card_bg.unparent ();
++            card_bg = null;
++        }
++        if (arrow_widget != null) {
++            arrow_widget.unparent ();
++            arrow_widget = null;
++        }
++        if (content_child != null) {
++            content_child.unparent ();
++            content_child = null;
++        }
++        base.dispose ();
 +    }
 +
 +    public bool is_closing () {
 +        return animating && target_progress <= 0.0;
++    }
++
++    public double get_progress () {
++        return progress;
 +    }
 +
 +    private static bool animations_enabled () {
@@ -1201,6 +1625,7 @@ index 0000000..c99b70c
 +            start_progress = 1.0;
 +            target_progress = 1.0;
 +            animating = false;
++            progress_changed (1.0);
 +            queue_draw ();
 +            return;
 +        }
@@ -1215,6 +1640,7 @@ index 0000000..c99b70c
 +        duration_ms = OPEN_DURATION_MS * double.max (0.25, 1.0 - start_progress);
 +        start_time_us = 0;
 +        animating = true;
++        progress_changed (progress);
 +        queue_draw ();
 +        start_tick ();
 +    }
@@ -1226,6 +1652,7 @@ index 0000000..c99b70c
 +            start_progress = 0.0;
 +            target_progress = 0.0;
 +            animating = false;
++            progress_changed (0.0);
 +            close_animation_finished ();
 +            return;
 +        }
@@ -1235,6 +1662,7 @@ index 0000000..c99b70c
 +            progress = 0.0;
 +            target_progress = 0.0;
 +            animating = false;
++            progress_changed (0.0);
 +            close_animation_finished ();
 +            return;
 +        }
@@ -1252,6 +1680,7 @@ index 0000000..c99b70c
 +        start_progress = 1.0;
 +        target_progress = 1.0;
 +        animating = false;
++        progress_changed (1.0);
 +    }
 +
 +    private void start_tick () {
@@ -1268,13 +1697,17 @@ index 0000000..c99b70c
 +        start_time_us = 0;
 +    }
 +
-+    private static double ease_out_back_subtle (double t) {
-+        double p = t - 1.0;
-+        return p * p * ((SPRING_OVERSHOOT_S + 1.0) * p + SPRING_OVERSHOOT_S) + 1.0;
++    private static double ease_out_quart (double t) {
++        double p = 1.0 - t;
++        return 1.0 - p * p * p * p;
 +    }
 +
-+    private static double ease_in_cubic (double t) {
-+        return t * t * t;
++    private static double ease_in_out_cubic (double t) {
++        if (t < 0.5) {
++            return 4.0 * t * t * t;
++        }
++        double p = -2.0 * t + 2.0;
++        return 1.0 - (p * p * p) * 0.5;
 +    }
 +
 +    private bool on_tick (Gtk.Widget widget, Gdk.FrameClock frame_clock) {
@@ -1287,13 +1720,14 @@ index 0000000..c99b70c
 +        double raw_t = (duration_ms > 0.0) ? (elapsed_ms / duration_ms).clamp (0.0, 1.0) : 1.0;
 +
 +        if (target_progress > 0.5) {
-+            double eased = ease_out_back_subtle (raw_t);
++            double eased = ease_out_quart (raw_t);
 +            progress = start_progress + (1.0 - start_progress) * eased;
 +        } else {
-+            double eased = ease_in_cubic (raw_t);
++            double eased = ease_in_out_cubic (raw_t);
 +            progress = start_progress * (1.0 - eased);
 +        }
 +
++        progress_changed (progress);
 +        queue_draw ();
 +
 +        if (raw_t >= 1.0) {
@@ -1301,6 +1735,7 @@ index 0000000..c99b70c
 +            animating = false;
 +            tick_id = 0;
 +            start_time_us = 0;
++            progress_changed (progress);
 +
 +            if (target_progress <= 0.0) {
 +                close_animation_finished ();
@@ -1311,52 +1746,115 @@ index 0000000..c99b70c
 +        return Source.CONTINUE;
 +    }
 +
-+    public override void snapshot (Gtk.Snapshot snapshot) {
-+        if (child == null) {
++    private void snapshot_pointer_arrow (Gtk.Snapshot snapshot, float cx, float bottom_y, float arrow_alpha) {
++        if (arrow_widget == null || arrow_alpha <= 0.005f) {
 +            return;
 +        }
 +
-+        if (!animating && Math.fabs (progress - 1.0) <= 1e-4) {
-+            base.snapshot (snapshot);
++        float aw = (float) arrow_widget.get_width ();
++        float ah = (float) arrow_widget.get_height ();
++        if (aw <= 0.0f || ah <= 0.0f) {
++            aw = 14.0f;
++            ah = 14.0f;
++        }
++
++        snapshot.save ();
++        // Clip strictly below bottom_y so the translucent glass tip never double-blends over card_bg
++        snapshot.push_clip (Graphene.Rect ().init (cx - aw, bottom_y, aw * 2.0f, ah));
++        if (arrow_alpha < 0.999f) {
++            snapshot.push_opacity (arrow_alpha);
++        }
++        snapshot.translate (Graphene.Point () {
++            x = cx,
++            y = bottom_y - 1.5f
++        });
++        snapshot.rotate (45.0f);
++        snapshot.translate (Graphene.Point () {
++            x = -aw * 0.5f,
++            y = -ah * 0.5f
++        });
++        snapshot_child (arrow_widget, snapshot);
++        if (arrow_alpha < 0.999f) {
++            snapshot.pop ();
++        }
++        snapshot.pop ();
++        snapshot.restore ();
++    }
++
++    public override void snapshot (Gtk.Snapshot snapshot) {
++        if (card_bg == null || content_child == null) {
 +            return;
 +        }
 +
 +        float w = (float) get_width ();
 +        float h = (float) get_height ();
 +        if (w <= 1.0f || h <= 1.0f) {
-+            base.snapshot (snapshot);
-+            return;
-+        }
-+
-+        float p = (float) progress;
-+        float sx0 = (anchor_size / w).clamp (0.14f, 0.55f);
-+        float sy0 = (anchor_size / h).clamp (0.18f, 0.60f);
-+
-+        float sx = (sx0 + (1.0f - sx0) * p).clamp (0.10f, 1.08f);
-+        float sy = (sy0 + (1.0f - sy0) * p).clamp (0.10f, 1.08f);
-+        float ty = (1.0f - p) * MORPH_LIFT_PX;
-+        float alpha = (p * 2.4f).clamp (0.0f, 1.0f);
-+
-+        if (alpha <= 0.002f) {
++            snapshot_child (card_bg, snapshot);
++            snapshot_child (content_child, snapshot);
 +            return;
 +        }
 +
 +        float cx = w * 0.5f;
 +
++        if (!animating && Math.fabs (progress - 1.0) <= 1e-4) {
++            snapshot_child (card_bg, snapshot);
++            snapshot_pointer_arrow (snapshot, cx, h, 1.0f);
++            snapshot_child (content_child, snapshot);
++            return;
++        }
++
++        float p = (float) progress.clamp (0.0, 1.0);
++
++        // Interpolate the frosted glass card smoothly from the exact 48x48 Dock folder square
++        // (corner radius 6px) up to the full grid card (0, 0, w, h, corner radius 12px) at full opacity=1.0
++        float cur_w = anchor_size + (w - anchor_size) * p;
++        float cur_h = anchor_size + (h - anchor_size) * p;
++        float cur_x = (cx - anchor_size * 0.5f) * (1.0f - p);
++        float cur_bottom = (h + morph_travel_y) * (1.0f - p) + h * p;
++        float cur_y = cur_bottom - cur_h;
++        float cur_r = 6.0f + (12.0f - 6.0f) * p;
++
++        // Layer 1: Morphing frosted glass card surface
 +        snapshot.save ();
-+        snapshot.push_opacity (alpha);
 +        snapshot.translate (Graphene.Point () {
-+            x = cx,
-+            y = h + ty
++            x = cur_x,
++            y = cur_y
 +        });
-+        snapshot.scale (sx, sy);
++        snapshot.scale ((cur_w / w).clamp (0.05f, 1.0f), (cur_h / h).clamp (0.05f, 1.0f));
++        snapshot_child (card_bg, snapshot);
++        snapshot.restore ();
++
++        // Layer 1b: Subtle downward pointer triangle fades in cleanly as card rises above the Dock square
++        float arrow_alpha = ((p - 0.55f) / 0.45f).clamp (0.0f, 1.0f);
++        snapshot_pointer_arrow (snapshot, cur_x + cur_w * 0.5f, cur_bottom, arrow_alpha);
++
++        // Layer 2: Inner icon grid clipped to the morphing rounded rect and scaled ISOTROPICALLY
++        // (1:1 aspect ratio, zero squishing) so miniature icons grow smoothly into full 48px icons
++        var clip_rect = Gsk.RoundedRect ();
++        clip_rect.init_from_rect (
++            Graphene.Rect ().init (cur_x, cur_y, cur_w, cur_h),
++            cur_r
++        );
++
++        float s0 = float.min (anchor_size / w, anchor_size / h).clamp (0.22f, 0.46f);
++        float s = s0 + (1.0f - s0) * p;
++
++        float cur_cx = cur_x + cur_w * 0.5f;
++        float cur_cy = cur_y + cur_h * 0.5f;
++        float content_cy = h * 0.5f - 6.0f * (1.0f - p);
++
++        snapshot.save ();
++        snapshot.push_rounded_clip (clip_rect);
 +        snapshot.translate (Graphene.Point () {
-+            x = -cx,
-+            y = -h
++            x = cur_cx,
++            y = cur_cy
 +        });
-+
-+        base.snapshot (snapshot);
-+
++        snapshot.scale (s, s);
++        snapshot.translate (Graphene.Point () {
++            x = -w * 0.5f,
++            y = -content_cy
++        });
++        snapshot_child (content_child, snapshot);
 +        snapshot.pop ();
 +        snapshot.restore ();
 +    }
@@ -1374,24 +1872,25 @@ index 0000000..c99b70c
 +
 +    private WorkspaceMorphBin morph_bin;
 +    private Gtk.Box root_box;
-+    private Gtk.Label title_label;
-+    private Gtk.Label count_label;
-+    private Gtk.Label hint_label;
-+    private Gtk.Label empty_label;
++    private Gtk.Image empty_icon;
 +    private Gtk.FlowBox flow_box;
 +    private Gtk.ScrolledWindow scrolled;
++    private GenericArray<Gtk.Label> tile_labels = new GenericArray<Gtk.Label> ();
 +
 +    private bool dragging_out = false;
 +    private bool drag_left_popover = false;
 +    private bool pointer_over_popover = false;
 +    private bool pending_rebuild = false;
++    private bool blur_armed_by_me = false;
 +    private uint64 focused_uid_at_open = 0;
++    private int extra_bottom_margin = 62;
 +
 +    private ulong items_changed_id = 0;
-+    private ulong ws_index_id = 0;
 +    private ulong active_ws_id = 0;
 +    private ulong win_changed_id = 0;
 +    private ulong icon_size_id = 0;
++    private ulong surface_layout_id = 0;
++    private unowned Gdk.Surface? connected_surface = null;
 +
 +    static construct {
 +        dock_settings = new GLib.Settings ("io.elementary.dock");
@@ -1418,34 +1917,26 @@ index 0000000..c99b70c
 +        autohide = false;
 +        has_arrow = false;
 +        can_focus = true;
-+        set_offset (0, -4);
 +        add_css_class ("workspace-grid-popover");
 +
-+        bool zh = is_zh_locale ();
++        var card_bg = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) {
++            can_target = false,
++            focusable = false
++        };
++        card_bg.add_css_class ("workspace-grid-card");
 +
-+        root_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
-+        root_box.add_css_class ("workspace-grid-card");
-+        root_box.add_css_class ("workspace-grid-box");
-+
-+        var header_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
-+        header_box.add_css_class ("workspace-grid-header");
-+
-+        title_label = new Gtk.Label ("") {
++        var arrow_widget = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) {
 +            halign = Gtk.Align.START,
-+            hexpand = true,
-+            xalign = 0.0f
++            valign = Gtk.Align.START,
++            width_request = 14,
++            height_request = 14,
++            can_target = false,
++            focusable = false
 +        };
-+        title_label.add_css_class ("heading");
++        arrow_widget.add_css_class ("workspace-grid-arrow");
 +
-+        count_label = new Gtk.Label ("") {
-+            halign = Gtk.Align.END,
-+            xalign = 1.0f
-+        };
-+        count_label.add_css_class ("dim-label");
-+        count_label.add_css_class ("workspace-grid-count");
-+
-+        header_box.append (title_label);
-+        header_box.append (count_label);
++        root_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
++        root_box.add_css_class ("workspace-grid-content");
 +
 +        flow_box = new Gtk.FlowBox () {
 +            halign = Gtk.Align.CENTER,
@@ -1468,24 +1959,17 @@ index 0000000..c99b70c
 +            child = flow_box
 +        };
 +
-+        empty_label = new Gtk.Label (zh ? "此工作区暂无窗口" : "No windows on this workspace") {
++        empty_icon = new Gtk.Image.from_icon_name ("window-new-symbolic") {
++            pixel_size = 32,
 +            halign = Gtk.Align.CENTER,
-+            valign = Gtk.Align.CENTER
++            valign = Gtk.Align.CENTER,
++            width_request = 72,
++            height_request = 60
 +        };
-+        empty_label.add_css_class ("dim-label");
-+        empty_label.add_css_class ("workspace-grid-empty");
++        empty_icon.add_css_class ("workspace-grid-empty");
 +
-+        hint_label = new Gtk.Label (zh ? "拖动图标到右侧工作区移动窗口" : "Drag icons onto workspaces to move") {
-+            halign = Gtk.Align.CENTER
-+        };
-+        hint_label.add_css_class ("dim-label");
-+        hint_label.add_css_class ("workspace-grid-hint");
-+
-+        root_box.append (header_box);
-+        root_box.append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
 +        root_box.append (scrolled);
-+        root_box.append (empty_label);
-+        root_box.append (hint_label);
++        root_box.append (empty_icon);
 +
 +        var drop_motion = new Gtk.DropControllerMotion ();
 +        drop_motion.enter.connect (() => {
@@ -1499,21 +1983,22 @@ index 0000000..c99b70c
 +        });
 +        root_box.add_controller (drop_motion);
 +
-+        morph_bin = new WorkspaceMorphBin () {
-+            child = root_box,
-+            anchor_size = (float) dock_settings.get_int ("icon-size")
-+        };
++        morph_bin = new WorkspaceMorphBin (card_bg, arrow_widget, root_box);
++        morph_bin.progress_changed.connect (update_tile_label_opacity);
 +        morph_bin.close_animation_finished.connect (() => {
++            morph_state_changed (false);
 +            if (visible) {
 +                popdown ();
 +            }
 +        });
 +
-+        icon_size_id = dock_settings.changed["icon-size"].connect (() => {
-+            morph_bin.anchor_size = (float) dock_settings.get_int ("icon-size");
-+        });
++        update_anchor_metrics ();
++        icon_size_id = dock_settings.changed["icon-size"].connect (update_anchor_metrics);
 +
 +        child = morph_bin;
++
++        map.connect (connect_surface_input_region);
++        unmap.connect (disconnect_surface_input_region);
 +
 +        var key_ctrl = new Gtk.EventControllerKey ();
 +        key_ctrl.key_pressed.connect ((keyval, keycode, state) => {
@@ -1540,6 +2025,7 @@ index 0000000..c99b70c
 +            pointer_over_popover = false;
 +            pending_rebuild = false;
 +            remove_css_class ("dragging-out");
++            disarm_blur_if_owner ();
 +            if (active_popover == this) {
 +                active_popover = null;
 +            }
@@ -1555,8 +2041,6 @@ index 0000000..c99b70c
 +                rebuild ();
 +            }
 +        });
-+
-+        ws_index_id = workspace.notify["index"].connect (update_header);
 +
 +        unowned var ws_sys = WindowSystem.get_default ();
 +        active_ws_id = ws_sys.notify["active-workspace"].connect (() => {
@@ -1574,8 +2058,6 @@ index 0000000..c99b70c
 +                close_grid_animated ();
 +            }
 +        });
-+
-+        update_header ();
 +    }
 +
 +    ~WorkspaceGridPopover () {
@@ -1586,6 +2068,7 @@ index 0000000..c99b70c
 +        if (morph_bin != null) {
 +            morph_bin.stop_tick ();
 +        }
++        disarm_blur_if_owner ();
 +        if (active_popover == this) {
 +            active_popover = null;
 +        }
@@ -1594,12 +2077,6 @@ index 0000000..c99b70c
 +                SignalHandler.disconnect (workspace.windows, items_changed_id);
 +            }
 +            items_changed_id = 0;
-+        }
-+        if (ws_index_id != 0) {
-+            if (SignalHandler.is_connected (workspace, ws_index_id)) {
-+                SignalHandler.disconnect (workspace, ws_index_id);
-+            }
-+            ws_index_id = 0;
 +        }
 +        unowned var ws_sys = WindowSystem.get_default ();
 +        if (active_ws_id != 0) {
@@ -1619,6 +2096,62 @@ index 0000000..c99b70c
 +                SignalHandler.disconnect (dock_settings, icon_size_id);
 +            }
 +            icon_size_id = 0;
++        }
++        disconnect_surface_input_region ();
++    }
++
++    private void update_anchor_metrics () {
++        int icon_sz = dock_settings.get_int ("icon-size");
++        // Extend popover surface downward to fully cover the 48x48 Dock folder square
++        // so the baton-pass morph starts/ends directly over the square with zero clipping,
++        // while keeping the card resting 12px above the WorkspaceIconGroup top.
++        extra_bottom_margin = icon_sz + 14;
++        set_offset (0, icon_sz + 10);
++        if (morph_bin != null) {
++            morph_bin.anchor_size = (float) icon_sz;
++            morph_bin.morph_travel_y = (float) (icon_sz + 18);
++            morph_bin.margin_bottom = extra_bottom_margin;
++        }
++    }
++
++    private void connect_surface_input_region () {
++        disconnect_surface_input_region ();
++        unowned var surface = get_surface ();
++        if (surface == null) {
++            return;
++        }
++        connected_surface = surface;
++        surface_layout_id = surface.layout.connect ((surf, width, height) => {
++            apply_surface_input_region (surf, width, height);
++        });
++        int w = surface.get_width ();
++        int h = surface.get_height ();
++        if (w > 0 && h > 0) {
++            apply_surface_input_region (surface, w, h);
++        }
++    }
++
++    private void disconnect_surface_input_region () {
++        if (connected_surface != null && surface_layout_id != 0) {
++            if (SignalHandler.is_connected (connected_surface, surface_layout_id)) {
++                SignalHandler.disconnect (connected_surface, surface_layout_id);
++            }
++        }
++        surface_layout_id = 0;
++        connected_surface = null;
++    }
++
++    private void apply_surface_input_region (Gdk.Surface surface, int width, int height) {
++        // Restrict popover pointer/DnD input strictly to the glass card region so clicks
++        // and drops on the Dock bar / folder squares below pass straight through!
++        int input_h = int.max (1, height - extra_bottom_margin - 4);
++        surface.set_input_region (new Cairo.Region.rectangle ({ 0, 0, width, input_h }));
++    }
++
++    private void update_tile_label_opacity (double p) {
++        double label_alpha = ((p - 0.45) / 0.55).clamp (0.0, 1.0);
++        for (uint i = 0; i < tile_labels.length; i++) {
++            tile_labels[i].opacity = label_alpha;
 +        }
 +    }
 +
@@ -1641,8 +2174,27 @@ index 0000000..c99b70c
 +        }
 +    }
 +
++    private bool is_transparency_reduced () {
++        var root_widget = get_root () as Gtk.Widget;
++        return root_widget != null && root_widget.has_css_class ("reduce-transparency");
++    }
++
++    private void disarm_blur_if_owner () {
++        if (!blur_armed_by_me) {
++            return;
++        }
++        blur_armed_by_me = false;
++        if (active_popover == null || active_popover == this) {
++            WindowSystem.get_default ().set_dock_popover_blur.begin (false, 0, 0, 0, 0, 0);
++        }
++    }
++
 +    public void open_grid () {
-+        close_active (this);
++        var prev = active_popover;
++        active_popover = this;
++        if (prev != null && prev != this) {
++            prev.close_grid_animated ();
++        }
 +
 +        dragging_out = false;
 +        remove_css_class ("dragging-out");
@@ -1651,8 +2203,16 @@ index 0000000..c99b70c
 +        rebuild ();
 +        morph_bin.prepare_open ();
 +
-+        active_popover = this;
 +        morph_state_changed (true);
++
++        if (!is_transparency_reduced ()) {
++            blur_armed_by_me = true;
++            uint bottom_inset = (uint) (8 + extra_bottom_margin);
++            WindowSystem.get_default ().set_dock_popover_blur.begin (true, 14, 14, 14, bottom_inset, 12);
++        } else {
++            blur_armed_by_me = false;
++            WindowSystem.get_default ().set_dock_popover_blur.begin (false, 0, 0, 0, 0, 0);
++        }
 +
 +        if (!visible) {
 +            popup ();
@@ -1667,6 +2227,7 @@ index 0000000..c99b70c
 +
 +    public void close_grid_animated () {
 +        if (!visible) {
++            disarm_blur_if_owner ();
 +            if (active_popover == this) {
 +                active_popover = null;
 +            }
@@ -1677,11 +2238,13 @@ index 0000000..c99b70c
 +            return;
 +        }
 +
-+        morph_state_changed (false);
++        disarm_blur_if_owner ();
++        // Keep the original Dock square hidden (opacity: 0) until the close morph lands back onto it!
 +        morph_bin.start_close ();
 +    }
 +
 +    public void close_grid_immediate () {
++        disarm_blur_if_owner ();
 +        morph_bin.reset_immediate ();
 +        morph_state_changed (false);
 +        if (active_popover == this) {
@@ -1704,21 +2267,8 @@ index 0000000..c99b70c
 +        return false;
 +    }
 +
-+    private void update_header () {
-+        bool zh = is_zh_locale ();
-+        int ws_num = workspace.index + 1;
-+        uint n = workspace.windows.get_n_items ();
-+
-+        title_label.label = zh ? "工作区 %d".printf (ws_num) : "Workspace %d".printf (ws_num);
-+        if (zh) {
-+            count_label.label = "%u 个窗口".printf (n);
-+        } else {
-+            count_label.label = (n == 1) ? "1 window" : "%u windows".printf (n);
-+        }
-+    }
-+
 +    private void rebuild () {
-+        update_header ();
++        tile_labels.length = 0;
 +
 +        Gtk.Widget? child_widget;
 +        while ((child_widget = flow_box.get_first_child ()) != null) {
@@ -1728,14 +2278,16 @@ index 0000000..c99b70c
 +        uint n = workspace.windows.get_n_items ();
 +        if (n == 0) {
 +            scrolled.visible = false;
-+            hint_label.visible = false;
-+            empty_label.visible = true;
++            empty_icon.visible = true;
 +            return;
 +        }
 +
-+        empty_label.visible = false;
++        empty_icon.visible = false;
 +        scrolled.visible = true;
-+        hint_label.visible = true;
++
++        uint cols = uint.min (4, n);
++        flow_box.min_children_per_line = uint.min (2, cols);
++        flow_box.max_children_per_line = cols;
 +
 +        var app_counts = new HashTable<string, int> (str_hash, str_equal);
 +        for (uint i = 0; i < n; i++) {
@@ -1805,6 +2357,8 @@ index 0000000..c99b70c
 +            max_width_chars = 11
 +        };
 +        label.add_css_class ("workspace-window-label");
++        label.opacity = ((morph_bin.get_progress () - 0.45) / 0.55).clamp (0.0, 1.0);
++        tile_labels.add (label);
 +
 +        tile_box.append (icon_img);
 +        tile_box.append (label);
@@ -1866,6 +2420,9 @@ index 0000000..c99b70c
 +            drag_left_popover = false;
 +            pointer_over_popover = true;
 +            add_css_class ("dragging-out");
++            if (!is_transparency_reduced ()) {
++                WindowSystem.get_default ().set_dock_popover_blur_opacity.begin (0.52);
++            }
 +        });
 +        tile_drag.drag_cancel.connect ((drag, reason) => {
 +            bool left = drag_left_popover || !pointer_over_popover;
@@ -1895,6 +2452,9 @@ index 0000000..c99b70c
 +        }
 +        dragging_out = false;
 +        remove_css_class ("dragging-out");
++        if (!is_transparency_reduced () && active_popover == this) {
++            WindowSystem.get_default ().set_dock_popover_blur_opacity.begin (1.0);
++        }
 +
 +        bool need_rebuild = pending_rebuild;
 +        pending_rebuild = false;

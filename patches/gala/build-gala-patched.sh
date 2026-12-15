@@ -28,6 +28,10 @@ set -euo pipefail
 #   9. Dock icon pull-to-window morphing & workspace popover helpers on DesktopIntegration
 #      (BeginDockIconDrag / EndDockIconDrag / DockIconDragPulled / EmergeWindowFromPoint /
 #      CloseWindow) plus 250ms EASE_OUT_EXPO point-emerge animation in WindowManagerGala
+#  10. Compositor Gaussian background blur for io.elementary.dock's workspace grid popup via
+#      Gala.BlurManager (BLUR_RADIUS=12 BackgroundBlurEffect matching the Dock bar) +
+#      DesktopIntegration SetDockPopoverBlur / SetDockPopoverBlurOpacity D-Bus hooks and
+#      leak-free transient window lifecycle / morph-synchronized opacity & scale animations
 #
 # Installs a user-level systemd drop-in for io.elementary.gala@wayland.service so it survives
 # package upgrades and does NOT touch system /usr/lib*/libgala.so.0 or interrupt live Wayland.
@@ -45,6 +49,7 @@ PATCH_DOCK_MULTITASKING_BARRIER="${SCRIPT_DIR}/gala-multitaskingview-dock-activa
 PATCH_WINGPANEL_OVERLAP_MODAL="${SCRIPT_DIR}/gala-wingpanel-overlap-autohide-and-modal-barrier.patch"
 PATCH_FAST_LAUNCHER_ANIM="${SCRIPT_DIR}/gala-fast-launcher-animation.patch"
 PATCH_DOCK_PULL_EMERGE="${SCRIPT_DIR}/gala-dock-pull-to-window-emerge.patch"
+PATCH_DOCK_POPOVER_BLUR="${SCRIPT_DIR}/gala-dock-popover-gaussian-blur.patch"
 DROPIN_SRC="${SCRIPT_DIR}/fix-overview-switch.conf"
 
 TAG="${UPSTREAM_TAG:-${GALA_TAG:-}}"
@@ -114,6 +119,7 @@ git -C "$WORKDIR/src" apply "$PATCH_DOCK_MULTITASKING_BARRIER"
 git -C "$WORKDIR/src" apply "$PATCH_WINGPANEL_OVERLAP_MODAL"
 git -C "$WORKDIR/src" apply "$PATCH_FAST_LAUNCHER_ANIM"
 git -C "$WORKDIR/src" apply "$PATCH_DOCK_PULL_EMERGE"
+git -C "$WORKDIR/src" apply "$PATCH_DOCK_POPOVER_BLUR"
 
 # Configure with --prefix=/usr and distro libdir so PLUGINDIR and LOCALEDIR match system Gala,
 # then stage via --destdir so Meson strips build-tree RPATH and sets install_rpath.
