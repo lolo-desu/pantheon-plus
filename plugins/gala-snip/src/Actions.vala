@@ -67,7 +67,8 @@ namespace GalaSnip {
         /**
          * Resolve screenshot save directory:
          * 1. Optional `screenshot_dir=...` from ~/.config/pantheon-plus/settings.conf
-         * 2. ~/图片/截图 (or <XDG_PICTURES_DIR>/截图 when XDG Pictures ends with 图片)
+         * 2. <XDG_PICTURES_DIR>/Screenshots (or <XDG_PICTURES_DIR>/截图 when XDG Pictures ends with 图片)
+         * 3. Fallback to ~/Pictures/Screenshots
          */
         private static string resolve_screenshot_dir () {
             string home = Environment.get_home_dir ();
@@ -112,13 +113,14 @@ namespace GalaSnip {
                 if (pic_dir.has_suffix ("图片")) {
                     return Path.build_filename (pic_dir, "截图");
                 }
+                return Path.build_filename (pic_dir, "Screenshots");
             }
 
-            return Path.build_filename (home, "图片", "截图");
+            return Path.build_filename (home, "Pictures", "Screenshots");
         }
 
         /**
-         * Resolve screenshot save directory (settings.conf screenshot_dir or ~/图片/截图)
+         * Resolve screenshot save directory (settings.conf screenshot_dir or <XDG_PICTURES_DIR>/Screenshots)
          * and save Screenshot_YYYYMMDD_HHMMSS.png.
          */
         public static string? save_png_to_pictures (uint8[] png_bytes) {

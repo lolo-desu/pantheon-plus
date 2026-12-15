@@ -21,7 +21,7 @@ External Wayland screenshot apps must wait for portal capture + PNG encode/decod
   - **Copy** (`Enter` / `Ctrl+C` / Double-Click inside selection): Lossless crop → native Mutter `Meta.SelectionSourceMemory` clipboard (with `wl-copy` fallback) → subtle 160ms 4-edge Slate/Blueberry vignette pulse (no full-screen white flash!).
   - **Pin to Screen** (`F3` / `T`): Exports PNG to `/tmp/pantheon-snip-pin-XXXXXX.png` and launches `pantheon-pin`.
   - **Annotate / Edit** (`E`): Exports PNG to `/tmp/pantheon-snip-edit-XXXXXX.png` and launches `satty -f <file>`.
-  - **Save** (`Ctrl+S` / `S`): Saves `Screenshot_YYYYMMDD_HHMMSS.png` to `~/图片/截图` (or `<XDG_PICTURES_DIR>/Screenshots`) + copies to clipboard + notification + edge vignette pulse.
+  - **Save** (`Ctrl+S` / `S`): Saves `Screenshot_YYYYMMDD_HHMMSS.png` to `<XDG_PICTURES_DIR>/Screenshots` (or `<XDG_PICTURES_DIR>/截图` when XDG Pictures ends with `图片`; overridable via `screenshot_dir` in `~/.config/pantheon-plus/settings.conf`) + copies to clipboard + notification + edge vignette pulse.
   - **Cancel** (`Esc` / Right-Click): Right-click once to clear an active selection; right-click again (or press `Esc` anytime) to cancel immediately.
   - **Select All** (`Ctrl+A`): Selects the current monitor (press again for the entire multi-monitor desktop).
   - **Fine Nudge** (`Arrow keys` / `Shift+Arrow`): Nudges selection by `1px` / `10px`.

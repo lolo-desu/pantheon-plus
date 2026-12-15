@@ -72,6 +72,7 @@ def detect_dark_mode(theme_override: str | None = None) -> bool:
 
 
 def resolve_screenshot_dir() -> str:
+    home = os.path.expanduser("~")
     conf_path = os.path.join(
         os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
         "pantheon-plus",
@@ -91,7 +92,28 @@ def resolve_screenshot_dir() -> str:
                             return os.path.expanduser(val)
         except OSError:
             pass
-    return os.path.expanduser("~/图片/截图")
+
+    pic_dir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
+    if not pic_dir:
+        try:
+            res = subprocess.run(
+                ["xdg-user-dir", "PICTURES"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            if res.returncode == 0:
+                pic_dir = res.stdout.strip()
+        except OSError:
+            pic_dir = None
+
+    if pic_dir and os.path.abspath(pic_dir) != os.path.abspath(home):
+        if os.path.basename(pic_dir.rstrip(os.sep)) == "图片":
+            return os.path.join(pic_dir, "截图")
+        return os.path.join(pic_dir, "Screenshots")
+
+    return os.path.join(home, "Pictures", "Screenshots")
 
 
 def build_pin_css(dark: bool) -> bytes:
