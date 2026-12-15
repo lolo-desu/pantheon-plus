@@ -91,7 +91,8 @@ if ldd -r "$PLUGIN" 2>&1 | grep -iE "undefined|not found"; then
     exit 1
 fi
 
-sudo install -Dm755 "$PLUGIN" "${LOCAL_GALA_PLUGINS_DIR}/libwingpanel-interface.so"
+sudo install -Dm755 "$PLUGIN" "${LOCAL_GALA_PLUGINS_DIR}/libwingpanel-interface.so.new"
+sudo mv -f "${LOCAL_GALA_PLUGINS_DIR}/libwingpanel-interface.so.new" "${LOCAL_GALA_PLUGINS_DIR}/libwingpanel-interface.so"
 
 echo "Installed ${LOCAL_GALA_PLUGINS_DIR}/libwingpanel-interface.so (upgrade-safe)."
 echo "NOTE: Gala was NOT restarted (restarting terminates Wayland). Re-login or reboot to activate."

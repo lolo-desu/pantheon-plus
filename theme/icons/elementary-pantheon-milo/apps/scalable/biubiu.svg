@@ -29,9 +29,9 @@
     <!-- VERBATIM NATIVE PANTHEON 8 1PX INNER BEVEL GRADIENT -->
     <linearGradient id="p8_native_bevel" gradientUnits="userSpaceOnUse" x1="64" y1="16" x2="64" y2="117">
       <stop offset="0" stop-color="#ffffff" stop-opacity="1"/>
-      <stop offset="0.063" stop-color="#ffffff" stop-opacity="0.235"/>
-      <stop offset="0.951" stop-color="#ffffff" stop-opacity="0.157"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0.392"/>
+      <stop offset="0.063" stop-color="#ffffff" stop-opacity="0.42"/>
+      <stop offset="0.951" stop-color="#ffffff" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.55"/>
     </linearGradient>
     <clipPath id="p8_tile_clip">
       <rect x="12.5" y="15.5" width="103" height="103" rx="10" ry="10"/>
@@ -59,13 +59,13 @@
 
     <!-- LUMINOUS ELECTRIC-CYAN WORDMARK GRADIENT -->
     <linearGradient id="bb_word_grad" gradientUnits="userSpaceOnUse" x1="64" y1="39.5" x2="64" y2="59.0">
-      <stop offset="0" stop-color="#6ef0ff"/>
-      <stop offset="0.38" stop-color="#12d6ff"/>
-      <stop offset="1" stop-color="#00a8f0"/>
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.35" stop-color="#b8f8ff"/>
+      <stop offset="1" stop-color="#48e0ff"/>
     </linearGradient>
     <linearGradient id="bb_word_spec" gradientUnits="userSpaceOnUse" x1="64" y1="39.5" x2="64" y2="51.0">
-      <stop offset="0" stop-color="#e0ffff" stop-opacity="0.72"/>
-      <stop offset="0.55" stop-color="#a8f6ff" stop-opacity="0.18"/>
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="0.55" stop-color="#d8fcff" stop-opacity="0.42"/>
       <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
 
@@ -214,7 +214,7 @@
 
   <!-- 3. EXACT NATIVE 1PX INNER BEVEL & OUTER HAIRLINE -->
   <rect x="13.5" y="16.5" width="101" height="101" rx="9" ry="9"
-        fill="none" stroke="url(#p8_native_bevel)" stroke-width="1" opacity="0.34"/>
+        fill="none" stroke="url(#p8_native_bevel)" stroke-width="1.2" opacity="0.64"/>
   <rect x="12.5" y="15.5" width="103" height="103" rx="10" ry="10"
-        fill="none" stroke="#000000" stroke-opacity="0.58" stroke-width="1"/>
+        fill="none" stroke="#6ec6e0" stroke-opacity="0.45" stroke-width="1"/>
 </svg>

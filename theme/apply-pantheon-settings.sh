@@ -23,11 +23,14 @@ has_key() {
     has_schema "$schema" && gsettings list-keys "$schema" 2>/dev/null | grep -qx "$key"
 }
 
-echo "==> Applying system & Pantheon fonts..."
+echo "==> Applying system & Pantheon fonts & dark-mode defaults..."
 gsettings set org.gnome.desktop.interface font-name 'IBM Plex Sans 10'
 gsettings set org.gnome.desktop.interface document-font-name 'IBM Plex Sans 10'
 gsettings set org.gnome.desktop.interface monospace-font-name 'Maple Mono NF CN 10'
+gsettings set org.gnome.desktop.interface font-hinting 'slight'
 gsettings set org.gnome.desktop.wm.preferences titlebar-font 'IBM Plex Sans Bold 11'
+gsettings set org.gnome.desktop.wm.preferences button-layout ':minimize,maximize,close'
+gsettings set org.gnome.desktop.wm.preferences audible-bell false
 
 if has_schema io.elementary.terminal.settings; then
     gsettings set io.elementary.terminal.settings font 'Maple Mono NF CN 10'
@@ -36,6 +39,16 @@ fi
 if has_schema io.elementary.code.settings; then
     gsettings set io.elementary.code.settings font 'Maple Mono NF CN 10'
     gsettings set io.elementary.code.settings use-system-font true
+    gsettings set io.elementary.code.settings style-scheme 'elementary-dark'
+    gsettings set io.elementary.code.settings prefer-dark-style true
+fi
+
+if has_key io.elementary.desktop.quick-settings show-a11y; then
+    gsettings set io.elementary.desktop.quick-settings show-a11y false
+fi
+
+if has_key io.elementary.settings-daemon.datetime week-start-day-name; then
+    gsettings set io.elementary.settings-daemon.datetime week-start-day-name 'monday'
 fi
 
 echo "==> Applying icon theme (${ICON_THEME})..."
@@ -69,9 +82,19 @@ echo "==> Clearing Super+Space input-source conflict..."
 gsettings set org.gnome.desktop.wm.keybindings switch-input-source "[]"
 gsettings set org.gnome.desktop.wm.keybindings switch-input-source-backward "[]"
 
-echo "==> Applying built-in Super shortcuts (Q / W / E / Space)..."
+echo "==> Applying built-in Super shortcuts (Q / W / E / D / Space) & clearing screenshot conflicts..."
 # 1. Super+Q -> Close Window
 gsettings set org.gnome.desktop.wm.keybindings close "['<Super>q', '<Alt>F4']"
+
+# 1b. Super+D -> Show Desktop
+gsettings set org.gnome.desktop.wm.keybindings show-desktop "['<Super>d']"
+
+# 1c. Clear built-in screenshot bindings so Print / Shift+Print route cleanly to pantheon-snip-trigger
+if has_schema io.elementary.desktop.wm.keybindings; then
+    gsettings set io.elementary.desktop.wm.keybindings screenshot "[]"
+    gsettings set io.elementary.desktop.wm.keybindings area-screenshot "[]"
+    gsettings set io.elementary.desktop.wm.keybindings interactive-screenshot "[]"
+fi
 
 # 2. Super+W -> Web Browser
 gsettings set org.gnome.settings-daemon.plugins.media-keys www "['<Super>w', 'XF86WWW']"
@@ -167,7 +190,9 @@ if has_key io.elementary.settings-daemon.applications application-shortcuts; the
       (1, 'io.elementary.terminal', @a{sv} {}, ['<Super>t']),
       (1, 'io.elementary.terminal', {}, ['<Super>Return']),
       (1, '${HOME}/.local/bin/pantheon-clip-ui', {}, ['<Super>v']),
-      (1, '${SNIP_CMD}', {}, ['<Super><Shift>s'])
+      (1, '${SNIP_CMD}', {}, ['<Super><Shift>s', 'Print', '<Shift>Print']),
+      (1, 'io.elementary.settings', {}, ['<Super>i']),
+      (1, 'io.elementary.monitor', {}, ['<Control><Shift>Escape'])
     ]"
 fi
 

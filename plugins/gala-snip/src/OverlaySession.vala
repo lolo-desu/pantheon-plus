@@ -507,7 +507,7 @@ namespace GalaSnip {
             if (state == SessionState.SELECTED && has_sel) {
                 Mtk.Rectangle tb_mon;
                 float tb_scale;
-                get_monitor_info (x2, y2, out tb_mon, out tb_scale);
+                get_monitor_info (Math.fmax (x1, x2 - 1.0), Math.fmax (y1, y2 - 1.0), out tb_mon, out tb_scale);
                 Mtk.Rectangle local_tmon = {
                     tb_mon.x - capture.stage_x,
                     tb_mon.y - capture.stage_y,

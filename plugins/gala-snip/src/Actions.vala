@@ -65,17 +65,64 @@ namespace GalaSnip {
         }
 
         /**
-         * Resolve screenshot save directory (~/图片/截图 on Chinese XDG Pictures,
-         * or <XDG_PICTURES_DIR>/Screenshots otherwise) and save Screenshot_YYYYMMDD_HHMMSS.png.
+         * Resolve screenshot save directory:
+         * 1. Optional `screenshot_dir=...` from ~/.config/pantheon-plus/settings.conf
+         * 2. ~/图片/截图 (or <XDG_PICTURES_DIR>/截图 when XDG Pictures ends with 图片)
          */
-        public static string? save_png_to_pictures (uint8[] png_bytes) {
-            string? pic_dir = Environment.get_user_special_dir (UserDirectory.PICTURES);
-            if (pic_dir == null || pic_dir.length == 0) {
-                pic_dir = Path.build_filename (Environment.get_home_dir (), "Pictures");
+        private static string resolve_screenshot_dir () {
+            string home = Environment.get_home_dir ();
+            string conf_path = Path.build_filename (Environment.get_user_config_dir (), "pantheon-plus", "settings.conf");
+            try {
+                string contents = "";
+                if (FileUtils.test (conf_path, FileTest.IS_REGULAR) && FileUtils.get_contents (conf_path, out contents)) {
+                    foreach (string raw_line in contents.split ("\n")) {
+                        string line = raw_line.strip ();
+                        if (line.length == 0 || line.has_prefix ("#")) {
+                            continue;
+                        }
+                        int eq = line.index_of_char ('=');
+                        if (eq <= 0) {
+                            continue;
+                        }
+                        string key = line.substring (0, eq).strip ();
+                        if (key != "screenshot_dir") {
+                            continue;
+                        }
+                        string val = line.substring (eq + 1).strip ();
+                        if ((val.has_prefix ("\"") && val.has_suffix ("\"") && val.length >= 2) ||
+                            (val.has_prefix ("'") && val.has_suffix ("'") && val.length >= 2)) {
+                            val = val.substring (1, val.length - 2).strip ();
+                        }
+                        if (val.length > 0) {
+                            if (val == "~") {
+                                return home;
+                            } else if (val.has_prefix ("~/")) {
+                                return Path.build_filename (home, val.substring (2));
+                            }
+                            return val;
+                        }
+                    }
+                }
+            } catch (FileError e) {
+                debug ("gala-snip: failed to read settings.conf: %s", e.message);
             }
 
-            string subdir = pic_dir.has_suffix ("图片") ? "截图" : "Screenshots";
-            string out_dir = Path.build_filename (pic_dir, subdir);
+            string? pic_dir = Environment.get_user_special_dir (UserDirectory.PICTURES);
+            if (pic_dir != null && pic_dir.length > 0 && pic_dir != home) {
+                if (pic_dir.has_suffix ("图片")) {
+                    return Path.build_filename (pic_dir, "截图");
+                }
+            }
+
+            return Path.build_filename (home, "图片", "截图");
+        }
+
+        /**
+         * Resolve screenshot save directory (settings.conf screenshot_dir or ~/图片/截图)
+         * and save Screenshot_YYYYMMDD_HHMMSS.png.
+         */
+        public static string? save_png_to_pictures (uint8[] png_bytes) {
+            string out_dir = resolve_screenshot_dir ();
             if (DirUtils.create_with_parents (out_dir, 0755) != 0) {
                 warning ("gala-snip: failed to create screenshot dir %s", out_dir);
                 return null;

@@ -1,5 +1,5 @@
 diff --git a/src/BaseItem.vala b/src/BaseItem.vala
-index 2fbebb3..2c82ab2 100644
+index 2fbebb3..3973605 100644
 --- a/src/BaseItem.vala
 +++ b/src/BaseItem.vala
 @@ -41,6 +41,7 @@ public class Dock.BaseItem : Gtk.Box {
@@ -18,7 +18,7 @@ index 2fbebb3..2c82ab2 100644
          }
      }
  
-@@ -57,8 +59,19 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -57,15 +59,44 @@ public class Dock.BaseItem : Gtk.Box {
      protected Gtk.Overlay overlay;
      protected Gtk.GestureClick gesture_click;
  
@@ -38,7 +38,33 @@ index 2fbebb3..2c82ab2 100644
      private Adw.TimedAnimation fade;
      private Adw.TimedAnimation reveal;
      private Adw.TimedAnimation timed_animation;
-@@ -76,12 +89,15 @@ public class Dock.BaseItem : Gtk.Box {
+ 
+     // Motion events have to be handled in children because of popover menu
+     protected Gtk.Popover popover_tooltip;
+-    protected Gtk.Popover popover_menu;
++    private Gtk.Popover? _popover_menu = null;
++    private ulong popover_closed_handler_id = 0;
++    protected Gtk.Popover? popover_menu {
++        get { return _popover_menu; }
++        set {
++            if (_popover_menu != null && popover_closed_handler_id != 0) {
++                if (SignalHandler.is_connected (_popover_menu, popover_closed_handler_id)) {
++                    SignalHandler.disconnect (_popover_menu, popover_closed_handler_id);
++                }
++                popover_closed_handler_id = 0;
++            }
++            _popover_menu = value;
++            if (_popover_menu != null) {
++                popover_closed_handler_id = _popover_menu.closed.connect (() => {
++                    ItemManager.get_default ().wake_zoom_animation ();
++                });
++            }
++        }
++    }
+ 
+     private int drag_offset_x = 0;
+     private int drag_offset_y = 0;
+@@ -76,12 +107,15 @@ public class Dock.BaseItem : Gtk.Box {
      construct {
          orientation = VERTICAL;
  
@@ -56,7 +82,7 @@ index 2fbebb3..2c82ab2 100644
  
          append (bin);
          append (new BottomMargin ());
-@@ -155,6 +171,8 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -155,6 +189,8 @@ public class Dock.BaseItem : Gtk.Box {
              wait_and_show_tooltip (100);
          });
          motion_controller.leave.connect (() => {
@@ -65,12 +91,15 @@ index 2fbebb3..2c82ab2 100644
              if (open_tooltip_timeout_id > 0) {
                  GLib.Source.remove (open_tooltip_timeout_id);
                  open_tooltip_timeout_id = 0;
-@@ -168,8 +186,35 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -168,8 +204,38 @@ public class Dock.BaseItem : Gtk.Box {
          add_controller (motion_controller);
  
          gesture_click = new Gtk.GestureClick ();
 +        gesture_click.pressed.connect (() => {
++            unowned var gtk_settings = Gtk.Settings.get_default ();
++            bool anim_enabled = gtk_settings == null || gtk_settings.gtk_enable_animations;
 +            if (!moving &&
++                anim_enabled &&
 +                TrayBridge.get_default ().dock_hover_zoom &&
 +                gesture_click.get_current_button () == Gdk.BUTTON_PRIMARY) {
 +                set_zoom_pressed (true);
@@ -101,7 +130,20 @@ index 2fbebb3..2c82ab2 100644
          if (group == NONE) {
              return;
          }
-@@ -207,6 +252,11 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -192,6 +258,12 @@ public class Dock.BaseItem : Gtk.Box {
+     }
+ 
+     ~BaseItem () {
++        if (_popover_menu != null && popover_closed_handler_id != 0) {
++            if (SignalHandler.is_connected (_popover_menu, popover_closed_handler_id)) {
++                SignalHandler.disconnect (_popover_menu, popover_closed_handler_id);
++            }
++            popover_closed_handler_id = 0;
++        }
+         if (open_tooltip_timeout_id > 0) {
+             GLib.Source.remove (open_tooltip_timeout_id);
+             open_tooltip_timeout_id = 0;
+@@ -207,6 +279,11 @@ public class Dock.BaseItem : Gtk.Box {
      }
  
      public void set_revealed (bool revealed) {
@@ -113,15 +155,21 @@ index 2fbebb3..2c82ab2 100644
          fade.skip ();
          reveal.skip ();
  
-@@ -258,6 +308,7 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -258,6 +335,13 @@ public class Dock.BaseItem : Gtk.Box {
       * If the icon group isn't needed anymore call this otherwise it won't be freed.
       */
      public virtual void cleanup () {
++        if (_popover_menu != null && popover_closed_handler_id != 0) {
++            if (SignalHandler.is_connected (_popover_menu, popover_closed_handler_id)) {
++                SignalHandler.disconnect (_popover_menu, popover_closed_handler_id);
++            }
++            popover_closed_handler_id = 0;
++        }
 +        reset_zoom_state ();
          fade = null;
          reveal = null;
          timed_animation = null;
-@@ -345,9 +396,116 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -345,9 +429,116 @@ public class Dock.BaseItem : Gtk.Box {
          }
      }
  
@@ -318,7 +366,7 @@ index 30e6fe3..55533b6 100644
          uint index;
          if (current_children.find (item, out index)) {
 diff --git a/src/ItemManager.vala b/src/ItemManager.vala
-index a3e7e96..fbbd8dd 100644
+index a3e7e96..727cbfd 100644
 --- a/src/ItemManager.vala
 +++ b/src/ItemManager.vala
 @@ -11,25 +11,51 @@
@@ -375,7 +423,7 @@ index a3e7e96..fbbd8dd 100644
          dynamic_workspace_item = new DynamicWorkspaceIcon ();
  
          separator = new Gtk.Separator (VERTICAL) {
-@@ -43,11 +69,41 @@
+@@ -43,11 +69,55 @@
          append (background_group);
  #if WORKSPACE_SWITCHER
          append (separator);
@@ -407,6 +455,20 @@ index a3e7e96..fbbd8dd 100644
 +        TrayBridge.get_default ().notify["dock-hover-zoom"].connect (wake_zoom_animation);
 +        settings.changed["icon-size"].connect (wake_zoom_animation);
 +
++        unowned var gtk_settings = Gtk.Settings.get_default ();
++        if (gtk_settings != null) {
++            gtk_settings.notify["gtk-enable-animations"].connect (() => {
++                if (!animations_enabled ()) {
++                    stop_zoom_tick ();
++                    enter_amount = 0.0;
++                    enter_vel = 0.0;
++                    reset_all_zoom_items ();
++                } else {
++                    wake_zoom_animation ();
++                }
++            });
++        }
++
 +        unmap.connect (() => {
 +            stop_zoom_tick ();
 +            pointer_inside = false;
@@ -418,13 +480,26 @@ index a3e7e96..fbbd8dd 100644
          var drop_target_file = new Gtk.DropTarget (typeof (File), COPY) {
              preload = true
          };
-@@ -177,4 +233,241 @@
+@@ -177,4 +247,263 @@
      public static int get_launcher_size () {
          return settings.get_int ("icon-size") + Launcher.PADDING * 2;
      }
 +
++    private static bool animations_enabled () {
++        unowned var gtk_settings = Gtk.Settings.get_default ();
++        return gtk_settings == null || gtk_settings.gtk_enable_animations;
++    }
++
 +    public void wake_zoom_animation () {
 +        if (!get_mapped ()) {
++            return;
++        }
++
++        if (!animations_enabled ()) {
++            stop_zoom_tick ();
++            enter_amount = 0.0;
++            enter_vel = 0.0;
++            reset_all_zoom_items ();
 +            return;
 +        }
 +
@@ -489,7 +564,7 @@ index a3e7e96..fbbd8dd 100644
 +    }
 +
 +    private bool is_wave_suppressed (GenericArray<BaseItem> items) {
-+        if (!TrayBridge.get_default ().dock_hover_zoom || added_launcher != null) {
++        if (!animations_enabled () || !TrayBridge.get_default ().dock_hover_zoom || added_launcher != null) {
 +            return true;
 +        }
 +
@@ -543,6 +618,15 @@ index a3e7e96..fbbd8dd 100644
 +
 +        var items = new GenericArray<BaseItem> ();
 +        collect_all_items (items);
++
++        if (!animations_enabled ()) {
++            enter_amount = 0.0;
++            enter_vel = 0.0;
++            reset_all_zoom_items ();
++            zoom_tick_id = 0;
++            last_tick_time_us = 0;
++            return Source.REMOVE;
++        }
 +
 +        bool enabled = TrayBridge.get_default ().dock_hover_zoom;
 +        bool wave_active = pointer_inside && !is_wave_suppressed (items);

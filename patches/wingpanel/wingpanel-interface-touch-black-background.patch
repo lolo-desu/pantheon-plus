@@ -1,5 +1,5 @@
 diff --git a/wingpanel-interface/BackgroundManager.vala b/wingpanel-interface/BackgroundManager.vala
-index e7e0f80..3bfdf35 100644
+index e7e0f80..a65cf6e 100644
 --- a/wingpanel-interface/BackgroundManager.vala
 +++ b/wingpanel-interface/BackgroundManager.vala
 @@ -15,11 +15,17 @@ public enum BackgroundState {
@@ -20,17 +20,25 @@ index e7e0f80..3bfdf35 100644
  
      public signal void state_changed (BackgroundState state, uint animation_duration);
  
-@@ -30,6 +36,9 @@ public class WingpanelInterface.BackgroundManager : Object {
+@@ -30,10 +36,17 @@ public class WingpanelInterface.BackgroundManager : Object {
      private unowned Meta.Workspace? current_workspace = null;
      private BackgroundState current_state = BackgroundState.LIGHT;
      private Utils.ColorInformation? bk_color_info = null;
 +    private GLib.GenericSet<unowned Meta.Window> tracked_windows = new GLib.GenericSet<unowned Meta.Window> (direct_hash, direct_equal);
 +    private uint geometry_check_idle_id = 0;
 +    private bool has_touching_window = false;
++    private bool wingpanel_touch_black = true;
++    private FileMonitor? settings_dir_monitor = null;
++    private string settings_file_path = "";
  
      public BackgroundManager (int panel_height) {
          Object (panel_height: panel_height);
-@@ -42,8 +51,45 @@ public class WingpanelInterface.BackgroundManager : Object {
+ 
++        setup_pantheon_plus_settings ();
+         connect_signals ();
+         update_bk_color_info.begin ((obj, res) => {
+             update_bk_color_info.end (res);
+@@ -42,8 +55,50 @@ public class WingpanelInterface.BackgroundManager : Object {
      }
  
      ~BackgroundManager () {
@@ -43,6 +51,11 @@ index e7e0f80..3bfdf35 100644
 +        if (geometry_check_idle_id != 0) {
 +            Source.remove (geometry_check_idle_id);
 +            geometry_check_idle_id = 0;
++        }
++
++        if (settings_dir_monitor != null) {
++            settings_dir_monitor.cancel ();
++            settings_dir_monitor = null;
 +        }
 +
 +        if (wallpaper_hook_id != 0) {
@@ -78,7 +91,7 @@ index e7e0f80..3bfdf35 100644
      }
  
      private void connect_signals () {
-@@ -54,6 +100,14 @@ public class WingpanelInterface.BackgroundManager : Object {
+@@ -54,6 +109,14 @@ public class WingpanelInterface.BackgroundManager : Object {
              check_for_state_change (WALLPAPER_TRANSITION_DURATION);
          });
  
@@ -93,7 +106,13 @@ index e7e0f80..3bfdf35 100644
          var signal_id = GLib.Signal.lookup ("changed", Main.wm.background_group.get_type ());
  
          wallpaper_hook_id = GLib.Signal.add_emission_hook (signal_id, 0, (ihint, param_values) => {
-@@ -88,9 +142,7 @@ public class WingpanelInterface.BackgroundManager : Object {
+@@ -85,12 +148,13 @@ public class WingpanelInterface.BackgroundManager : Object {
+             current_workspace.window_removed.disconnect (on_window_removed);
+         }
+ 
++        if (current_workspace != workspace) {
++            has_touching_window = false;
++        }
          current_workspace = workspace;
  
          foreach (unowned Meta.Window window in current_workspace.list_windows ()) {
@@ -104,20 +123,122 @@ index e7e0f80..3bfdf35 100644
          }
  
          current_workspace.window_added.connect (on_window_added);
-@@ -100,6 +152,12 @@ public class WingpanelInterface.BackgroundManager : Object {
+@@ -99,7 +163,114 @@ public class WingpanelInterface.BackgroundManager : Object {
+         check_for_state_change (WORKSPACE_SWITCH_DURATION);
      }
  
++    private void setup_pantheon_plus_settings () {
++        string config_dir = Path.build_filename (Environment.get_user_config_dir (), "pantheon-plus");
++        settings_file_path = Path.build_filename (config_dir, "settings.conf");
++        reload_pantheon_plus_settings (false);
++
++        try {
++            var dir_file = File.new_for_path (config_dir);
++            if (!dir_file.query_exists ()) {
++                DirUtils.create_with_parents (config_dir, 0755);
++            }
++            settings_dir_monitor = dir_file.monitor_directory (FileMonitorFlags.WATCH_MOVES, null);
++            settings_dir_monitor.changed.connect ((file, other_file, event_type) => {
++                bool matches = (file != null && file.get_basename () == "settings.conf") ||
++                               (other_file != null && other_file.get_basename () == "settings.conf");
++                if (!matches) {
++                    return;
++                }
++                if (event_type == FileMonitorEvent.CHANGED ||
++                    event_type == FileMonitorEvent.CHANGES_DONE_HINT ||
++                    event_type == FileMonitorEvent.CREATED ||
++                    event_type == FileMonitorEvent.DELETED ||
++                    event_type == FileMonitorEvent.MOVED_IN ||
++                    event_type == FileMonitorEvent.RENAMED) {
++                    reload_pantheon_plus_settings (true);
++                }
++            });
++        } catch (Error e) {
++            debug ("BackgroundManager: failed to monitor %s: %s", config_dir, e.message);
++        }
++    }
++
++    private void reload_pantheon_plus_settings (bool recheck) {
++        bool enabled = true;
++        try {
++            string contents = "";
++            if (FileUtils.test (settings_file_path, FileTest.IS_REGULAR) &&
++                FileUtils.get_contents (settings_file_path, out contents)) {
++                foreach (var raw_line in contents.split ("\n")) {
++                    string line = raw_line.strip ();
++                    if (line == "" || line.has_prefix ("#") || line.has_prefix (";") || line.has_prefix ("[")) {
++                        continue;
++                    }
++                    int eq = line.index_of_char ('=');
++                    if (eq <= 0) {
++                        continue;
++                    }
++                    string k = line.substring (0, eq).strip ();
++                    string v = line.substring (eq + 1).strip ().down ();
++                    if (k == "wingpanel_touch_black") {
++                        enabled = !(v == "false" || v == "0" || v == "no" || v == "off");
++                    }
++                }
++            }
++        } catch (Error e) {
++            debug ("BackgroundManager: failed to read %s: %s", settings_file_path, e.message);
++        }
++
++        if (enabled != wingpanel_touch_black) {
++            wingpanel_touch_black = enabled;
++            has_touching_window = false;
++            if (recheck) {
++                check_for_state_change (TOUCH_DURATION);
++            }
++        }
++    }
++
++    private static bool is_trackable_window (Meta.Window window) {
++        if (window.is_override_redirect ()) {
++            return false;
++        }
++
++        if (!Gala.Utils.get_window_is_normal (window)) {
++            return false;
++        }
++
++        unowned string? app_id = window.get_gtk_application_id ();
++        if (app_id == "io.elementary.wingpanel" || app_id == "io.elementary.dock") {
++            return false;
++        }
++
++        return true;
++    }
++
++    private void unregister_window (Meta.Window window) {
++        if (tracked_windows.remove (window)) {
++            SignalHandler.disconnect_matched (window, SignalMatchType.DATA, 0, 0, null, null, this);
++        }
++    }
++
      private void register_window (Meta.Window window) {
++        if (!is_trackable_window (window)) {
++            return;
++        }
++
 +        if (tracked_windows.contains (window)) {
 +            return;
 +        }
 +
 +        tracked_windows.add (window);
 +
++        window.notify["window-type"].connect ((obj, pspec) => {
++            var w = (Meta.Window) obj;
++            if (!is_trackable_window (w)) {
++                unregister_window (w);
++                schedule_geometry_check ();
++            }
++        });
++
          window.notify["maximized-vertically"].connect (() => {
              check_for_state_change (SNAP_DURATION);
          });
-@@ -119,6 +177,30 @@ public class WingpanelInterface.BackgroundManager : Object {
+@@ -119,6 +290,30 @@ public class WingpanelInterface.BackgroundManager : Object {
          window.workspace_changed.connect (() => {
              check_for_state_change (WORKSPACE_SWITCH_DURATION);
          });
@@ -148,7 +269,7 @@ index e7e0f80..3bfdf35 100644
      }
  
      private void on_window_added (Meta.Window window) {
-@@ -128,7 +210,7 @@ public class WingpanelInterface.BackgroundManager : Object {
+@@ -128,7 +323,7 @@ public class WingpanelInterface.BackgroundManager : Object {
      }
  
      private void on_window_removed (Meta.Window window) {
@@ -157,7 +278,7 @@ index e7e0f80..3bfdf35 100644
      }
  
      public async void update_bk_color_info () {
-@@ -157,32 +239,82 @@ public class WingpanelInterface.BackgroundManager : Object {
+@@ -157,32 +352,84 @@ public class WingpanelInterface.BackgroundManager : Object {
       *  - If the background is too bright, it should be DARK;
       *  - Else it should be LIGHT.
       */
@@ -208,8 +329,9 @@ index e7e0f80..3bfdf35 100644
 +
              var rect = window.get_frame_rect ();
 -            if (!window.is_on_primary_monitor () || window.minimized || window.is_hidden () ||
-+            if (window.minimized || window.is_hidden () || window.is_override_redirect () ||
-                 rect.width <= 0 || rect.height <= 0 || !Gala.Utils.get_window_is_normal (window)) {
+-                rect.width <= 0 || rect.height <= 0 || !Gala.Utils.get_window_is_normal (window)) {
++            if (window.minimized || window.is_hidden () ||
++                rect.width <= 0 || rect.height <= 0 || !is_trackable_window (window)) {
                  continue;
              }
  
@@ -230,21 +352,23 @@ index e7e0f80..3bfdf35 100644
 +                continue;
 +            }
 +
-+            bool horiz_intersects = rect.x < panel_right && rect.x + rect.width > panel_left;
-+            if (horiz_intersects &&
-+                rect.y <= panel_bottom + touch_tolerance &&
-+                rect.y + rect.height > panel_top
-+            ) {
-+                touching_or_overlapping = true;
++            if (wingpanel_touch_black) {
++                bool horiz_intersects = rect.x < panel_right && rect.x + rect.width > panel_left;
++                if (horiz_intersects &&
++                    rect.y <= panel_bottom + touch_tolerance &&
++                    rect.y + rect.height > panel_top
++                ) {
++                    touching_or_overlapping = true;
++                }
              }
          }
  
-+        has_touching_window = touching_or_overlapping;
++        has_touching_window = wingpanel_touch_black && touching_or_overlapping;
 +
          BackgroundState new_state;
  
 -        if (has_maximized_window) {
-+        if (has_maximized_window || touching_or_overlapping) {
++        if (has_maximized_window || (wingpanel_touch_black && touching_or_overlapping)) {
              new_state = BackgroundState.MAXIMIZED;
          } else if (has_fullscreen_window) {
              new_state = BackgroundState.TRANSLUCENT_LIGHT;

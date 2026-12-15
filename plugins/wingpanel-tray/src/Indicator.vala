@@ -43,6 +43,15 @@ namespace Tray {
     }
 }
 
+#if WINGPANEL_9_SERVER_TYPE
+public Wingpanel.Indicator? get_indicator (Module module, Wingpanel.ServerType server_type) {
+    if (server_type != Wingpanel.ServerType.SESSION) {
+        return null;
+    }
+
+    return new Tray.HostIndicator ();
+}
+#else
 public Wingpanel.Indicator? get_indicator (Module module, Wingpanel.IndicatorManager.ServerType server_type) {
     if (server_type != Wingpanel.IndicatorManager.ServerType.SESSION) {
         return null;
@@ -50,3 +59,4 @@ public Wingpanel.Indicator? get_indicator (Module module, Wingpanel.IndicatorMan
 
     return new Tray.HostIndicator ();
 }
+#endif

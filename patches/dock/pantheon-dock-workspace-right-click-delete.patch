@@ -93,10 +93,10 @@ index cc51fe5..30e6fe3 100644
  
      private void finish_remove (BaseItem item) {
 diff --git a/src/WorkspaceSystem/DynamicWorkspaceItem.vala b/src/WorkspaceSystem/DynamicWorkspaceItem.vala
-index 9cac739..36f2af7 100644
+index 9cac739..1e8f22a 100644
 --- a/src/WorkspaceSystem/DynamicWorkspaceItem.vala
 +++ b/src/WorkspaceSystem/DynamicWorkspaceItem.vala
-@@ -43,8 +43,35 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
+@@ -43,8 +43,38 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
              null, null
          );
  
@@ -127,7 +127,10 @@ index 9cac739..36f2af7 100644
 +            case Gdk.BUTTON_SECONDARY:
 +                if (TrayBridge.get_default ().dock_workspace_right_click_delete) {
 +                    gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
-+                    WorkspaceSystem.get_default ().delete_workspace.begin (workspace_index);
++                    int last_populated = (int) WorkspaceSystem.get_default ().workspaces.get_n_items () - 1;
++                    if (last_populated >= 0) {
++                        WorkspaceSystem.get_default ().delete_workspace.begin (-1);
++                    }
 +                }
 +                break;
 +        }
@@ -182,28 +185,35 @@ index 1243d06..57b7fc0 100644
  
      public void window_entered (Window window) {
 diff --git a/src/WorkspaceSystem/WorkspaceSystem.vala b/src/WorkspaceSystem/WorkspaceSystem.vala
-index 36a8e64..1dbe410 100644
+index 36a8e64..3207667 100644
 --- a/src/WorkspaceSystem/WorkspaceSystem.vala
 +++ b/src/WorkspaceSystem/WorkspaceSystem.vala
-@@ -10,6 +10,7 @@ public class Dock.WorkspaceSystem : Object {
+@@ -10,6 +10,8 @@ public class Dock.WorkspaceSystem : Object {
      }
  
      public ListStore workspaces { get; private owned set; }
 +    private bool deleting_workspace = false;
++    private uint64 sync_generation = 0;
  
      private WorkspaceSystem () { }
  
-@@ -33,7 +34,8 @@ public class Dock.WorkspaceSystem : Object {
+@@ -32,8 +34,14 @@ public class Dock.WorkspaceSystem : Object {
+     }
  
      private async void sync_windows () {
++        uint64 my_generation = ++sync_generation;
++
          // We subtract 1 because we have separate button for dynamic workspace
 -        var n_workspaces = (yield get_n_workspaces ()) - 1;
 +        int raw_n = yield get_n_workspaces ();
++        if (my_generation != sync_generation) {
++            return;
++        }
 +        int n_workspaces = (raw_n > 1) ? (raw_n - 1) : 0;
  
          var workspace_window_list = new GLib.GenericArray<GLib.GenericArray<Window>> ();
          for (var i = 0; i < n_workspaces; i++) {
-@@ -66,6 +68,11 @@ public class Dock.WorkspaceSystem : Object {
+@@ -66,6 +74,11 @@ public class Dock.WorkspaceSystem : Object {
              workspace.index = i;
              workspace.update_active_workspace ();
          }
@@ -215,7 +225,7 @@ index 36a8e64..1dbe410 100644
      }
  
      private static int compare_func (Window a, Window b) {
-@@ -80,11 +87,129 @@ public class Dock.WorkspaceSystem : Object {
+@@ -80,11 +93,130 @@ public class Dock.WorkspaceSystem : Object {
      }
  
      private async void remove_workspace (int index) {
@@ -259,7 +269,8 @@ index 36a8e64..1dbe410 100644
 +        deleting_workspace = true;
 +        try {
 +            int n_workspaces = yield di.get_n_workspaces ();
-+            if (n_workspaces <= 1 || ws_index < 0 || ws_index >= n_workspaces) {
++            int target_ws_index = (ws_index < 0) ? (n_workspaces - 1) : ws_index;
++            if (n_workspaces <= 1 || target_ws_index < 0 || target_ws_index >= n_workspaces) {
 +                return;
 +            }
 +
@@ -281,7 +292,7 @@ index 36a8e64..1dbe410 100644
 +                }
 +
 +                int w_ws = ws_var.get_int32 ();
-+                if (w_ws == ws_index) {
++                if (w_ws == target_ws_index) {
 +                    windows_to_move.add (w.uid);
 +                }
 +                if (w_ws == 1) {
@@ -289,22 +300,22 @@ index 36a8e64..1dbe410 100644
 +                }
 +            }
 +
-+            int target_index = (ws_index > 0) ? (ws_index - 1) : 1;
++            int target_index = (target_ws_index > 0) ? (target_ws_index - 1) : 1;
 +
 +            // Trailing empty "New Workspace": if currently active, return to previous workspace; else no-op
-+            if (ws_index == n_workspaces - 1 && windows_to_move.length == 0) {
-+                if (active_ws == ws_index && target_index >= 0 && target_index < n_workspaces) {
++            if (target_ws_index == n_workspaces - 1 && windows_to_move.length == 0) {
++                if (active_ws == target_ws_index && target_index >= 0 && target_index < n_workspaces) {
 +                    yield di.activate_workspace (target_index);
 +                }
 +                return;
 +            }
 +
 +            // Sole populated workspace (ws 0) paired only with the trailing empty workspace (ws 1): no-op
-+            if (ws_index == 0 && n_workspaces == 2 && ws1_window_count == 0) {
++            if (target_ws_index == 0 && n_workspaces == 2 && ws1_window_count == 0) {
 +                return;
 +            }
 +
-+            // Move every non-sticky window (including hidden/minimized) on ws_index to target_index
++            // Move every non-sticky window (including hidden/minimized) on target_ws_index to target_index
 +            for (uint i = 0; i < windows_to_move.length; i++) {
 +                uint64 uid = windows_to_move[i];
 +                try {
@@ -313,10 +324,10 @@ index 36a8e64..1dbe410 100644
 +                    debug ("WorkspaceSystem.delete_workspace: failed to move window %" + uint64.FORMAT + ": %s", uid, e.message);
 +                }
 +
-+                // If ws_index == 0 and inactive, Gala may auto-prune ws 0 early when a parent window
++                // If target_ws_index == 0 and inactive, Gala may auto-prune ws 0 early when a parent window
 +                // carries its attached dialogs to target_index; stop immediately so already-moved
 +                // windows are not pushed into the shifted trailing empty workspace.
-+                if (ws_index == 0 && active_ws != 0 && i + 1 < windows_to_move.length) {
++                if (target_ws_index == 0 && active_ws != 0 && i + 1 < windows_to_move.length) {
 +                    int current_n = yield di.get_n_workspaces ();
 +                    if (current_n < n_workspaces) {
 +                        break;
@@ -325,8 +336,8 @@ index 36a8e64..1dbe410 100644
 +            }
 +
 +            // If deleting the active workspace (or an active empty middle workspace), activate target_index
-+            // so focus follows the moved windows and Mutter/Gala dynamic workspaces prunes ws_index.
-+            if (active_ws == ws_index) {
++            // so focus follows the moved windows and Mutter/Gala dynamic workspaces prunes target_ws_index.
++            if (active_ws == target_ws_index) {
 +                int current_n = yield di.get_n_workspaces ();
 +                int activate_idx = target_index;
 +                if (activate_idx >= current_n) {

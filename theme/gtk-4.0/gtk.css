@@ -153,6 +153,10 @@ panel > box > box:last-child > * > revealer.composited-indicator {
 
 /* Equalize every right-bar indicator to ~6dp visual margin per side (~12dp edge-to-edge gap,
  * ~26-28dp pitch) accounting for each icon's internal SVG padding inside its 16px/24px box. */
+#system-im-1\/entry > revealer.composited-indicator {
+    padding: 0 3px;
+}
+
 #sound\/entry > revealer.composited-indicator {
     padding: 0 2px;
 }
@@ -261,7 +265,11 @@ spinner.mic-icon.disabled {
 panel popover button:backdrop,
 panel popover button:backdrop image,
 panel popover button:backdrop label,
-panel popover image:backdrop {
+panel popover image:backdrop,
+panel popover scale:backdrop,
+panel popover switch:backdrop,
+panel popover entry:backdrop,
+panel popover label:backdrop {
     filter: none;
     opacity: 1;
 }

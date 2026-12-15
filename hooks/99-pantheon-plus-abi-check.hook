@@ -1,0 +1,16 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = mutter
+Target = gala
+Target = wingpanel
+Target = pantheon-dock
+Target = pantheon-notifications
+Target = fcitx5
+
+[Action]
+Description = Checking Pantheon Plus /usr/local custom binaries for ABI compatibility...
+When = PostTransaction
+NeedsTargets
+Exec = /bin/sh -c 'pkgs="$(tr "\n" " " | sed "s/ *$//")"; broken=""; for f in /usr/local/bin/gala /usr/local/lib/gala/libgala.so.0 /usr/local/lib/gala/plugins/*.so /usr/local/bin/io.elementary.wingpanel /usr/local/bin/io.elementary.dock /usr/local/bin/io.elementary.notifications /usr/lib/wingpanel-9/libtray.so /usr/lib/wingpanel-9/libsound.so /usr/lib/wingpanel-9/libdatetime.so /usr/lib/fcitx5/ibusxwaylandscale.so; do [ -f "$f" ] || continue; if LD_LIBRARY_PATH=/usr/local/lib/gala ldd -r "$f" 2>&1 | grep -qiE "not found|undefined symbol"; then broken="$broken\n  - $f"; fi; done; printf "\n[pantheon-plus ABI guard] Upgraded core package(s): %s\n" "${pkgs:-unknown}"; if [ -n "$broken" ]; then printf "[pantheon-plus ABI guard] WARNING: ABI/symbol mismatch detected in custom binaries — REBUILD BEFORE REBOOT:%b\n" "$broken"; else printf "[pantheon-plus ABI guard] Notice: Custom /usr/local Pantheon/Fcitx5 binaries currently link cleanly, but consider rebuilding matching patches in ~/项目/pantheon-plus before rebooting if upstream ABI/behavior changed.\n"; fi; printf "[pantheon-plus ABI guard] Rebuild scripts: patches/gala/build-gala-patched.sh, patches/wingpanel/build-wingpanel-interface-patched.sh, patches/dock/build-dock-patched.sh, patches/notifications/build-pantheon-notifications.sh\n\n"; exit 0'

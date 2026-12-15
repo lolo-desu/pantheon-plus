@@ -29,9 +29,9 @@
     <!-- VERBATIM NATIVE PANTHEON 8 1PX INNER BEVEL GRADIENT -->
     <linearGradient id="p8_native_bevel" gradientUnits="userSpaceOnUse" x1="64" y1="16" x2="64" y2="117">
       <stop offset="0" stop-color="#ffffff" stop-opacity="1"/>
-      <stop offset="0.063" stop-color="#ffffff" stop-opacity="0.235"/>
-      <stop offset="0.951" stop-color="#ffffff" stop-opacity="0.157"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0.392"/>
+      <stop offset="0.063" stop-color="#ffffff" stop-opacity="0.44"/>
+      <stop offset="0.951" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.60"/>
     </linearGradient>
     <clipPath id="p8_tile_clip">
       <rect x="12.5" y="15.5" width="103" height="103" rx="10" ry="10"/>
@@ -184,7 +184,7 @@
 
   <!-- 3. EXACT NATIVE 1PX INNER BEVEL & OUTER HAIRLINE -->
   <rect x="13.5" y="16.5" width="101" height="101" rx="9" ry="9"
-        fill="none" stroke="url(#p8_native_bevel)" stroke-width="1" opacity="0.34"/>
+        fill="none" stroke="url(#p8_native_bevel)" stroke-width="1.25" opacity="0.68"/>
   <rect x="12.5" y="15.5" width="103" height="103" rx="10" ry="10"
-        fill="none" stroke="#000000" stroke-opacity="0.58" stroke-width="1"/>
+        fill="none" stroke="#808a96" stroke-opacity="0.48" stroke-width="1"/>
 </svg>

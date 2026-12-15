@@ -211,6 +211,45 @@ namespace GalaRoundedCorners {
 
         private const float MAX_SHADOW_MARGIN = 220.0f;
         private const int MAX_FBO_DIM = 8192;
+        private const int FBO_CACHE_SLOTS = 2;
+
+        // Per-size FBO cache slot so a window straddling two mixed-scale monitors
+        // (e.g. 1.25x + 1.667x/2.0x) reuses both monitor-scale FBOs with zero per-frame reallocation.
+        private class FboSlot {
+            public Cogl.Texture2D? tex = null;
+            public Cogl.Offscreen? fb = null;
+            public Cogl.Pipeline? pipeline = null;
+            public int tex_w = 0;
+            public int tex_h = 0;
+            public uint64 last_used = 0;
+            public int loc_bounds = -1;
+            public int loc_actor_size = -1;
+            public int loc_tex_size = -1;
+            public int loc_radius = -1;
+            public int loc_scale = -1;
+            public int loc_keep_shadow = -1;
+            public int loc_border_alpha = -1;
+            public int loc_border_color = -1;
+            public int loc_hilite_alpha = -1;
+
+            public void clear () {
+                fb = null;
+                tex = null;
+                pipeline = null;
+                tex_w = 0;
+                tex_h = 0;
+                last_used = 0;
+                loc_bounds = -1;
+                loc_actor_size = -1;
+                loc_tex_size = -1;
+                loc_radius = -1;
+                loc_scale = -1;
+                loc_keep_shadow = -1;
+                loc_border_alpha = -1;
+                loc_border_color = -1;
+                loc_hilite_alpha = -1;
+            }
+        }
 
         // Shared base pipeline template so all windows reuse the same compiled Cogl GLSL program
         private static Cogl.Pipeline? template_pipeline = null;
@@ -229,27 +268,17 @@ namespace GalaRoundedCorners {
         private float bounds_inset_px = 0.0f;
         private bool force_linear = false;
 
-        private Cogl.Texture2D? offscreen_tex = null;
-        private Cogl.Offscreen? offscreen_fb = null;
-        private Cogl.Pipeline? pipeline = null;
+        private FboSlot[] fbo_slots;
         private unowned Cogl.Context? cached_ctx = null;
-        private int cached_tex_w = 0;
-        private int cached_tex_h = 0;
-
-        // Cached uniform locations on this effect's pipeline
-        private int loc_bounds = -1;
-        private int loc_actor_size = -1;
-        private int loc_tex_size = -1;
-        private int loc_radius = -1;
-        private int loc_scale = -1;
-        private int loc_keep_shadow = -1;
-        private int loc_border_alpha = -1;
-        private int loc_border_color = -1;
-        private int loc_hilite_alpha = -1;
+        private uint64 fbo_use_counter = 0;
 
         public RoundedCornersEffect (Meta.Window? window = null) {
             Object ();
             this.meta_window = window;
+            fbo_slots = new FboSlot[FBO_CACHE_SLOTS];
+            for (int i = 0; i < FBO_CACHE_SLOTS; i++) {
+                fbo_slots[i] = new FboSlot ();
+            }
         }
 
         public void set_meta_window (Meta.Window? window) {
@@ -316,21 +345,15 @@ namespace GalaRoundedCorners {
         }
 
         private void release_gpu_resources () {
-            offscreen_fb = null;
-            offscreen_tex = null;
-            pipeline = null;
+            if (fbo_slots != null) {
+                for (int i = 0; i < fbo_slots.length; i++) {
+                    if (fbo_slots[i] != null) {
+                        fbo_slots[i].clear ();
+                    }
+                }
+            }
             cached_ctx = null;
-            cached_tex_w = 0;
-            cached_tex_h = 0;
-            loc_bounds = -1;
-            loc_actor_size = -1;
-            loc_tex_size = -1;
-            loc_radius = -1;
-            loc_scale = -1;
-            loc_keep_shadow = -1;
-            loc_border_alpha = -1;
-            loc_border_color = -1;
-            loc_hilite_alpha = -1;
+            fbo_use_counter = 0;
         }
 
         private static unowned Cogl.Pipeline get_template_pipeline (Cogl.Context ctx) {
@@ -350,51 +373,78 @@ namespace GalaRoundedCorners {
             return template_pipeline;
         }
 
-        private bool ensure_gpu_resources (Cogl.Context ctx, int tex_w, int tex_h) {
-            if (pipeline == null || cached_ctx != ctx) {
-                unowned Cogl.Pipeline tmpl = get_template_pipeline (ctx);
-                pipeline = tmpl.copy ();
-                loc_bounds = pipeline.get_uniform_location ("u_bounds");
-                loc_actor_size = pipeline.get_uniform_location ("u_actor_size");
-                loc_tex_size = pipeline.get_uniform_location ("u_tex_size");
-                loc_radius = pipeline.get_uniform_location ("u_radius");
-                loc_scale = pipeline.get_uniform_location ("u_scale");
-                loc_keep_shadow = pipeline.get_uniform_location ("u_keep_shadow");
-                loc_border_alpha = pipeline.get_uniform_location ("u_border_alpha");
-                loc_border_color = pipeline.get_uniform_location ("u_border_color");
-                loc_hilite_alpha = pipeline.get_uniform_location ("u_hilite_alpha");
-                offscreen_fb = null;
-                offscreen_tex = null;
-                cached_tex_w = 0;
-                cached_tex_h = 0;
+        private unowned FboSlot? ensure_gpu_slot (Cogl.Context ctx, int tex_w, int tex_h) {
+            if (cached_ctx != ctx) {
+                release_gpu_resources ();
                 cached_ctx = ctx;
             }
 
-            if (offscreen_fb == null || offscreen_tex == null ||
-                cached_tex_w != tex_w || cached_tex_h != tex_h) {
-                offscreen_fb = null;
-                offscreen_tex = null;
+            fbo_use_counter++;
 
-                var tex = new Cogl.Texture2D.with_size (ctx, tex_w, tex_h);
-                var fb = new Cogl.Offscreen.with_texture (tex);
-                try {
-                    if (!fb.allocate ()) {
-                        return false;
-                    }
-                } catch (Error e) {
-                    warning ("gala-rounded-corners: offscreen FBO allocation failed (%dx%d): %s",
-                        tex_w, tex_h, e.message);
-                    return false;
+            // 1. Check for exact size-keyed cache hit across slots
+            for (int i = 0; i < fbo_slots.length; i++) {
+                unowned FboSlot s = fbo_slots[i];
+                if (s.fb != null && s.tex != null && s.pipeline != null &&
+                    s.tex_w == tex_w && s.tex_h == tex_h) {
+                    s.last_used = fbo_use_counter;
+                    return s;
                 }
-
-                offscreen_tex = tex;
-                offscreen_fb = fb;
-                cached_tex_w = tex_w;
-                cached_tex_h = tex_h;
-                pipeline.set_layer_texture (0, offscreen_tex);
             }
 
-            return true;
+            // 2. Pick an empty slot or LRU slot to populate
+            int victim_idx = 0;
+            uint64 oldest = uint64.MAX;
+            for (int i = 0; i < fbo_slots.length; i++) {
+                unowned FboSlot s = fbo_slots[i];
+                if (s.fb == null || s.tex == null) {
+                    victim_idx = i;
+                    break;
+                }
+                if (s.last_used < oldest) {
+                    oldest = s.last_used;
+                    victim_idx = i;
+                }
+            }
+
+            unowned FboSlot slot = fbo_slots[victim_idx];
+            slot.fb = null;
+            slot.tex = null;
+            slot.tex_w = 0;
+            slot.tex_h = 0;
+
+            if (slot.pipeline == null) {
+                unowned Cogl.Pipeline tmpl = get_template_pipeline (ctx);
+                slot.pipeline = tmpl.copy ();
+                slot.loc_bounds = slot.pipeline.get_uniform_location ("u_bounds");
+                slot.loc_actor_size = slot.pipeline.get_uniform_location ("u_actor_size");
+                slot.loc_tex_size = slot.pipeline.get_uniform_location ("u_tex_size");
+                slot.loc_radius = slot.pipeline.get_uniform_location ("u_radius");
+                slot.loc_scale = slot.pipeline.get_uniform_location ("u_scale");
+                slot.loc_keep_shadow = slot.pipeline.get_uniform_location ("u_keep_shadow");
+                slot.loc_border_alpha = slot.pipeline.get_uniform_location ("u_border_alpha");
+                slot.loc_border_color = slot.pipeline.get_uniform_location ("u_border_color");
+                slot.loc_hilite_alpha = slot.pipeline.get_uniform_location ("u_hilite_alpha");
+            }
+
+            var tex = new Cogl.Texture2D.with_size (ctx, tex_w, tex_h);
+            var fb = new Cogl.Offscreen.with_texture (tex);
+            try {
+                if (!fb.allocate ()) {
+                    return null;
+                }
+            } catch (Error e) {
+                warning ("gala-rounded-corners: offscreen FBO allocation failed (%dx%d): %s",
+                    tex_w, tex_h, e.message);
+                return null;
+            }
+
+            slot.tex = tex;
+            slot.fb = fb;
+            slot.tex_w = tex_w;
+            slot.tex_h = tex_h;
+            slot.last_used = fbo_use_counter;
+            slot.pipeline.set_layer_texture (0, slot.tex);
+            return slot;
         }
 
         private static bool is_unscaled_unrotated (Clutter.Actor actor) {
@@ -550,17 +600,18 @@ namespace GalaRoundedCorners {
             float snap_y2 = ((float) py2 / view_scale) + view_y - stage_ay;
 
             unowned Cogl.Context? cogl_ctx = actor.get_context ().get_backend ().get_cogl_context ();
-            if (cogl_ctx == null || !ensure_gpu_resources (cogl_ctx, tex_w, tex_h)) {
+            unowned FboSlot? slot = (cogl_ctx != null) ? ensure_gpu_slot (cogl_ctx, tex_w, tex_h) : null;
+            if (slot == null || slot.fb == null || slot.pipeline == null) {
                 add_direct_actor_node (node, actor);
                 return;
             }
 
             // Configure exact 1:1 physical-pixel FBO transform (0.00px subpixel drift)
-            offscreen_fb.set_viewport (0.0f, 0.0f, (float) tex_w, (float) tex_h);
-            offscreen_fb.orthographic (snap_x1, snap_y1, snap_x2, snap_y2, -1000.0f, 1000.0f);
+            slot.fb.set_viewport (0.0f, 0.0f, (float) tex_w, (float) tex_h);
+            slot.fb.orthographic (snap_x1, snap_y1, snap_x2, snap_y2, -1000.0f, 1000.0f);
             Graphene.Matrix identity = Graphene.Matrix ();
             identity.init_identity ();
-            offscreen_fb.set_modelview_matrix (identity);
+            slot.fb.set_modelview_matrix (identity);
 
             // NEAREST when pixel-aligned 1:1 on desktop (ZERO blur!), LINEAR during scale/rotate
             // animations OR whenever painted via a Clutter.Clone (e.g. MultitaskingView / WindowOverview)
@@ -570,13 +621,13 @@ namespace GalaRoundedCorners {
             Cogl.PipelineFilter filter = pixel_aligned
                 ? Cogl.PipelineFilter.NEAREST
                 : Cogl.PipelineFilter.LINEAR;
-            pipeline.set_layer_filters (0, filter, filter);
-            pipeline.set_layer_wrap_mode (0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
+            slot.pipeline.set_layer_filters (0, filter, filter);
+            slot.pipeline.set_layer_wrap_mode (0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
 
             float op = (float) actor.get_paint_opacity () / 255.0f;
             Cogl.Color tint = Cogl.Color ();
             tint.init_from_4f (op, op, op, op);
-            pipeline.set_color (tint);
+            slot.pipeline.set_color (tint);
 
             float fbo_w = snap_x2 - snap_x1;
             float fbo_h = snap_y2 - snap_y1;
@@ -609,44 +660,44 @@ namespace GalaRoundedCorners {
             );
             float ks = has_shadow_margin ? 1.0f : 0.0f;
 
-            if (loc_bounds >= 0) {
+            if (slot.loc_bounds >= 0) {
                 float v[4] = { left, top, right, bottom };
-                pipeline.set_uniform_float (loc_bounds, 4, 1, v);
+                slot.pipeline.set_uniform_float (slot.loc_bounds, 4, 1, v);
             }
-            if (loc_actor_size >= 0) {
+            if (slot.loc_actor_size >= 0) {
                 float v[2] = { fbo_w, fbo_h };
-                pipeline.set_uniform_float (loc_actor_size, 2, 1, v);
+                slot.pipeline.set_uniform_float (slot.loc_actor_size, 2, 1, v);
             }
-            if (loc_tex_size >= 0) {
+            if (slot.loc_tex_size >= 0) {
                 float v[2] = { (float) tex_w, (float) tex_h };
-                pipeline.set_uniform_float (loc_tex_size, 2, 1, v);
+                slot.pipeline.set_uniform_float (slot.loc_tex_size, 2, 1, v);
             }
-            if (loc_radius >= 0) {
+            if (slot.loc_radius >= 0) {
                 float v[1] = { radius };
-                pipeline.set_uniform_float (loc_radius, 1, 1, v);
+                slot.pipeline.set_uniform_float (slot.loc_radius, 1, 1, v);
             }
-            if (loc_scale >= 0) {
+            if (slot.loc_scale >= 0) {
                 float v[1] = { view_scale };
-                pipeline.set_uniform_float (loc_scale, 1, 1, v);
+                slot.pipeline.set_uniform_float (slot.loc_scale, 1, 1, v);
             }
-            if (loc_keep_shadow >= 0) {
+            if (slot.loc_keep_shadow >= 0) {
                 float v[1] = { ks };
-                pipeline.set_uniform_float (loc_keep_shadow, 1, 1, v);
+                slot.pipeline.set_uniform_float (slot.loc_keep_shadow, 1, 1, v);
             }
-            if (loc_border_alpha >= 0) {
+            if (slot.loc_border_alpha >= 0) {
                 float v[1] = { border_alpha };
-                pipeline.set_uniform_float (loc_border_alpha, 1, 1, v);
+                slot.pipeline.set_uniform_float (slot.loc_border_alpha, 1, 1, v);
             }
-            if (loc_border_color >= 0) {
+            if (slot.loc_border_color >= 0) {
                 float v[3] = { border_r, border_g, border_b };
-                pipeline.set_uniform_float (loc_border_color, 3, 1, v);
+                slot.pipeline.set_uniform_float (slot.loc_border_color, 3, 1, v);
             }
-            if (loc_hilite_alpha >= 0) {
+            if (slot.loc_hilite_alpha >= 0) {
                 float v[1] = { hilite_alpha };
-                pipeline.set_uniform_float (loc_hilite_alpha, 1, 1, v);
+                slot.pipeline.set_uniform_float (slot.loc_hilite_alpha, 1, 1, v);
             }
 
-            var layer_node = new Clutter.LayerNode.to_framebuffer (offscreen_fb, pipeline);
+            var layer_node = new Clutter.LayerNode.to_framebuffer (slot.fb, slot.pipeline);
             layer_node.set_static_name ("GalaRoundedCornersLayer");
             Clutter.ActorBox dst_box = { snap_x1, snap_y1, snap_x2, snap_y2 };
             layer_node.add_rectangle (dst_box);

@@ -46,6 +46,19 @@ namespace GalaSnip {
                    sy >= (double) geom.y && sy < (double) (geom.y + geom.height);
         }
 
+        public bool contains_stage_point_inclusive (double sx, double sy) {
+            return sx >= (double) geom.x && sx <= (double) (geom.x + geom.width) &&
+                   sy >= (double) geom.y && sy <= (double) (geom.y + geom.height);
+        }
+
+        public double distance_sq_to_stage_point (double sx, double sy) {
+            double cx = sx.clamp ((double) geom.x, (double) (geom.x + geom.width));
+            double cy = sy.clamp ((double) geom.y, (double) (geom.y + geom.height));
+            double dx = sx - cx;
+            double dy = sy - cy;
+            return dx * dx + dy * dy;
+        }
+
         /**
          * Lazily read back GPU Cogl.Texture into CPU BGRA_8888_PRE (Cairo ARGB32/RGB24 native) buffer.
          * Never called during initial Start() freeze so desktop freeze stays <10ms.
@@ -230,6 +243,25 @@ namespace GalaSnip {
                 if (m.contains_stage_point (sx, sy)) {
                     return m;
                 }
+            }
+            // Boundary / outside fallback: pick the monitor with minimum distance to (sx, sy)
+            // so outer right/bottom edges (e.g. HDMI-2 x=4096 or y=1280) stay on that monitor
+            // instead of jumping back to monitors[0].
+            unowned MonitorCapture? nearest = null;
+            double best_dist_sq = double.MAX;
+            for (int i = 0; i < monitors.length; i++) {
+                unowned MonitorCapture m = monitors[i];
+                if (m.contains_stage_point_inclusive (sx, sy)) {
+                    return m;
+                }
+                double d2 = m.distance_sq_to_stage_point (sx, sy);
+                if (d2 < best_dist_sq) {
+                    best_dist_sq = d2;
+                    nearest = m;
+                }
+            }
+            if (nearest != null) {
+                return nearest;
             }
             if (monitors.length > 0) {
                 return monitors[0];

@@ -620,7 +620,7 @@ index 00000000..bbfa2466
 + * completely crystal-clear and untinted.
 + */
 +public class Gala.WindowSwitcherPreview : Clutter.Actor {
-+    private const double GHOST_CORNER_RADIUS = 9.0;
++    private const double GHOST_CORNER_RADIUS = 10.0;
 +    private const double GUARD_BORDER_WIDTH = 1.1;
 +    private const double MAIN_BORDER_WIDTH = 2.2;
 +    private const double INNER_BORDER_WIDTH = 1.0;

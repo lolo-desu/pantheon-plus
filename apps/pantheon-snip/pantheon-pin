@@ -7,6 +7,7 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 
 import gi
 
@@ -70,22 +71,48 @@ def detect_dark_mode(theme_override: str | None = None) -> bool:
     return False
 
 
+def resolve_screenshot_dir() -> str:
+    conf_path = os.path.join(
+        os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+        "pantheon-plus",
+        "settings.conf",
+    )
+    if os.path.isfile(conf_path):
+        try:
+            with open(conf_path, "r", encoding="utf-8") as f:
+                for raw in f:
+                    line = raw.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, val = line.split("=", 1)
+                    if key.strip() == "screenshot_dir":
+                        val = val.strip().strip('"').strip("'").strip()
+                        if val:
+                            return os.path.expanduser(val)
+        except OSError:
+            pass
+    return os.path.expanduser("~/图片/截图")
+
+
 def build_pin_css(dark: bool) -> bytes:
     if dark:
         surface = "#333333"
-        border = "rgba(0, 0, 0, 0.75)"
+        border = "rgba(255, 255, 255, 0.24)"
+        hud_border = "rgba(0, 0, 0, 0.75)"
         bevel = "inset 0 1px 0 0 rgba(255, 255, 255, 0.12)"
-        shadow = "0 4px 10px rgba(0, 0, 0, 0.45)"
+        shadow = "0 4px 12px rgba(0, 0, 0, 0.42)"
         fg = "#fafafa"
     else:
         surface = "#fafafa"
-        border = "rgba(0, 0, 0, 0.22)"
+        border = "rgba(0, 0, 0, 0.24)"
+        hud_border = "rgba(0, 0, 0, 0.22)"
         bevel = "inset 0 1px 0 0 rgba(255, 255, 255, 0.85)"
-        shadow = "0 3px 8px rgba(0, 0, 0, 0.18)"
+        shadow = "0 3px 10px rgba(0, 0, 0, 0.18)"
         fg = "#333333"
 
     css = f"""
 window.pin-window {{
+    background: transparent;
     background-color: transparent;
     border-radius: 8px;
     font-family: "IBM Plex Sans", sans-serif;
@@ -93,8 +120,9 @@ window.pin-window {{
 .pin-frame {{
     border: 1px solid {border};
     border-radius: 8px;
-    background-color: {surface};
-    box-shadow: {bevel}, {shadow};
+    background: transparent;
+    background-color: transparent;
+    box-shadow: {shadow};
     transition: border-color 120ms ease;
 }}
 .pin-frame:hover {{
@@ -108,7 +136,7 @@ window.pin-window {{
     font-family: "IBM Plex Sans", sans-serif;
     font-size: 11px;
     font-weight: 600;
-    border: 1px solid {border};
+    border: 1px solid {hud_border};
     box-shadow: {bevel}, {shadow};
 }}
 .pin-menu-btn {{
@@ -175,7 +203,7 @@ def load_image_bytes(path: str | None) -> bytes | None:
 
 class PinWindow(*_PIN_WINDOW_BASES):
     def __init__(self, app: Gtk.Application, png_bytes: bytes, initial_w: int, initial_h: int):
-        super().__init__(application=app, title="Pinned Screenshot")
+        super().__init__(application=app, title="屏幕贴图")
         self.png_bytes = png_bytes
         self.base_w = max(48, initial_w)
         self.base_h = max(48, initial_h)
@@ -281,6 +309,7 @@ class PinWindow(*_PIN_WINDOW_BASES):
     def _on_right_pressed(self, gesture: Gtk.GestureClick, n_press: int, x: float, y: float) -> None:
         pop = Gtk.Popover()
         pop.set_parent(self.overlay)
+        pop.connect("closed", lambda p: p.unparent())
         rect = Gdk.Rectangle()
         rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
         pop.set_pointing_to(rect)
@@ -294,6 +323,7 @@ class PinWindow(*_PIN_WINDOW_BASES):
         for icon_name, label, cb in [
             ("edit-copy-symbolic", "复制图片 (Ctrl+C)", self._action_copy),
             ("document-save-symbolic", "保存图片 (Ctrl+S)", self._action_save),
+            ("document-edit-symbolic", "在 Satty 中标注", self._action_edit_satty),
             ("zoom-original-symbolic", "重置缩放 (100%)", self._action_reset_zoom),
             ("window-close-symbolic", "关闭贴图 (Esc)", lambda: self.close()),
         ]:
@@ -348,7 +378,7 @@ class PinWindow(*_PIN_WINDOW_BASES):
             self._show_hud("已复制")
 
     def _action_save(self) -> None:
-        out_dir = os.path.expanduser("~/Pictures/Screenshots")
+        out_dir = resolve_screenshot_dir()
         os.makedirs(out_dir, exist_ok=True)
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         out_path = os.path.join(out_dir, f"Pin_{ts}.png")
@@ -356,6 +386,23 @@ class PinWindow(*_PIN_WINDOW_BASES):
             f.write(self.png_bytes)
         self._show_hud("已保存")
         notify("贴图已保存", out_path)
+
+    def _action_edit_satty(self) -> None:
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix="pantheon-pin-satty-", suffix=".png", delete=False
+            ) as tmp:
+                tmp.write(self.png_bytes)
+                tmp_path = tmp.name
+            subprocess.Popen(
+                ["sh", "-c", 'satty -f "$1"; rm -f "$1"', "_", tmp_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self._show_hud("已在 Satty 打开")
+        except Exception as e:
+            notify("无法启动 Satty", str(e))
 
     def _action_reset_zoom(self) -> None:
         self.zoom = 1.0

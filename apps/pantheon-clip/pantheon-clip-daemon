@@ -292,6 +292,35 @@ def read_image_clipboard(targets: list[str], display_name: str) -> dict[str, Any
     }
 
 
+def _is_office_rich_text(target_set: set[str]) -> bool:
+    for t in target_set:
+        low = t.lower()
+        if low in ("text/rtf", "text/richtext") or "openoffice" in low or "libreoffice" in low:
+            return True
+    return False
+
+
+def _is_image_companion_text(text: str) -> bool:
+    """Return True if plain text alongside image/* looks like an image URL, file path,
+    filename, or short single-line browser alt/placeholder rather than copied prose."""
+    s = text.strip()
+    if not s:
+        return True
+    if "\n" in s:
+        return False
+    low = s.lower()
+    if low.startswith(("http://", "https://", "file://", "data:image/")):
+        return True
+    if s.startswith("/") and len(s) < 512:
+        return True
+    if Path(s).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".tiff"):
+        return True
+    # Short single-line alt text / placeholder (e.g. browser Copy Image or WeChat "[图片]")
+    if len(s) <= 200:
+        return True
+    return False
+
+
 def capture_current_clipboard(display_name: str) -> None:
     targets = get_targets(display_name)
     if not targets:
@@ -311,23 +340,42 @@ def capture_current_clipboard(display_name: str) -> None:
             log.info("Captured image %dx%d (%d bytes)", item["width"], item["height"], item["size_bytes"])
         return
 
-    # Text copy (or mixed text+image where text is primary, falling back to image if text is empty)
+    # Both image/* and text/plain advertised:
+    # Browser "Copy Image" (Firefox/Chromium/Electron/WeChat) advertises image/png alongside
+    # text/html + text/plain (empty, image URL, file path, or alt text), whereas office suites
+    # (LibreOffice) advertise text/rtf / openoffice targets + a fallback bitmap for copied text.
+    text: str | None = None
     if has_text:
         text = read_text_clipboard(targets, display_name)
-        if text is not None:
-            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-            item = {
-                "id": digest[:16],
-                "type": "text",
-                "text": text,
-                "hash": digest,
-                "timestamp": time.time(),
-                "pinned": False,
-            }
-            if record_item(item):
-                preview = text.strip().replace("\n", " ")[:48]
-                log.info("Captured text (%d chars): %r", len(text), preview)
-            return
+
+    if has_image:
+        prefer_image = (
+            text is None
+            or (not _is_office_rich_text(target_set) and _is_image_companion_text(text))
+        )
+        if prefer_image:
+            item = read_image_clipboard(targets, display_name)
+            if item and record_item(item):
+                log.info("Captured image %dx%d (%d bytes)", item["width"], item["height"], item["size_bytes"])
+                return
+            if item is not None:
+                # Valid image already at top (deduplicated); do not overwrite with companion URL/text
+                return
+
+    if text is not None:
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        item = {
+            "id": digest[:16],
+            "type": "text",
+            "text": text,
+            "hash": digest,
+            "timestamp": time.time(),
+            "pinned": False,
+        }
+        if record_item(item):
+            preview = text.strip().replace("\n", " ")[:48]
+            log.info("Captured text (%d chars): %r", len(text), preview)
+        return
 
     if has_image:
         item = read_image_clipboard(targets, display_name)

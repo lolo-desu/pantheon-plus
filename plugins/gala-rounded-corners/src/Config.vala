@@ -44,6 +44,7 @@ namespace GalaRoundedCorners {
             "plank",
             "io.elementary.dock",
             "io.pantheon.snip",
+            "io.pantheon.snip.pin",
             "pantheon-snip"
         };
 

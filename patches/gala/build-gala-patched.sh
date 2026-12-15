@@ -130,7 +130,8 @@ if [[ -z "$LIB" || ! -f "$BIN" ]]; then
 fi
 
 LIB_BASENAME="$(basename "$LIB")"
-sudo install -Dm755 "$LIB" "/usr/local/lib/gala/${LIB_BASENAME}"
+sudo install -Dm755 "$LIB" "/usr/local/lib/gala/${LIB_BASENAME}.new"
+sudo mv -f "/usr/local/lib/gala/${LIB_BASENAME}.new" "/usr/local/lib/gala/${LIB_BASENAME}"
 sudo ln -sfn "${LIB_BASENAME}" /usr/local/lib/gala/libgala.so.0
 
 if ldd -r /usr/local/lib/gala/libgala.so.0 2>&1 | grep -E "undefined|not found"; then
@@ -149,7 +150,8 @@ if ! ldd "$BIN" | grep -q "libgala.so.0 => /usr/local/lib/gala/libgala.so.0"; th
     exit 1
 fi
 
-sudo install -Dm755 "$BIN" /usr/local/bin/gala
+sudo install -Dm755 "$BIN" /usr/local/bin/gala.new
+sudo mv -f /usr/local/bin/gala.new /usr/local/bin/gala
 
 mkdir -p "$DROPIN_DIR"
 install -m 644 "$DROPIN_SRC" "$DROPIN_FILE"

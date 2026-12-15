@@ -27,7 +27,7 @@ index a96862fc..29343eb4 100644
          setup_window (window);
      }
 diff --git a/src/ShellClients/HideTracker.vala b/src/ShellClients/HideTracker.vala
-index 5e8726ec..a490f25e 100644
+index 5e8726ec..54d13aae 100644
 --- a/src/ShellClients/HideTracker.vala
 +++ b/src/ShellClients/HideTracker.vala
 @@ -34,6 +34,11 @@ public class Gala.HideTracker : Object {
@@ -104,7 +104,7 @@ index 5e8726ec..a490f25e 100644
              if (monitors_changed_id != 0) {
                  unowned var context = display.get_context ();
                  if (context != null) {
-@@ -143,6 +175,87 @@ public class Gala.HideTracker : Object {
+@@ -143,6 +175,89 @@ public class Gala.HideTracker : Object {
          }
      }
  
@@ -186,13 +186,15 @@ index 5e8726ec..a490f25e 100644
 +        in_grab_op = false;
 +        if (!is_wm_modal ()) {
 +            setup_barrier ();
++            hovered = is_pointer_over_panel () && !panel.is_hiding_or_hidden ();
++            check_trigger_conditions ();
 +        }
 +    }
 +
      private void on_window_created (Meta.Window new_window) {
          InternalUtils.wait_for_window_actor (new_window, (new_window_actor) => {
              if (panel == null) {
-@@ -157,14 +270,16 @@ public class Gala.HideTracker : Object {
+@@ -157,14 +272,16 @@ public class Gala.HideTracker : Object {
              check_trigger_conditions ();
  
              new_window_actor.meta_window.unmanaged.connect (() => {
@@ -211,7 +213,7 @@ index 5e8726ec..a490f25e 100644
              return;
          }
  
-@@ -202,7 +317,7 @@ public class Gala.HideTracker : Object {
+@@ -202,7 +319,7 @@ public class Gala.HideTracker : Object {
      private void setup_barrier () {
          destroy_barrier ();
  
@@ -220,7 +222,7 @@ index 5e8726ec..a490f25e 100644
              return;
          }
  
-@@ -233,8 +348,8 @@ public class Gala.HideTracker : Object {
+@@ -233,8 +350,8 @@ public class Gala.HideTracker : Object {
              monitor_geom.x + monitor_geom.width - offset,
              monitor_geom.y,
              POSITIVE_Y,
@@ -231,7 +233,7 @@ index 5e8726ec..a490f25e 100644
              int.MAX,
              int.MAX
          );
-@@ -261,7 +376,7 @@ public class Gala.HideTracker : Object {
+@@ -261,7 +378,7 @@ public class Gala.HideTracker : Object {
  
      private void on_barrier_triggered () {
          // Showing panels in fullscreen is broken in X11
@@ -241,7 +243,7 @@ index 5e8726ec..a490f25e 100644
          }
  
 diff --git a/src/ShellClients/PanelWindow.vala b/src/ShellClients/PanelWindow.vala
-index 1e3feba8..24798faf 100644
+index 1e3feba8..33577996 100644
 --- a/src/ShellClients/PanelWindow.vala
 +++ b/src/ShellClients/PanelWindow.vala
 @@ -6,6 +6,12 @@
@@ -257,13 +259,17 @@ index 1e3feba8..24798faf 100644
      private static HashTable<Meta.Window, Meta.Strut?> window_struts = new HashTable<Meta.Window, Meta.Strut?> (null, null);
  
      public Clutter.Actor? actor { get { return (Clutter.Actor) window.get_compositor_private (); } }
-@@ -39,6 +45,17 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+@@ -39,6 +45,21 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
      private int height = -1;
      private bool starting = true;
      private bool unmanaged = false;
 +    private bool user_revealed = false;
 +    private bool workspace_wants_hide = true;
-+    private HashTable<int, bool> top_overlap_by_workspace = new HashTable<int, bool> (direct_hash, direct_equal);
++    private bool wingpanel_overlap_autohide = true;
++    private GLib.GenericSet<unowned Meta.Workspace> top_overlap_workspaces = new GLib.GenericSet<unowned Meta.Workspace> (direct_hash, direct_equal);
++    private FileMonitor? settings_dir_monitor = null;
++    private string settings_file_path = "";
++    private ulong ws_removed_prune_id = 0;
 +
 +    internal bool is_user_revealed {
 +        get { return user_revealed; }
@@ -275,7 +281,44 @@ index 1e3feba8..24798faf 100644
  
      public PanelWindow (WindowManager wm, Meta.Window window, Pantheon.Desktop.Anchor anchor) {
          Object (wm: wm, window: window, anchor: anchor);
-@@ -82,8 +99,14 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+@@ -46,12 +67,23 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+ 
+     construct {
+         ulong window_created_id = window.display.window_created.connect (on_window_created);
++        unowned var workspace_manager = window.display.get_workspace_manager ();
++
+         window.unmanaging.connect (() => {
+             unmanaged = true;
+             if (window_created_id != 0) {
+                 SignalHandler.disconnect (window.display, window_created_id);
+                 window_created_id = 0;
+             }
++            if (ws_removed_prune_id != 0) {
++                SignalHandler.disconnect (workspace_manager, ws_removed_prune_id);
++                ws_removed_prune_id = 0;
++            }
++            if (settings_dir_monitor != null) {
++                settings_dir_monitor.cancel ();
++                settings_dir_monitor = null;
++            }
++            top_overlap_workspaces.remove_all ();
+ 
+             if (window_struts.remove (window)) {
+                 update_struts ();
+@@ -60,9 +92,11 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+ 
+         notify["anchor"].connect (position_window);
+ 
+-        unowned var workspace_manager = window.display.get_workspace_manager ();
+         workspace_manager.workspace_added.connect (update_strut);
+         workspace_manager.workspace_removed.connect (update_strut);
++        ws_removed_prune_id = workspace_manager.workspace_removed.connect (prune_removed_workspaces);
++
++        setup_pantheon_plus_settings ();
+ 
+         window.size_changed.connect (update_strut);
+         window.position_changed.connect (update_strut);
+@@ -82,8 +116,14 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
          };
  
          workspace_hide_tracker = new WorkspaceHideTracker (window.display, update_overlap);
@@ -292,7 +335,7 @@ index 1e3feba8..24798faf 100644
  
          window.size_changed.connect (update_target);
          notify["anchor"].connect (update_target);
-@@ -170,11 +193,21 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+@@ -170,11 +210,113 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
      }
  
      private void hide () {
@@ -313,10 +356,102 @@ index 1e3feba8..24798faf 100644
 +        } else {
 +            user_gesture_controller.goto (0);
 +        }
++    }
++
++    private void setup_pantheon_plus_settings () {
++        string config_dir = Path.build_filename (Environment.get_user_config_dir (), "pantheon-plus");
++        settings_file_path = Path.build_filename (config_dir, "settings.conf");
++        reload_pantheon_plus_settings (false);
++
++        try {
++            var dir_file = File.new_for_path (config_dir);
++            if (!dir_file.query_exists ()) {
++                DirUtils.create_with_parents (config_dir, 0755);
++            }
++            settings_dir_monitor = dir_file.monitor_directory (FileMonitorFlags.WATCH_MOVES, null);
++            settings_dir_monitor.changed.connect ((file, other_file, event_type) => {
++                if (unmanaged) {
++                    return;
++                }
++                bool matches = (file != null && file.get_basename () == "settings.conf") ||
++                               (other_file != null && other_file.get_basename () == "settings.conf");
++                if (!matches) {
++                    return;
++                }
++                if (event_type == FileMonitorEvent.CHANGED ||
++                    event_type == FileMonitorEvent.CHANGES_DONE_HINT ||
++                    event_type == FileMonitorEvent.CREATED ||
++                    event_type == FileMonitorEvent.DELETED ||
++                    event_type == FileMonitorEvent.MOVED_IN ||
++                    event_type == FileMonitorEvent.RENAMED) {
++                    reload_pantheon_plus_settings (true);
++                }
++            });
++        } catch (Error e) {
++            debug ("PanelWindow: failed to monitor %s: %s", config_dir, e.message);
++        }
++    }
++
++    private void reload_pantheon_plus_settings (bool recalculate) {
++        bool enabled = true;
++        try {
++            string contents = "";
++            if (FileUtils.test (settings_file_path, FileTest.IS_REGULAR) &&
++                FileUtils.get_contents (settings_file_path, out contents)) {
++                foreach (var raw_line in contents.split ("\n")) {
++                    string line = raw_line.strip ();
++                    if (line == "" || line.has_prefix ("#") || line.has_prefix (";") || line.has_prefix ("[")) {
++                        continue;
++                    }
++                    int eq = line.index_of_char ('=');
++                    if (eq <= 0) {
++                        continue;
++                    }
++                    string k = line.substring (0, eq).strip ();
++                    string v = line.substring (eq + 1).strip ().down ();
++                    if (k == "wingpanel_overlap_autohide") {
++                        enabled = !(v == "false" || v == "0" || v == "no" || v == "off");
++                    }
++                }
++            }
++        } catch (Error e) {
++            debug ("PanelWindow: failed to read %s: %s", settings_file_path, e.message);
++        }
++
++        if (enabled != wingpanel_overlap_autohide) {
++            wingpanel_overlap_autohide = enabled;
++            if (!wingpanel_overlap_autohide) {
++                top_overlap_workspaces.remove_all ();
++            }
++            if (recalculate && !unmanaged && workspace_hide_tracker != null) {
++                workspace_hide_tracker.recalculate_all_workspaces ();
++            }
++        }
++    }
++
++    private void prune_removed_workspaces () {
++        if (unmanaged || top_overlap_workspaces.length == 0) {
++            return;
++        }
++
++        var live = new GLib.GenericSet<unowned Meta.Workspace> (direct_hash, direct_equal);
++        foreach (unowned var ws in window.display.get_workspace_manager ().get_workspaces ()) {
++            live.add (ws);
++        }
++
++        var stale = new GLib.GenericArray<unowned Meta.Workspace> ();
++        top_overlap_workspaces.foreach ((ws) => {
++            if (!live.contains (ws)) {
++                stale.add (ws);
++            }
++        });
++        for (uint i = 0; i < stale.length; i++) {
++            top_overlap_workspaces.remove (stale[i]);
++        }
      }
  
      private bool update_overlap (Meta.Workspace workspace) {
-@@ -186,6 +219,22 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+@@ -186,6 +328,21 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
          var focus_overlap = false;
          var focus_maximized_overlap = false;
          var focus_fullscreen_overlap = false;
@@ -324,8 +459,7 @@ index 1e3feba8..24798faf 100644
 +
 +        var panel_rect = get_custom_window_rect ();
 +        var ui_scale = Utils.get_ui_scaling_factor (this.window.display, this.window.get_monitor ());
-+        var ws_index = workspace.index ();
-+        var was_top_overlapping = top_overlap_by_workspace.contains (ws_index) && top_overlap_by_workspace[ws_index];
++        var was_top_overlapping = top_overlap_workspaces.contains (workspace);
 +        var top_threshold = Utils.scale_to_int (
 +            was_top_overlapping ? TOP_OVERLAP_EXIT_THRESHOLD : TOP_OVERLAP_ENTER_THRESHOLD,
 +            ui_scale
@@ -339,7 +473,7 @@ index 1e3feba8..24798faf 100644
  
          Meta.Window? normal_mru_window, any_mru_window;
          normal_mru_window = InternalUtils.get_mru_window (workspace, out any_mru_window);
-@@ -195,7 +244,7 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+@@ -195,7 +352,7 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
                  continue;
              }
  
@@ -348,7 +482,7 @@ index 1e3feba8..24798faf 100644
                  continue;
              }
  
-@@ -204,7 +253,27 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+@@ -204,7 +361,27 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
                  continue;
              }
  
@@ -358,7 +492,7 @@ index 1e3feba8..24798faf 100644
 +                continue;
 +            }
 +
-+            if (anchor == TOP && hide_mode == NEVER &&
++            if (wingpanel_overlap_autohide && anchor == TOP && hide_mode == NEVER &&
 +                !window.maximized_vertically && !window.fullscreen &&
 +                !window.is_override_redirect () &&
 +                Utils.get_window_is_normal (window) &&
@@ -377,12 +511,14 @@ index 1e3feba8..24798faf 100644
                  continue;
              }
  
-@@ -219,12 +288,16 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+@@ -219,12 +396,18 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
              focus_fullscreen_overlap = window.fullscreen;
          }
  
-+        if (anchor == TOP && hide_mode == NEVER) {
-+            top_overlap_by_workspace[ws_index] = top_window_overlap;
++        if (wingpanel_overlap_autohide && anchor == TOP && hide_mode == NEVER && top_window_overlap) {
++            top_overlap_workspaces.add (workspace);
++        } else {
++            top_overlap_workspaces.remove (workspace);
 +        }
 +
          switch (hide_mode) {
@@ -391,7 +527,7 @@ index 1e3feba8..24798faf 100644
              case OVERLAPPING_WINDOW: return overlap;
              case ALWAYS: return true;
 -            case NEVER: return focus_fullscreen_overlap;
-+            case NEVER: return focus_fullscreen_overlap || (anchor == TOP && top_window_overlap);
++            case NEVER: return focus_fullscreen_overlap || (wingpanel_overlap_autohide && anchor == TOP && top_window_overlap);
          }
  
          return false;

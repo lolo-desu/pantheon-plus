@@ -85,9 +85,19 @@ namespace GalaKimpanel {
         public double card_h;
 
         public bool has_upper;
-        public string upper_text;
-        public bool upper_is_preedit;
-        public int upper_caret_byte;
+        public bool has_preedit;
+        public string preedit_text;
+        public int preedit_caret_byte;
+        public double preedit_x;
+        public double preedit_y;
+        public double preedit_w;
+        public double preedit_h;
+        public bool has_aux;
+        public string aux_text;
+        public double aux_x;
+        public double aux_y;
+        public double aux_w;
+        public double aux_h;
         public double upper_x;
         public double upper_y;
         public double upper_w;
@@ -175,33 +185,54 @@ namespace GalaKimpanel {
             res.label_font = label_font;
             res.font_size_pt = base_size / (double) Pango.SCALE;
 
-            // Upper row: Preedit or Aux
-            res.has_upper = false;
-            res.upper_text = "";
-            res.upper_is_preedit = false;
-            res.upper_caret_byte = -1;
+            // Upper row: Preedit and/or Aux (rendered side-by-side when both are active, e.g. Rime aux hints)
+            res.has_preedit = false;
+            res.preedit_text = "";
+            res.preedit_caret_byte = -1;
+            res.preedit_w = 0.0;
+            res.preedit_h = 0.0;
+
+            res.has_aux = false;
+            res.aux_text = "";
+            res.aux_w = 0.0;
+            res.aux_h = 0.0;
 
             if (state.show_preedit && state.preedit_text.length > 0) {
-                res.has_upper = true;
-                res.upper_is_preedit = true;
-                res.upper_text = state.preedit_text;
+                res.has_preedit = true;
+                res.preedit_text = state.preedit_text;
                 if (state.preedit_caret >= 0) {
                     int char_len = state.preedit_text.char_count ();
                     int clamped = state.preedit_caret.clamp (0, char_len);
-                    res.upper_caret_byte = state.preedit_text.index_of_nth_char (clamped);
+                    res.preedit_caret_byte = state.preedit_text.index_of_nth_char (clamped);
                 }
-            } else if (state.show_aux && state.aux_text.length > 0) {
-                res.has_upper = true;
-                res.upper_is_preedit = false;
-                res.upper_text = state.aux_text;
+                var p_layout = create_layout (cr, base_font, res.preedit_text);
+                int pw, ph;
+                p_layout.get_pixel_size (out pw, out ph);
+                res.preedit_w = (double) pw;
+                res.preedit_h = (double) ph;
             }
 
-            if (res.has_upper) {
-                var u_layout = create_layout (cr, base_font, res.upper_text);
-                int uw, uh;
-                u_layout.get_pixel_size (out uw, out uh);
-                res.upper_w = (double) uw;
-                res.upper_h = (double) uh;
+            if (state.show_aux && state.aux_text.length > 0) {
+                res.has_aux = true;
+                res.aux_text = state.aux_text;
+                var a_layout = create_layout (cr, base_font, res.aux_text);
+                int aw, ah;
+                a_layout.get_pixel_size (out aw, out ah);
+                res.aux_w = (double) aw;
+                res.aux_h = (double) ah;
+            }
+
+            const double AUX_GAP = 8.0;
+            res.has_upper = res.has_preedit || res.has_aux;
+            if (res.has_preedit && res.has_aux) {
+                res.upper_w = res.preedit_w + AUX_GAP + res.aux_w;
+                res.upper_h = Math.fmax (res.preedit_h, res.aux_h);
+            } else if (res.has_preedit) {
+                res.upper_w = res.preedit_w;
+                res.upper_h = res.preedit_h;
+            } else if (res.has_aux) {
+                res.upper_w = res.aux_w;
+                res.upper_h = res.aux_h;
             }
 
             // Candidates
@@ -270,12 +301,21 @@ namespace GalaKimpanel {
             double content_w = 0.0;
 
             if (res.has_upper) {
-                // Align preedit text horizontally with the first candidate's inner text padding
+                // Align preedit/aux text horizontally with the first candidate's inner text padding
                 double upper_pad_x = ThemePalette.TEXT_PAD_X;
                 double upper_pad_top = 3.0;
                 double upper_pad_bottom = res.has_candidates ? 2.0 : 3.0;
                 res.upper_x = inner_x + upper_pad_x;
                 res.upper_y = cur_y + upper_pad_top;
+
+                if (res.has_preedit) {
+                    res.preedit_x = res.upper_x;
+                    res.preedit_y = res.upper_y + (res.upper_h - res.preedit_h) * 0.5;
+                }
+                if (res.has_aux) {
+                    res.aux_x = res.has_preedit ? (res.upper_x + res.preedit_w + AUX_GAP) : res.upper_x;
+                    res.aux_y = res.upper_y + (res.upper_h - res.aux_h) * 0.5;
+                }
 
                 double upper_row_w = res.upper_w + upper_pad_x * 2.0;
                 if (upper_row_w > content_w) {
@@ -586,33 +626,40 @@ namespace GalaKimpanel {
             cr.set_line_width (sw);
             cr.stroke ();
 
-            // 6. Upper Preedit / Aux row (Two-line mode)
+            // 6. Upper Preedit & Aux row (Two-line mode)
             if (layout.has_upper) {
-                var u_layout = create_layout (cr, layout.base_font, layout.upper_text);
-                if (layout.upper_is_preedit) {
+                if (layout.has_preedit) {
+                    var p_layout = create_layout (cr, layout.base_font, layout.preedit_text);
                     pal.preedit_color.apply (cr);
-                } else {
-                    pal.aux_color.apply (cr);
-                }
-                double ux = snap_px (layout.upper_x, eff_scale);
-                double uy = snap_px (layout.upper_y, eff_scale);
-                cr.move_to (ux, uy);
-                Pango.cairo_show_layout (cr, u_layout);
+                    double px = snap_px (layout.preedit_x, eff_scale);
+                    double py = snap_px (layout.preedit_y, eff_scale);
+                    cr.move_to (px, py);
+                    Pango.cairo_show_layout (cr, p_layout);
 
-                // Crisp preedit caret beam
-                if (layout.upper_is_preedit && layout.upper_caret_byte >= 0) {
-                    Pango.Rectangle strong_pos, weak_pos;
-                    u_layout.get_cursor_pos (layout.upper_caret_byte, out strong_pos, out weak_pos);
-                    double cx = snap_px (ux + (double) strong_pos.x / (double) Pango.SCALE, eff_scale);
-                    double cy = snap_px (uy + (double) strong_pos.y / (double) Pango.SCALE, eff_scale);
-                    double ch = (double) strong_pos.height / (double) Pango.SCALE;
-                    cr.save ();
-                    pal.preedit_color.apply (cr);
-                    cr.set_line_width (sw);
-                    cr.move_to (cx + half_sw, cy + 1.0);
-                    cr.line_to (cx + half_sw, cy + ch - 1.0);
-                    cr.stroke ();
-                    cr.restore ();
+                    // Crisp preedit caret beam
+                    if (layout.preedit_caret_byte >= 0) {
+                        Pango.Rectangle strong_pos, weak_pos;
+                        p_layout.get_cursor_pos (layout.preedit_caret_byte, out strong_pos, out weak_pos);
+                        double cx = snap_px (px + (double) strong_pos.x / (double) Pango.SCALE, eff_scale);
+                        double cy = snap_px (py + (double) strong_pos.y / (double) Pango.SCALE, eff_scale);
+                        double ch = (double) strong_pos.height / (double) Pango.SCALE;
+                        cr.save ();
+                        pal.preedit_color.apply (cr);
+                        cr.set_line_width (sw);
+                        cr.move_to (cx + half_sw, cy + 1.0);
+                        cr.line_to (cx + half_sw, cy + ch - 1.0);
+                        cr.stroke ();
+                        cr.restore ();
+                    }
+                }
+
+                if (layout.has_aux) {
+                    var a_layout = create_layout (cr, layout.base_font, layout.aux_text);
+                    pal.aux_color.apply (cr);
+                    double ax = snap_px (layout.aux_x, eff_scale);
+                    double ay = snap_px (layout.aux_y, eff_scale);
+                    cr.move_to (ax, ay);
+                    Pango.cairo_show_layout (cr, a_layout);
                 }
             }
 

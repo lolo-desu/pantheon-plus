@@ -188,9 +188,9 @@ namespace GalaKimpanel {
             }
 
             children_list.add (make_item_variant (ID_SEP_SYSTEM, "", "", true));
-            children_list.add (make_item_variant (ID_CONFIGURE, "Configure", "preferences-system-symbolic"));
-            children_list.add (make_item_variant (ID_RESTART, "Restart", "view-refresh-symbolic"));
-            children_list.add (make_item_variant (ID_EXIT, "Exit", "application-exit-symbolic"));
+            children_list.add (make_item_variant (ID_CONFIGURE, "配置输入法", "preferences-system-symbolic"));
+            children_list.add (make_item_variant (ID_RESTART, "重新加载配置", "view-refresh-symbolic"));
+            children_list.add (make_item_variant (ID_EXIT, "退出", "application-exit-symbolic"));
 
             Variant[] children_arr = new Variant[children_list.length];
             for (int i = 0; i < children_list.length; i++) {

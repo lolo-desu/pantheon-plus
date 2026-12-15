@@ -1293,14 +1293,27 @@ namespace Tray {
                 menu_view.set_menu_path (menu_path);
             }
 
+            bool should_show = (item_status != "Passive");
             if (!is_ready) {
                 is_ready = true;
-                visible = true;
+                visible = should_show;
                 ready ();
+            } else {
+                if (!should_show && visible) {
+                    this.close ();
+                }
+                visible = should_show;
             }
         }
 
         private void apply_ui_state () {
+            if (active && is_ready) {
+                bool should_show = (item_status != "Passive");
+                if (!should_show && visible) {
+                    this.close ();
+                }
+                visible = should_show;
+            }
             if (display_box == null || icon_image == null) {
                 return;
             }
@@ -1434,6 +1447,54 @@ namespace Tray {
                 matches_token (ltip, "qq") || matches_token (licon, "qq") ||
                 lid.has_prefix ("qq_") || lid.has_prefix ("qq-") || lid.has_prefix ("qq1")) {
                 return "qq-tray-symbolic";
+            }
+
+            // 6. NetEase UU Remote (网易UU远程 / uuyc)
+            if (lid.contains ("uuyc") || ltitle.contains ("uuyc") ||
+                ltip.contains ("uuyc") || licon.contains ("uuyc") ||
+                lpath.contains ("uuyc") || lproc.contains ("uuyc") ||
+                ltitle.contains ("网易uu") || ltip.contains ("网易uu") ||
+                ltitle.contains ("uu远程") || ltip.contains ("uu远程")) {
+                return "uuyc-tray-symbolic";
+            }
+
+            // 7. Steam
+            if (matches_token (lid, "steam") || matches_token (ltitle, "steam") ||
+                matches_token (ltip, "steam") || matches_token (licon, "steam") ||
+                matches_token (lpath, "steam") || matches_token (lproc, "steam") ||
+                lproc.contains ("steamwebhelper")) {
+                return "steam-tray-symbolic";
+            }
+
+            // 8. Lutris
+            if (lid.contains ("lutris") || ltitle.contains ("lutris") ||
+                ltip.contains ("lutris") || licon.contains ("lutris") ||
+                lpath.contains ("lutris") || lproc.contains ("lutris")) {
+                return "lutris-tray-symbolic";
+            }
+
+            // 9. Oopz
+            if (lid.contains ("oopz") || ltitle.contains ("oopz") ||
+                ltip.contains ("oopz") || licon.contains ("oopz") ||
+                lpath.contains ("oopz") || lproc.contains ("oopz")) {
+                return "oopz-tray-symbolic";
+            }
+
+            // 10. Sunshine
+            if (lid.contains ("sunshine") || ltitle.contains ("sunshine") ||
+                ltip.contains ("sunshine") || licon.contains ("sunshine") ||
+                lpath.contains ("sunshine") || lproc.contains ("sunshine")) {
+                return "sunshine-tray-symbolic";
+            }
+
+            // 11. Pantheon Caffeine
+            if (lid.contains ("pantheon-caffeine") || matches_token (lid, "caffeine") ||
+                ltitle.contains ("pantheon-caffeine") || matches_token (ltitle, "caffeine") ||
+                ltip.contains ("pantheon-caffeine") || matches_token (ltip, "caffeine") ||
+                licon.contains ("pantheon-caffeine") || lpath.contains ("caffeine") ||
+                lproc.contains ("pantheon-caffeine") ||
+                ltitle.contains ("咖啡因") || ltip.contains ("咖啡因")) {
+                return "pantheon-caffeine-symbolic";
             }
 
             return null;

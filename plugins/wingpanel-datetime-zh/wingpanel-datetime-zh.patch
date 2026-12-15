@@ -123,3 +123,52 @@ index cc47678..73d6d7d 100644
          string date_format;
          if (clock_format == "ISO8601") {
              date_format = "%F";
+diff --git a/src/Widgets/calendar/CalendarView.vala b/src/Widgets/calendar/CalendarView.vala
+index 1e0436c..570ecbd 100644
+--- a/src/Widgets/calendar/CalendarView.vala
++++ b/src/Widgets/calendar/CalendarView.vala
+@@ -35,8 +35,16 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
+     private Gtk.Label label;
+     private bool showtoday;
+ 
++    private static string format_month_header (GLib.DateTime dt) {
++        if (PanelLabel.is_chinese_locale ()) {
++            return dt.format ("%Y年%-m月");
++        }
++
++        return dt.format (_("%OB, %Y"));
++    }
++
+     construct {
+-        label = new Gtk.Label (new GLib.DateTime.now_local ().format (_("%OB, %Y"))) {
++        label = new Gtk.Label (format_month_header (new GLib.DateTime.now_local ())) {
+             hexpand = true,
+             margin_start = 6,
+             xalign = 0,
+@@ -135,7 +143,7 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
+                 showtoday = false;
+                 rel_postion = 0;
+                 position = (int) carousel.get_position ();
+-                label.label = events_model.month_start.format (_("%OB, %Y"));
++                label.label = format_month_header (events_model.month_start);
+                 start_month_grid.set_focus_to_today ();
+                 return;
+             } else {
+@@ -170,7 +178,7 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
+                 tasks_model.change_month (1);
+                 position++;
+             }
+-            label.label = events_model.month_start.format (_("%OB, %Y"));
++            label.label = format_month_header (events_model.month_start);
+         });
+     }
+ 
+@@ -229,7 +237,7 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
+             carousel.append (start_month_grid);
+             carousel.append (right_grid);
+             carousel.scroll_to (start_month_grid, false);
+-            label.label = events_model.month_start.format (_("%OB, %Y"));
++            label.label = format_month_header (events_model.month_start);
+ 
+             position = 1;
+             rel_postion = 0;

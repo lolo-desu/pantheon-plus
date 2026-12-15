@@ -200,6 +200,13 @@ headerbar.clip-header button.clip-clear-btn:hover {
     color: @error_color;
 }
 
+headerbar.clip-header button.clip-clear-btn.confirm-clear,
+headerbar.clip-header button.clip-clear-btn.confirm-clear:hover {
+    background-color: @error_color;
+    color: #ffffff;
+    border-radius: 5px;
+}
+
 headerbar.clip-header button.clip-clear-btn:disabled {
     opacity: 0.34;
 }
@@ -335,6 +342,12 @@ window.clip-window row.clip-row button.flat.image-button.clip-row-btn.delete-btn
 .clip-empty-subtitle {
     font-size: 12px;
     color: alpha(@fg_color, 0.52);
+}
+
+.clip-footer {
+    font-size: 10.5px;
+    color: alpha(@fg_color, 0.50);
+    padding: 5px 10px;
 }
 """
 
@@ -557,6 +570,7 @@ class ClipboardRow(Gtk.ListBoxRow):
         item: dict[str, Any],
         on_toggle_pin,
         on_delete,
+        on_pin_to_screen=None,
     ) -> None:
         super().__init__()
         self.item = item
@@ -654,6 +668,18 @@ class ClipboardRow(Gtk.ListBoxRow):
         actions.set_valign(Gtk.Align.CENTER)
         outer.append(actions)
 
+        if item_type == "image" and on_pin_to_screen is not None:
+            img_path = item.get("image_path", "")
+            if img_path and Path(img_path).is_file():
+                screen_pin_btn = Gtk.Button.new_from_icon_name("window-new-symbolic")
+                screen_pin_btn.add_css_class("flat")
+                screen_pin_btn.add_css_class("image-button")
+                screen_pin_btn.add_css_class("clip-row-btn")
+                screen_pin_btn.set_focusable(False)
+                screen_pin_btn.set_tooltip_text("贴图（固定到屏幕）")
+                screen_pin_btn.connect("clicked", lambda _b: on_pin_to_screen(self.item))
+                actions.append(screen_pin_btn)
+
         pin_btn = Gtk.Button.new_from_icon_name("view-pin-symbolic")
         pin_btn.add_css_class("flat")
         pin_btn.add_css_class("image-button")
@@ -702,6 +728,8 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
         self._dismiss_source_id: int | None = None
         self._pointer_inside = False
         self._closing = False
+        self._clear_confirm_armed = False
+        self._clear_confirm_source_id: int | None = None
 
         self.add_css_class("clip-window")
         if prefer_dark:
@@ -811,6 +839,16 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
         self.empty_subtitle.set_justify(Gtk.Justification.CENTER)
         empty_box.append(self.empty_subtitle)
         self.stack.add_named(empty_box, "empty")
+
+        footer_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        root.append(footer_sep)
+
+        footer = Gtk.Label(label="Enter 粘贴 · Shift+Enter 仅复制 · Ctrl+P 置顶 · Esc 关闭")
+        footer.add_css_class("clip-footer")
+        footer.set_halign(Gtk.Align.CENTER)
+        footer.set_single_line_mode(True)
+        footer.set_ellipsize(Pango.EllipsizeMode.END)
+        root.append(footer)
 
     def _make_section_header(self, title: str, with_top_sep: bool = False) -> Gtk.Widget:
         lbl = Gtk.Label(label=title)
@@ -937,6 +975,7 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
             return
         self._closing = True
         self._cancel_focus_timers()
+        self._reset_clear_confirm()
         self.set_visible(False)
         self.close()
 
@@ -959,17 +998,39 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
             self._move_selection(-1)
             return True
 
+        ctrl_pressed = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        alt_pressed = bool(state & Gdk.ModifierType.ALT_MASK)
+        shift_pressed = bool(state & Gdk.ModifierType.SHIFT_MASK)
+
         if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             row = self.listbox.get_selected_row()
             if isinstance(row, ClipboardRow):
-                self._select_and_copy(row.item)
+                self._select_and_copy(row.item, auto_paste=(False if shift_pressed else None))
             return True
 
-        ctrl_pressed = bool(state & Gdk.ModifierType.CONTROL_MASK)
-        alt_pressed = bool(state & Gdk.ModifierType.ALT_MASK)
         if ctrl_pressed and keyval in (Gdk.KEY_f, Gdk.KEY_F):
             self.search_entry.grab_focus()
             return True
+
+        if ctrl_pressed and keyval in (Gdk.KEY_p, Gdk.KEY_P):
+            row = self.listbox.get_selected_row()
+            if isinstance(row, ClipboardRow):
+                self._on_toggle_pin(row.item)
+            return True
+
+        if alt_pressed and not ctrl_pressed:
+            digit_idx: int | None = None
+            if Gdk.KEY_1 <= keyval <= Gdk.KEY_9:
+                digit_idx = keyval - Gdk.KEY_1
+            elif Gdk.KEY_KP_1 <= keyval <= Gdk.KEY_KP_9:
+                digit_idx = keyval - Gdk.KEY_KP_1
+            if digit_idx is not None:
+                if 0 <= digit_idx < len(self.filtered_items):
+                    self._select_and_copy(
+                        self.filtered_items[digit_idx],
+                        auto_paste=(False if shift_pressed else None),
+                    )
+                return True
 
         if keyval == Gdk.KEY_Delete and (
             not self.search_entry.has_focus() or not self.search_entry.get_text()
@@ -1051,6 +1112,8 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
 
         has_unpinned = any(not it.get("pinned") for it in self.items)
         self.clear_btn.set_sensitive(has_unpinned)
+        if not has_unpinned:
+            self._reset_clear_confirm()
 
         # Rebuild listbox rows cleanly
         while True:
@@ -1074,6 +1137,7 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
                 item=item,
                 on_toggle_pin=self._on_toggle_pin,
                 on_delete=self._on_delete_item,
+                on_pin_to_screen=self._on_pin_to_screen,
             )
             self.listbox.append(row)
 
@@ -1089,7 +1153,7 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
         if isinstance(row, ClipboardRow):
             self._select_and_copy(row.item)
 
-    def _select_and_copy(self, item: dict[str, Any]) -> None:
+    def _select_and_copy(self, item: dict[str, Any], auto_paste: bool | None = None) -> None:
         copied = copy_item_to_clipboard(item)
         # Bump selected item to top in storage while preserving its pinned flag
         item_hash = item.get("hash")
@@ -1105,11 +1169,31 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
         with contextlib.suppress(Exception):
             save_history(updated)
 
+        do_paste = self.auto_paste_enabled if auto_paste is None else (auto_paste and self.auto_paste_enabled)
         # Hide & close immediately so Gala Wayland restores focus to the
         # previously active input field before the virtual keyboard taps Ctrl+V.
         self.close_popup()
-        if copied and self.auto_paste_enabled:
+        if copied and do_paste:
             schedule_uinput_paste()
+
+    def _on_pin_to_screen(self, item: dict[str, Any]) -> None:
+        img_path = item.get("image_path", "")
+        if not img_path or not Path(img_path).is_file():
+            return
+        pin_bin = str(Path.home() / ".local" / "bin" / "pantheon-pin")
+        if not os.access(pin_bin, os.X_OK):
+            pin_bin = "pantheon-pin"
+        with contextlib.suppress(Exception):
+            subprocess.Popen(
+                [pin_bin, img_path],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        if not self.keep_open:
+            self.close_popup()
 
     def _on_toggle_pin(self, item: dict[str, Any]) -> None:
         cur_row = self.listbox.get_selected_row()
@@ -1136,7 +1220,26 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
         save_history(self.items)
         self._render_list(preserve_index=cur_idx)
 
+    def _reset_clear_confirm(self) -> bool:
+        if self._clear_confirm_source_id is not None:
+            GLib.source_remove(self._clear_confirm_source_id)
+            self._clear_confirm_source_id = None
+        if self._clear_confirm_armed:
+            self._clear_confirm_armed = False
+            self.clear_btn.remove_css_class("confirm-clear")
+            self.clear_btn.set_tooltip_text("清空未固定项")
+        return GLib.SOURCE_REMOVE
+
     def _on_clear_unpinned(self, _btn: Gtk.Button) -> None:
+        if not self._clear_confirm_armed:
+            self._clear_confirm_armed = True
+            self.clear_btn.add_css_class("confirm-clear")
+            self.clear_btn.set_tooltip_text("再次点击确认清空未固定记录")
+            self._clear_confirm_source_id = GLib.timeout_add(
+                3000, self._reset_clear_confirm
+            )
+            return
+        self._reset_clear_confirm()
         self.items = [it for it in self.items if it.get("pinned")]
         save_history(self.items)
         self._render_list(preserve_index=0)
@@ -1155,12 +1258,9 @@ class PantheonClipApp(Gtk.Application):
         self._prefer_dark = False
         self._opened_at: float = 0.0
         self._toggle_closing: bool = False
+        self._theme_watchers: list[Gio.Settings] = []
 
-    def _load_theme_and_css(self) -> None:
-        if self._css_loaded:
-            return
-        self._css_loaded = True
-
+    def _apply_color_scheme(self) -> None:
         self._prefer_dark = detect_prefer_dark()
         settings = Gtk.Settings.get_default()
         if settings is not None:
@@ -1173,6 +1273,37 @@ class PantheonClipApp(Gtk.Application):
                 settings.set_property("gtk-interface-color-scheme", scheme)
             else:
                 settings.set_property("gtk-application-prefer-dark-theme", self._prefer_dark)
+        if self.win is not None:
+            if self._prefer_dark:
+                self.win.add_css_class("clip-dark")
+            else:
+                self.win.remove_css_class("clip-dark")
+
+    def _setup_theme_watchers(self) -> None:
+        if self._theme_watchers:
+            return
+        src = Gio.SettingsSchemaSource.get_default()
+        if src is None:
+            return
+        for schema_id in (
+            "org.gnome.desktop.interface",
+            "io.elementary.settings-daemon.prefers-color-scheme",
+        ):
+            schema = src.lookup(schema_id, True)
+            if schema is not None and schema.has_key("color-scheme"):
+                with contextlib.suppress(Exception):
+                    gs = Gio.Settings.new(schema_id)
+                    gs.connect("changed::color-scheme", lambda _s, _k: self._apply_color_scheme())
+                    self._theme_watchers.append(gs)
+
+    def _load_theme_and_css(self) -> None:
+        if self._css_loaded:
+            self._apply_color_scheme()
+            return
+        self._css_loaded = True
+
+        self._apply_color_scheme()
+        self._setup_theme_watchers()
 
         display = Gdk.Display.get_default()
         if display is not None:

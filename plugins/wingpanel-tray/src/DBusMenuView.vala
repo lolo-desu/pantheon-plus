@@ -263,7 +263,7 @@ namespace Tray {
                         } else {
                             node_map[parent_id] = parsed;
                             string page_name = "sub-%d".printf (parent_id);
-                            string title = parsed.label != "" ? strip_mnemonic (parsed.label) : "Menu";
+                            string title = parsed.label != "" ? strip_mnemonic (parsed.label) : "菜单";
                             rebuild_subpage (page_name, title, parsed, "root");
                             if (navigate_to_subpage && stack.get_child_by_name (page_name) != null) {
                                 stack.visible_child_name = page_name;
@@ -382,7 +382,7 @@ namespace Tray {
         private void populate_fallback () {
             clear_box (root_list);
 
-            string title = fallback_title != "" ? fallback_title : "Application";
+            string title = fallback_title != "" ? fallback_title : "应用程序";
             var header = new Gtk.Label (title) {
                 xalign = 0.0f,
                 margin_start = 12,
@@ -402,7 +402,7 @@ namespace Tray {
             root_list.append (sep);
 
             var btn = new TrayMenuButton ();
-            var lbl = new Gtk.Label ("Open %s".printf (title)) {
+            var lbl = new Gtk.Label ("打开 %s".printf (title)) {
                 xalign = 0.0f,
                 hexpand = true,
                 ellipsize = Pango.EllipsizeMode.END,

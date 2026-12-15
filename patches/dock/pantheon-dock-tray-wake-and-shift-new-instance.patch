@@ -1,5 +1,5 @@
 diff --git a/src/AppSystem/App.vala b/src/AppSystem/App.vala
-index e4aabd3..82b33b7 100644
+index e4aabd3..8c337ff 100644
 --- a/src/AppSystem/App.vala
 +++ b/src/AppSystem/App.vala
 @@ -6,6 +6,7 @@
@@ -105,13 +105,15 @@ index e4aabd3..82b33b7 100644
          launched ();
  
          if (use_preferred_gpu) {
-@@ -156,6 +212,29 @@ public class Dock.App : Object {
+@@ -156,6 +212,31 @@ public class Dock.App : Object {
          }
      }
  
 +    public bool launch_forced_new_instance (AppLaunchContext context) {
 +        launched ();
-+        switcheroo_control.apply_gpu_environment (context, !prefers_nondefault_gpu);
++        if (switcheroo_control != null) {
++            switcheroo_control.apply_gpu_environment (context, !prefers_nondefault_gpu);
++        }
 +
 +        if ("new-window" in app_info.list_actions ()) {
 +            app_info.launch_action ("new-window", context);
@@ -136,7 +138,7 @@ index e4aabd3..82b33b7 100644
          // Treat this as a string to distinguish between false and null
          var single_main_window = app_info.get_string ("SingleMainWindow");
 diff --git a/src/AppSystem/Launcher.vala b/src/AppSystem/Launcher.vala
-index 9b2d05d..655b963 100644
+index 9b2d05d..ac64b5f 100644
 --- a/src/AppSystem/Launcher.vala
 +++ b/src/AppSystem/Launcher.vala
 @@ -60,6 +60,7 @@ public class Dock.Launcher : BaseItem {
@@ -147,17 +149,23 @@ index 9b2d05d..655b963 100644
  
      public Launcher (App app) {
          Object (app: app, group: Group.LAUNCHER);
-@@ -241,6 +242,9 @@ public class Dock.Launcher : BaseItem {
+@@ -241,6 +242,15 @@ public class Dock.Launcher : BaseItem {
          };
  
          gesture_click.button = 0;
 +        gesture_click.pressed.connect (() => {
 +            shift_on_press = (gesture_click.get_current_event_state () & Gdk.ModifierType.SHIFT_MASK) != 0;
 +        });
++        gesture_click.cancel.connect (() => {
++            shift_on_press = false;
++        });
++        gesture_click.stopped.connect (() => {
++            shift_on_press = false;
++        });
          gesture_click.released.connect (on_click_released);
  
          var long_press = new Gtk.GestureLongPress () {
-@@ -286,6 +290,7 @@ public class Dock.Launcher : BaseItem {
+@@ -286,6 +296,7 @@ public class Dock.Launcher : BaseItem {
  
          app.notify["running-on-active-workspace"].connect (update_active_state);
          app.notify["running"].connect (update_active_state);
@@ -165,7 +173,7 @@ index 9b2d05d..655b963 100644
          update_active_state ();
  
          notify["moving"].connect (() => {
-@@ -325,14 +330,19 @@ public class Dock.Launcher : BaseItem {
+@@ -325,14 +336,19 @@ public class Dock.Launcher : BaseItem {
          var context = event_display.get_app_launch_context ();
          context.set_timestamp (gesture_click.get_current_event_time ());
  
@@ -189,7 +197,7 @@ index 9b2d05d..655b963 100644
                      animate_shake ();
                      event_display.beep ();
                  }
-@@ -491,8 +501,12 @@ public class Dock.Launcher : BaseItem {
+@@ -491,8 +507,12 @@ public class Dock.Launcher : BaseItem {
      }
  
      private void update_active_state () {

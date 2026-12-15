@@ -28,6 +28,7 @@ namespace GalaKimpanel {
         private bool spot_relative = false;
         private double spot_client_scale = 1.0;
         private bool has_spot = false;
+        private ulong focus_window_sig_id = 0;
 
         public bool wheel_for_paging { get; set; default = true; }
 
@@ -51,6 +52,29 @@ namespace GalaKimpanel {
             canvas = new Gala.Drawing.Canvas ();
             canvas.draw.connect (on_canvas_draw);
             content = canvas;
+
+            unowned Meta.Display display = wm.get_display ();
+            focus_window_sig_id = display.notify["focus-window"].connect (on_focus_window_changed);
+            this.destroy.connect (on_actor_destroy);
+        }
+
+        private void on_actor_destroy () {
+            if (focus_window_sig_id != 0) {
+                unowned Meta.Display? display = wm.get_display ();
+                if (display != null) {
+                    SignalHandler.disconnect (display, focus_window_sig_id);
+                }
+                focus_window_sig_id = 0;
+            }
+        }
+
+        private void on_focus_window_changed () {
+            has_spot = false;
+            spot_x = 0;
+            spot_y = 0;
+            spot_w = 0;
+            spot_h = 0;
+            spot_relative = false;
         }
 
         private int resolve_monitor_for_spot (Mtk.Rectangle spot) {
@@ -107,13 +131,24 @@ namespace GalaKimpanel {
         }
 
         public void set_spot_rect (int x, int y, int w, int h, bool relative, double client_scale) {
-            spot_x = x;
-            spot_y = y;
-            spot_w = w;
-            spot_h = h;
-            spot_relative = relative;
-            spot_client_scale = (client_scale > 0.0) ? client_scale : 1.0;
-            has_spot = true;
+            // Treat (0, 0, 0, 0) as an invalid / unset spot rect so we cleanly fall back
+            // to the focused window's bottom-center instead of jumping to DP-1 (6, 6).
+            if (x == 0 && y == 0 && w == 0 && h == 0) {
+                has_spot = false;
+                spot_x = 0;
+                spot_y = 0;
+                spot_w = 0;
+                spot_h = 0;
+                spot_relative = false;
+            } else {
+                spot_x = x;
+                spot_y = y;
+                spot_w = w;
+                spot_h = h;
+                spot_relative = relative;
+                spot_client_scale = (client_scale > 0.0) ? client_scale : 1.0;
+                has_spot = true;
+            }
 
             if (visible && current_layout != null) {
                 Mtk.Rectangle spot = resolve_stage_spot_rect ();
@@ -309,6 +344,17 @@ namespace GalaKimpanel {
             }
 
             Mtk.Rectangle mon = display.get_monitor_geometry (mon_idx);
+            Mtk.Rectangle work_area = mon;
+            unowned Meta.WorkspaceManager? ws_mgr = display.get_workspace_manager ();
+            if (ws_mgr != null) {
+                unowned Meta.Workspace? active_ws = ws_mgr.get_active_workspace ();
+                if (active_ws != null) {
+                    Mtk.Rectangle wa = active_ws.get_work_area_for_monitor (mon_idx);
+                    if (wa.width > 0 && wa.height > 0) {
+                        work_area = wa;
+                    }
+                }
+            }
 
             double card_w = current_layout.card_w;
             double card_h = current_layout.card_h;
@@ -318,28 +364,30 @@ namespace GalaKimpanel {
             double card_x = (double) sx;
             double card_y = (double) (sy + sh + ThemePalette.CARET_GAP);
 
-            // Flip cleanly above caret if bottom would overflow the monitor
-            double mon_bottom = (double) (mon.y + mon.height) - edge_margin;
-            if (card_y + card_h > mon_bottom) {
+            // Flip cleanly above caret if bottom would overflow the monitor work area
+            double wa_top = (double) work_area.y + edge_margin;
+            double wa_bottom = (double) (work_area.y + work_area.height) - edge_margin;
+            if (card_y + card_h > wa_bottom) {
                 double above_y = (double) sy - card_h - (double) ThemePalette.CARET_GAP;
-                if (above_y >= (double) mon.y + edge_margin) {
+                if (above_y >= wa_top) {
                     card_y = above_y;
                 } else {
-                    card_y = Math.fmax ((double) mon.y + edge_margin, mon_bottom - card_h);
+                    card_y = Math.fmax (wa_top, wa_bottom - card_h);
                 }
             }
 
-            // Clamp horizontally & vertically inside the active monitor
-            double min_x = (double) mon.x + edge_margin;
-            double max_x = (double) (mon.x + mon.width) - card_w - edge_margin;
+            // Clamp horizontally & vertically inside the active monitor's work area
+            // (so popup never overlaps Wingpanel or Dock)
+            double min_x = (double) work_area.x + edge_margin;
+            double max_x = (double) (work_area.x + work_area.width) - card_w - edge_margin;
             if (max_x < min_x) {
                 card_x = min_x;
             } else {
                 card_x = card_x.clamp (min_x, max_x);
             }
 
-            double min_y = (double) mon.y + edge_margin;
-            double max_y = (double) (mon.y + mon.height) - card_h - edge_margin;
+            double min_y = wa_top;
+            double max_y = wa_bottom - card_h;
             if (max_y < min_y) {
                 card_y = min_y;
             } else {

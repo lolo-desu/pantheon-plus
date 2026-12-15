@@ -130,14 +130,34 @@ index d03b447..5dfe1ad 100644
  }
  
 diff --git a/src/Services/PulseAudioManager.vala b/src/Services/PulseAudioManager.vala
-index 6775d3f..fc2a281 100644
+index 6775d3f..5763834 100644
 --- a/src/Services/PulseAudioManager.vala
 +++ b/src/Services/PulseAudioManager.vala
-@@ -39,13 +39,16 @@ public class Sound.PulseAudioManager : GLib.Object {
+@@ -39,13 +39,38 @@ public class Sound.PulseAudioManager : GLib.Object {
      }
  
      public signal void new_device (Device dev);
 +    public signal void new_app_stream (AppStream stream);
++
++    private class CachedDesktopInfo : GLib.Object {
++        public DesktopAppInfo? info;
++
++        public CachedDesktopInfo (DesktopAppInfo? info) {
++            this.info = info;
++        }
++    }
++
++    private class CachedStreamIcon : GLib.Object {
++        public GLib.Icon gicon;
++        public string icon_name;
++
++        public CachedStreamIcon (GLib.Icon gicon, string icon_name) {
++            this.gicon = gicon;
++            this.icon_name = icon_name;
++        }
++    }
++
++    public const double MAX_APP_VOLUME = 1.5;
  
      private PulseAudio.Context context;
      private PulseAudio.GLibMainLoop loop;
@@ -147,18 +167,29 @@ index 6775d3f..fc2a281 100644
      private Gee.HashMap<string, Device> input_devices;
      private Gee.HashMap<string, Device> output_devices;
 +    private Gee.HashMap<uint32, AppStream> app_streams;
++    private Gee.HashMap<string, CachedDesktopInfo> desktop_info_cache;
++    private Gee.HashMap<string, CachedStreamIcon> stream_icon_cache;
      public Device default_output { get; private set; }
      public Device default_input { get; private set; }
      private string default_source_name;
-@@ -59,6 +62,7 @@ public class Sound.PulseAudioManager : GLib.Object {
+@@ -59,6 +84,16 @@ public class Sound.PulseAudioManager : GLib.Object {
          loop = new PulseAudio.GLibMainLoop ();
          input_devices = new Gee.HashMap<string, Device> ();
          output_devices = new Gee.HashMap<string, Device> ();
 +        app_streams = new Gee.HashMap<uint32, AppStream> ();
++        desktop_info_cache = new Gee.HashMap<string, CachedDesktopInfo> ();
++        stream_icon_cache = new Gee.HashMap<string, CachedStreamIcon> ();
++
++        var display = Gdk.Display.get_default ();
++        if (display != null) {
++            Gtk.IconTheme.get_for_display (display).changed.connect (() => {
++                stream_icon_cache.clear ();
++            });
++        }
  
          string messages_debug_raw = GLib.Environment.get_variable ("G_MESSAGES_DEBUG");
          if (messages_debug_raw != null) {
-@@ -68,9 +72,53 @@ public class Sound.PulseAudioManager : GLib.Object {
+@@ -68,9 +103,53 @@ public class Sound.PulseAudioManager : GLib.Object {
      }
  
      public void start () {
@@ -180,7 +211,7 @@ index 6775d3f..fc2a281 100644
 +            return;
 +        }
 +
-+        double clamped = volume.clamp (0.0, 1.0);
++        double clamped = volume.clamp (0.0, MAX_APP_VOLUME);
 +        PulseAudio.Volume pa_vol = (PulseAudio.Volume) Math.round (
 +            clamped * (double) (PulseAudio.Volume.NORM - PulseAudio.Volume.MUTED)
 +        ) + PulseAudio.Volume.MUTED;
@@ -212,7 +243,7 @@ index 6775d3f..fc2a281 100644
      public async void set_default_device (Device device) {
          debug ("\n");
          debug ("set_default_device: %s", device.id);
-@@ -256,6 +304,8 @@ public class Sound.PulseAudioManager : GLib.Object {
+@@ -256,6 +335,8 @@ public class Sound.PulseAudioManager : GLib.Object {
  
              case PulseAudio.Context.State.FAILED:
              case PulseAudio.Context.State.TERMINATED:
@@ -221,7 +252,7 @@ index 6775d3f..fc2a281 100644
                  if (reconnect_timer_id == 0U) {
                      reconnect_timer_id = Timeout.add_seconds (2, reconnect_timeout);
                  }
-@@ -276,7 +326,6 @@ public class Sound.PulseAudioManager : GLib.Object {
+@@ -276,7 +357,6 @@ public class Sound.PulseAudioManager : GLib.Object {
          var source_type = t & PulseAudio.Context.SubscriptionEventType.FACILITY_MASK;
          switch (source_type) {
              case PulseAudio.Context.SubscriptionEventType.SINK:
@@ -229,7 +260,7 @@ index 6775d3f..fc2a281 100644
                  var event_type = t & PulseAudio.Context.SubscriptionEventType.TYPE_MASK;
                  switch (event_type) {
                      case PulseAudio.Context.SubscriptionEventType.NEW:
-@@ -312,6 +361,21 @@ public class Sound.PulseAudioManager : GLib.Object {
+@@ -312,6 +392,21 @@ public class Sound.PulseAudioManager : GLib.Object {
  
                  break;
  
@@ -251,7 +282,7 @@ index 6775d3f..fc2a281 100644
              case PulseAudio.Context.SubscriptionEventType.SERVER:
                  context.get_server_info (server_info_callback);
                  break;
-@@ -736,6 +800,186 @@ public class Sound.PulseAudioManager : GLib.Object {
+@@ -736,6 +831,216 @@ public class Sound.PulseAudioManager : GLib.Object {
          context.get_card_info_list (card_info_callback);
          context.get_source_info_list (source_info_callback);
          context.get_sink_info_list (sink_info_callback);
@@ -370,6 +401,36 @@ index 6775d3f..fc2a281 100644
 +        return new ThemedIcon (icon_name);
 +    }
 +
++    private DesktopAppInfo? lookup_desktop_info_cached (string? app_id, string? binary) {
++        string key = "%s\x1f%s".printf (app_id ?? "", binary ?? "");
++        if (desktop_info_cache.has_key (key)) {
++            return desktop_info_cache[key].info;
++        }
++
++        var info = lookup_desktop_info (app_id, binary);
++        desktop_info_cache[key] = new CachedDesktopInfo (info);
++        return info;
++    }
++
++    private GLib.Icon resolve_stream_icon_cached (PulseAudio.SinkInputInfo info, DesktopAppInfo? desktop_info, string app_name, out string icon_name) {
++        unowned string? raw_icon = info.proplist.gets (PulseAudio.Proplist.PROP_APPLICATION_ICON_NAME);
++        unowned string? app_id = info.proplist.gets (PulseAudio.Proplist.PROP_APPLICATION_ID);
++        unowned string? binary = info.proplist.gets (PulseAudio.Proplist.PROP_APPLICATION_PROCESS_BINARY);
++        string key = "%s\x1f%s\x1f%s\x1f%s".printf (raw_icon ?? "", app_id ?? "", binary ?? "", app_name);
++
++        if (stream_icon_cache.has_key (key)) {
++            var cached = stream_icon_cache[key];
++            icon_name = cached.icon_name;
++            return cached.gicon;
++        }
++
++        string resolved_name;
++        var resolved_icon = resolve_stream_icon (info, desktop_info, app_name, out resolved_name);
++        stream_icon_cache[key] = new CachedStreamIcon (resolved_icon, resolved_name);
++        icon_name = resolved_name;
++        return resolved_icon;
++    }
++
 +    private void sink_input_info_callback (PulseAudio.Context c, PulseAudio.SinkInputInfo? info, int eol) {
 +        if (eol != 0 || info == null) {
 +            return;
@@ -385,7 +446,7 @@ index 6775d3f..fc2a281 100644
 +        unowned string? raw_app_id = info.proplist.gets (PulseAudio.Proplist.PROP_APPLICATION_ID);
 +        unowned string? raw_binary = info.proplist.gets (PulseAudio.Proplist.PROP_APPLICATION_PROCESS_BINARY);
 +
-+        var desktop_info = lookup_desktop_info (raw_app_id, raw_binary);
++        var desktop_info = lookup_desktop_info_cached (raw_app_id, raw_binary);
 +
 +        string display_name = "";
 +        if (raw_app_name != null && raw_app_name.strip () != "") {
@@ -405,7 +466,7 @@ index 6775d3f..fc2a281 100644
 +        string media_title = (raw_media_name != null) ? raw_media_name.strip () : "";
 +
 +        string resolved_icon_name;
-+        var resolved_gicon = resolve_stream_icon (info, desktop_info, display_name, out resolved_icon_name);
++        var resolved_gicon = resolve_stream_icon_cached (info, desktop_info, display_name, out resolved_icon_name);
 +
 +        double norm_vol = 0.0;
 +        if (info.volume.valid () && info.volume.channels > 0) {
@@ -425,7 +486,7 @@ index 6775d3f..fc2a281 100644
 +        stream.gicon = resolved_gicon;
 +        stream.cvolume = info.volume;
 +        stream.channels = info.channel_map.channels > 0 ? info.channel_map.channels : info.volume.channels;
-+        stream.volume = norm_vol.clamp (0.0, 1.5);
++        stream.volume = norm_vol.clamp (0.0, MAX_APP_VOLUME);
 +        stream.muted = (info.mute != 0);
 +        stream.corked = (info.corked != 0);
 +
@@ -440,10 +501,10 @@ index 6775d3f..fc2a281 100644
      /*
 diff --git a/src/Widgets/AppVolumeMixer.vala b/src/Widgets/AppVolumeMixer.vala
 new file mode 100644
-index 0000000..0589831
+index 0000000..f2599bc
 --- /dev/null
 +++ b/src/Widgets/AppVolumeMixer.vala
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,137 @@
 +/*
 + * SPDX-License-Identifier: GPL-2.0-or-later
 + */
@@ -451,6 +512,8 @@ index 0000000..0589831
 +public class Sound.Widgets.AppVolumeMixer : Gtk.Box {
 +    private unowned PulseAudioManager pam;
 +    private Gee.HashMap<uint32, AppVolumeRow> rows;
++    private Gee.HashMap<uint32, AppStream> tracked_streams;
++    private Gee.HashMap<uint32, ulong> removed_handlers;
 +    private Gtk.Box rows_box;
 +    private ulong new_stream_handler_id = 0;
 +
@@ -479,6 +542,8 @@ index 0000000..0589831
 +
 +    construct {
 +        rows = new Gee.HashMap<uint32, AppVolumeRow> ();
++        tracked_streams = new Gee.HashMap<uint32, AppStream> ();
++        removed_handlers = new Gee.HashMap<uint32, ulong> ();
 +
 +        var separator = new Gtk.Separator (Gtk.Orientation.HORIZONTAL);
 +
@@ -522,6 +587,17 @@ index 0000000..0589831
 +            SignalHandler.disconnect (pam, new_stream_handler_id);
 +            new_stream_handler_id = 0;
 +        }
++
++        foreach (var entry in removed_handlers.entries) {
++            AppStream? stream = tracked_streams[entry.key];
++            if (stream != null && entry.value != 0) {
++                SignalHandler.disconnect (stream, entry.value);
++            }
++        }
++        removed_handlers.clear ();
++        tracked_streams.clear ();
++        rows.clear ();
++
 +        base.dispose ();
 +    }
 +
@@ -535,14 +611,24 @@ index 0000000..0589831
 +        rows_box.append (row);
 +
 +        uint32 stream_index = stream.index;
-+        stream.removed.connect (() => {
++        ulong handler_id = stream.removed.connect (() => {
 +            remove_stream (stream_index);
 +        });
++        tracked_streams[stream_index] = stream;
++        removed_handlers[stream_index] = handler_id;
 +
 +        update_visibility ();
 +    }
 +
 +    private void remove_stream (uint32 index) {
++        ulong handler_id = 0;
++        AppStream? stream = null;
++        bool has_handler = removed_handlers.unset (index, out handler_id);
++        bool has_stream = tracked_streams.unset (index, out stream);
++        if (has_handler && has_stream && stream != null && handler_id != 0) {
++            SignalHandler.disconnect (stream, handler_id);
++        }
++
 +        AppVolumeRow? row = null;
 +        if (rows.unset (index, out row) && row != null) {
 +            if (row.get_parent () == rows_box) {
@@ -558,10 +644,10 @@ index 0000000..0589831
 +}
 diff --git a/src/Widgets/AppVolumeRow.vala b/src/Widgets/AppVolumeRow.vala
 new file mode 100644
-index 0000000..5c23d13
+index 0000000..b1f087b
 --- /dev/null
 +++ b/src/Widgets/AppVolumeRow.vala
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,232 @@
 +/*
 + * SPDX-License-Identifier: GPL-2.0-or-later
 + */
@@ -578,6 +664,8 @@ index 0000000..5c23d13
 +
 +    private bool updating_from_pa = false;
 +    private ulong updated_handler_id = 0;
++    private ulong max_vol_handler_id = 0;
++    private double max_volume = 1.0;
 +
 +    public AppVolumeRow (AppStream stream) {
 +        Object (
@@ -645,10 +733,12 @@ index 0000000..5c23d13
 +        header_box.append (name_label);
 +        header_box.append (percent_label);
 +
++        max_volume = compute_max_volume ();
++
 +        adjustment = new Gtk.Adjustment (
-+            stream.volume.clamp (0.0, 1.0),
++            stream.volume.clamp (0.0, max_volume),
 +            0.0,
-+            1.0,
++            max_volume,
 +            0.01,
 +            0.05,
 +            0.0
@@ -660,6 +750,7 @@ index 0000000..5c23d13
 +            width_request = 160
 +        };
 +        scale.add_css_class ("app-volume-scale");
++        update_scale_marks ();
 +
 +        var right_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) {
 +            hexpand = true,
@@ -675,11 +766,17 @@ index 0000000..5c23d13
 +
 +        updated_handler_id = stream.updated.connect (sync_from_stream);
 +
++        if (Sound.Indicator.settings != null) {
++            max_vol_handler_id = Sound.Indicator.settings.changed["max-volume"].connect (() => {
++                sync_from_stream ();
++            });
++        }
++
 +        adjustment.value_changed.connect (() => {
 +            if (updating_from_pa) {
 +                return;
 +            }
-+            double val = adjustment.value.clamp (0.0, 1.0);
++            double val = adjustment.value.clamp (0.0, max_volume);
 +            update_percent_label (val, stream.muted);
 +            PulseAudioManager.get_default ().set_app_stream_volume (stream, val);
 +        });
@@ -700,7 +797,31 @@ index 0000000..5c23d13
 +            SignalHandler.disconnect (stream, updated_handler_id);
 +            updated_handler_id = 0;
 +        }
++        if (max_vol_handler_id != 0 && Sound.Indicator.settings != null) {
++            SignalHandler.disconnect (Sound.Indicator.settings, max_vol_handler_id);
++            max_vol_handler_id = 0;
++        }
 +        base.dispose ();
++    }
++
++    private double compute_max_volume () {
++        double configured = 1.0;
++        if (Sound.Indicator.settings != null) {
++            configured = Sound.Indicator.settings.get_double ("max-volume") / 100.0;
++        }
++        double upper = configured.clamp (1.0, PulseAudioManager.MAX_APP_VOLUME);
++        // Never snap an already-boosted (>100%) stream down to 100%
++        if (stream.volume > upper) {
++            upper = PulseAudioManager.MAX_APP_VOLUME;
++        }
++        return upper;
++    }
++
++    private void update_scale_marks () {
++        scale.clear_marks ();
++        if (max_volume > 1.005) {
++            scale.add_mark (1.0, Gtk.PositionType.BOTTOM, null);
++        }
 +    }
 +
 +    private void apply_mute_visuals (bool muted) {
@@ -721,13 +842,20 @@ index 0000000..5c23d13
 +    }
 +
 +    private void update_percent_label (double vol, bool muted) {
-+        int pct = (int) Math.round (vol.clamp (0.0, 1.0) * 100.0);
++        int pct = (int) Math.round (vol.clamp (0.0, PulseAudioManager.MAX_APP_VOLUME) * 100.0);
 +        percent_label.label = @"$(pct)%";
 +        percent_label.opacity = muted ? 0.45 : 1.0;
 +    }
 +
 +    private void sync_from_stream () {
 +        updating_from_pa = true;
++
++        double new_max = compute_max_volume ();
++        if ((new_max - max_volume).abs () > 0.005) {
++            max_volume = new_max;
++            adjustment.upper = max_volume;
++            update_scale_marks ();
++        }
 +
 +        name_label.label = stream.app_name;
 +
@@ -740,7 +868,10 @@ index 0000000..5c23d13
 +        mute_button.active = !stream.muted;
 +        apply_mute_visuals (stream.muted);
 +
-+        double target = stream.volume.clamp (0.0, 1.0);
++        // Visually dim corked (paused/idle) streams
++        opacity = stream.corked ? 0.65 : 1.0;
++
++        double target = stream.volume.clamp (0.0, max_volume);
 +        if ((adjustment.value - target).abs () > 0.005) {
 +            adjustment.value = target;
 +        }
@@ -750,10 +881,10 @@ index 0000000..5c23d13
 +    }
 +}
 diff --git a/src/Widgets/PlayerList.vala b/src/Widgets/PlayerList.vala
-index 477a3ad..04bc226 100644
+index 477a3ad..30f44ff 100644
 --- a/src/Widgets/PlayerList.vala
 +++ b/src/Widgets/PlayerList.vala
-@@ -22,17 +22,23 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
+@@ -22,17 +22,25 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
      public Sound.Services.ObjectManager object_manager;
  
      private AppInfo? default_player;
@@ -766,6 +897,7 @@ index 477a3ad..04bc226 100644
 +    private HashTable<string, PlayerRow> ifaces;
 +    private HashTable<string, string> bus_owners;
 +    private HashTable<string, uint> pending_adds;
++    private HashTable<string, uint> pending_destroys;
 +    private Services.DBusImpl? impl = null;
  
      private Gtk.ListBox listbox;
@@ -775,6 +907,7 @@ index 477a3ad..04bc226 100644
 +        ifaces = new HashTable<string, PlayerRow> (str_hash, str_equal);
 +        bus_owners = new HashTable<string, string> (str_hash, str_equal);
 +        pending_adds = new HashTable<string, uint> (str_hash, str_equal);
++        pending_destroys = new HashTable<string, uint> (str_hash, str_equal);
  
 -        listbox = new Gtk.ListBox ();
 +        listbox = new Gtk.ListBox () {
@@ -783,7 +916,7 @@ index 477a3ad..04bc226 100644
  
          child = listbox;
          margin_bottom = 3;
-@@ -45,21 +51,30 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
+@@ -45,21 +53,30 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
          object_manager = new Services.ObjectManager ();
  
          object_manager.media_player_added.connect ((media_player, name, icon) => {
@@ -817,7 +950,7 @@ index 477a3ad..04bc226 100644
              if (status == "playing" && default_widget != null && default_widget.client != null
                  && default_widget.client.player.playback_status == "Playing") {
                  try {
-@@ -71,13 +86,71 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
+@@ -71,13 +88,88 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
          });
      }
  
@@ -828,6 +961,13 @@ index 477a3ad..04bc226 100644
 +            }
 +        }
 +        pending_adds.remove_all ();
++
++        foreach (var did in pending_destroys.get_values ()) {
++            if (did != 0) {
++                Source.remove (did);
++            }
++        }
++        pending_destroys.remove_all ();
 +
 +        foreach (var row in ifaces.get_values ()) {
 +            row.disconnect_client ();
@@ -878,6 +1018,16 @@ index 477a3ad..04bc226 100644
 +        }
 +    }
 +
++    private void cancel_pending_destroy (string name) {
++        uint did;
++        if (pending_destroys.lookup_extended (name, null, out did)) {
++            pending_destroys.remove (name);
++            if (did != 0) {
++                Source.remove (did);
++            }
++        }
++    }
++
      public void update_default_player () {
          var new_player = AppInfo.get_default_for_type ("audio/x-vorbis+ogg", false);
          if (new_player != null && (default_player == null || new_player.get_id () != default_player.get_id ())) {
@@ -890,7 +1040,7 @@ index 477a3ad..04bc226 100644
              }
  
              default_widget = new PlayerRow.default (new_player);
-@@ -86,12 +159,19 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
+@@ -86,12 +178,19 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
                  close ();
              });
  
@@ -911,7 +1061,7 @@ index 477a3ad..04bc226 100644
              try {
                  cw.client.player.pause ();
              } catch (Error e) {
-@@ -100,18 +180,58 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
+@@ -100,18 +199,60 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
          }
      }
  
@@ -920,18 +1070,20 @@ index 477a3ad..04bc226 100644
 +            return true;
 +        }
 +
-+        foreach (string existing_name in ifaces.get_keys ()) {
-+            // Skip if an overlapping interface is already present (e.g. VLC registers two names)
-+            if (existing_name.has_prefix (name) || name.has_prefix (existing_name)) {
-+                return true;
-+            }
-+        }
-+
 +        if (owner != "") {
 +            foreach (string existing_owner in bus_owners.get_values ()) {
 +                if (existing_owner == owner) {
 +                    return true;
 +                }
++            }
++            // Different unique D-Bus owners are distinct player processes (no prefix collision e.g. instance12 vs instance123)
++            return false;
++        }
++
++        // Fallback when owner lookup failed: match exact dot-separated sub-namespace only
++        foreach (string existing_name in ifaces.get_keys ()) {
++            if (existing_name.has_prefix (name + ".") || name.has_prefix (existing_name + ".")) {
++                return true;
 +            }
 +        }
 +
@@ -971,7 +1123,7 @@ index 477a3ad..04bc226 100644
              default_widget.visible = true;
          } else {
              if (default_widget != null && default_widget.mpris_name == "") {
-@@ -119,12 +239,14 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
+@@ -119,12 +260,14 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
              }
  
              PlayerRow widg = new PlayerRow (iface);
@@ -987,11 +1139,12 @@ index 477a3ad..04bc226 100644
          }
      }
  
-@@ -134,16 +256,19 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
+@@ -134,16 +277,20 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
       * @param name DBUS name to remove handler for
       */
      private void destroy_iface (string name) {
 +        cancel_pending_add (name);
++        cancel_pending_destroy (name);
 +
          if (default_widget != null && default_widget.mpris_name == name) {
              default_widget.client = null;
@@ -1008,7 +1161,7 @@ index 477a3ad..04bc226 100644
  
          if (default_widget != null) {
              if (ifaces.length != 0 && default_widget.mpris_name == "") {
-@@ -165,18 +290,11 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
+@@ -165,18 +312,11 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
              /* Search for existing players (launched prior to our start) */
              foreach (var name in names) {
                  if (name.has_prefix ("org.mpris.MediaPlayer2.")) {
@@ -1030,7 +1183,7 @@ index 477a3ad..04bc226 100644
                          }
                      }
                  }
-@@ -184,30 +302,52 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
+@@ -184,30 +324,59 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
  
              /* Also check for new mpris clients coming up while we're up */
              impl.name_owner_changed.connect ((n, o, ne) => {
@@ -1054,12 +1207,19 @@ index 477a3ad..04bc226 100644
 +                }
 +
 +                cancel_pending_add (n);
++                cancel_pending_destroy (n);
 +
 +                if (ne == "") {
-+                    Idle.add (() => {
-+                        destroy_iface (n);
++                    var bus_name = n;
++                    uint did = Idle.add (() => {
++                        pending_destroys.remove (bus_name);
++                        if (pending_adds.contains (bus_name)) {
++                            return false;
++                        }
++                        destroy_iface (bus_name);
 +                        return false;
 +                    });
++                    pending_destroys.insert (n, did);
 +                } else {
 +                    if (o != "") {
 +                        destroy_iface (n);
