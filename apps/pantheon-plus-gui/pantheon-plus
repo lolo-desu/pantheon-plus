@@ -1481,6 +1481,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._dock_dot_sw: Gtk.Switch | None = None
         self._dock_hover_zoom_sw: Gtk.Switch | None = None
         self._dock_pull_to_window_sw: Gtk.Switch | None = None
+        self._dock_click_minimize_sw: Gtk.Switch | None = None
         self._dock_ws_active_dot_sw: Gtk.Switch | None = None
         self._dock_ws_delete_sw: Gtk.Switch | None = None
         self._tray_click_sw: Gtk.Switch | None = None
@@ -2144,6 +2145,16 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             )[0]
         )
 
+        self._dock_click_minimize_sw = Gtk.Switch()
+        self._dock_click_minimize_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(
+            make_setting_row(
+                "点击前台图标最小化（神奇效果）",
+                "单击已在前台聚焦的 Dock 应用图标将窗口以 macOS 神奇效果最小化到对应图标",
+                self._dock_click_minimize_sw,
+            )[0]
+        )
+
         self._dock_ws_active_dot_sw = Gtk.Switch()
         self._dock_ws_active_dot_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
         card_dock.append(
@@ -2640,6 +2651,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._dock_hover_zoom_sw.set_active(parse_bool(pp.get("dock_hover_zoom"), True))
             if self._dock_pull_to_window_sw:
                 self._dock_pull_to_window_sw.set_active(parse_bool(pp.get("dock_pull_to_window"), True))
+            if self._dock_click_minimize_sw:
+                self._dock_click_minimize_sw.set_active(parse_bool(pp.get("dock_click_minimize"), True))
             if self._dock_ws_active_dot_sw:
                 self._dock_ws_active_dot_sw.set_active(parse_bool(pp.get("dock_workspace_active_dot"), True))
             if self._dock_ws_delete_sw:
@@ -3092,6 +3105,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             and self._dock_dot_sw
             and self._dock_hover_zoom_sw
             and self._dock_pull_to_window_sw
+            and self._dock_click_minimize_sw
             and self._dock_ws_active_dot_sw
             and self._dock_ws_delete_sw
             and self._tray_click_sw
@@ -3107,6 +3121,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 "dock_tray_dot": "true" if self._dock_dot_sw.get_active() else "false",
                 "dock_hover_zoom": "true" if self._dock_hover_zoom_sw.get_active() else "false",
                 "dock_pull_to_window": "true" if self._dock_pull_to_window_sw.get_active() else "false",
+                "dock_click_minimize": "true" if self._dock_click_minimize_sw.get_active() else "false",
                 "dock_workspace_active_dot": "true" if self._dock_ws_active_dot_sw.get_active() else "false",
                 "dock_workspace_middle_click_delete": "true" if self._dock_ws_delete_sw.get_active() else "false",
                 "tray_left_click_activate": "true" if self._tray_click_sw.get_active() else "false",

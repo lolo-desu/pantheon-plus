@@ -262,20 +262,49 @@ index bfd5c8a..25df93e 100644
 +    font-size: 0.85em;
 +}
 diff --git a/src/AppSystem/Launcher.vala b/src/AppSystem/Launcher.vala
-index ac64b5f..5b2d686 100644
+index ac64b5f..d98c92a 100644
 --- a/src/AppSystem/Launcher.vala
 +++ b/src/AppSystem/Launcher.vala
-@@ -61,6 +61,9 @@ public class Dock.Launcher : BaseItem {
+@@ -59,8 +59,16 @@ public class Dock.Launcher : BaseItem {
  
+     private uint queue_dnd_cycle_id = 0;
+ 
++    private const Gdk.ModifierType CLICK_MODIFIER_MASK =
++        Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK;
++
      private bool flagged_for_removal = false;
      private bool shift_on_press = false;
++    private bool modifier_on_press = false;
++    private uint64 focused_uid_on_press = 0;
 +    private bool dragging_pull = false;
 +    private bool pulled_to_window = false;
 +    private ulong drag_pulled_handler_id = 0;
  
      public Launcher (App app) {
          Object (app: app, group: Group.LAUNCHER);
-@@ -312,17 +315,35 @@ public class Dock.Launcher : BaseItem {
+@@ -243,13 +251,20 @@ public class Dock.Launcher : BaseItem {
+ 
+         gesture_click.button = 0;
+         gesture_click.pressed.connect (() => {
+-            shift_on_press = (gesture_click.get_current_event_state () & Gdk.ModifierType.SHIFT_MASK) != 0;
++            var press_state = gesture_click.get_current_event_state ();
++            shift_on_press = (press_state & Gdk.ModifierType.SHIFT_MASK) != 0;
++            modifier_on_press = (press_state & CLICK_MODIFIER_MASK) != 0;
++            focused_uid_on_press = find_focused_foreground_uid ();
+         });
+         gesture_click.cancel.connect (() => {
+             shift_on_press = false;
++            modifier_on_press = false;
++            focused_uid_on_press = 0;
+         });
+         gesture_click.stopped.connect (() => {
+             shift_on_press = false;
++            modifier_on_press = false;
++            focused_uid_on_press = 0;
+         });
+         gesture_click.released.connect (on_click_released);
+ 
+@@ -312,17 +327,35 @@ public class Dock.Launcher : BaseItem {
          add_controller (drop_controller_motion);
          drop_controller_motion.enter.connect (queue_dnd_cycle);
          drop_controller_motion.leave.connect (remove_dnd_cycle);
@@ -313,7 +342,7 @@ index ac64b5f..5b2d686 100644
          base.cleanup ();
          bounce_down = null;
          bounce_up = null;
-@@ -332,7 +353,16 @@ public class Dock.Launcher : BaseItem {
+@@ -332,17 +365,41 @@ public class Dock.Launcher : BaseItem {
      }
  
      private void on_click_released (int n_press, double x, double y) {
@@ -331,7 +360,116 @@ index ac64b5f..5b2d686 100644
          var context = event_display.get_app_launch_context ();
          context.set_timestamp (gesture_click.get_current_event_time ());
  
-@@ -406,7 +436,70 @@ public class Dock.Launcher : BaseItem {
+-        bool shift_held = shift_on_press || ((gesture_click.get_current_event_state () & Gdk.ModifierType.SHIFT_MASK) != 0);
++        var release_state = gesture_click.get_current_event_state ();
++        bool shift_held = shift_on_press || ((release_state & Gdk.ModifierType.SHIFT_MASK) != 0);
++        bool any_modifier_held = modifier_on_press || ((release_state & CLICK_MODIFIER_MASK) != 0);
++        uint64 press_focused_uid = focused_uid_on_press;
+         shift_on_press = false;
++        modifier_on_press = false;
++        focused_uid_on_press = 0;
+ 
+         switch (gesture_click.get_current_button ()) {
+             case Gdk.BUTTON_PRIMARY:
+                 if (shift_held) {
+                     app.launch_forced_new_instance (context);
++                } else if (!any_modifier_held && TrayBridge.get_default ().dock_click_minimize) {
++                    uint64 minimize_uid = resolve_click_minimize_uid (press_focused_uid);
++                    if (minimize_uid != 0) {
++                        popover_tooltip.popdown ();
++                        int target_x, target_y;
++                        compute_genie_target (out target_x, out target_y);
++                        WindowSystem.get_default ().minimize_window.begin (minimize_uid, target_x, target_y);
++                    } else {
++                        app.launch (context);
++                    }
+                 } else {
+                     app.launch (context);
+                 }
+@@ -360,6 +417,82 @@ public class Dock.Launcher : BaseItem {
+         }
+     }
+ 
++    private uint64 find_focused_foreground_uid () {
++        if (app.windows.length == 0) {
++            return 0;
++        }
++
++        int active_ws = WindowSystem.get_default ().active_workspace;
++        for (uint i = 0; i < app.windows.length; i++) {
++            var win = app.windows[i];
++            if (win.has_focus && !win.is_hidden && win.workspace_index == active_ws) {
++                return win.uid;
++            }
++        }
++        return 0;
++    }
++
++    private uint64 resolve_click_minimize_uid (uint64 press_focused_uid) {
++        uint64 current_focused = find_focused_foreground_uid ();
++        if (current_focused != 0) {
++            return current_focused;
++        }
++
++        if (press_focused_uid != 0) {
++            int active_ws = WindowSystem.get_default ().active_workspace;
++            for (uint i = 0; i < app.windows.length; i++) {
++                var win = app.windows[i];
++                if (win.uid == press_focused_uid && !win.is_hidden && win.workspace_index == active_ws) {
++                    return win.uid;
++                }
++            }
++        }
++
++        return 0;
++    }
++
++    private void compute_genie_target (out int target_x, out int target_y) {
++        target_x = -1;
++        target_y = -1;
++
++        var root_widget = get_root () as Gtk.Widget;
++        var root_window = get_root () as Gtk.Window;
++        if (root_widget == null || root_window == null) {
++            return;
++        }
++
++        var display = root_window.get_display ();
++        if (display == null) {
++            return;
++        }
++
++        var surface = root_window.get_surface ();
++        var monitor = (surface != null) ? display.get_monitor_at_surface (surface) : null;
++        if (monitor == null) {
++            var monitors = display.get_monitors ();
++            if (monitors.get_n_items () > 0) {
++                monitor = (Gdk.Monitor) monitors.get_item (0);
++            }
++        }
++        if (monitor == null) {
++            return;
++        }
++
++        Graphene.Rect bounds;
++        if (!bin.compute_bounds (root_widget, out bounds)) {
++            if (!compute_bounds (root_widget, out bounds)) {
++                return;
++            }
++        }
++
++        var mon_geom = monitor.get_geometry ();
++        int dock_left = mon_geom.x + (mon_geom.width - root_window.get_width ()) / 2;
++        int dock_top = mon_geom.y + mon_geom.height - root_window.get_height ();
++
++        target_x = (int) Math.round (dock_left + bounds.origin.x + bounds.size.width * 0.5);
++        target_y = (int) Math.round (dock_top + bounds.origin.y + bounds.size.height * 0.5);
++    }
++
+     private void animate_launch () {
+         if (bounce_up.state == PLAYING || bounce_down.state == PLAYING) {
+             return;
+@@ -406,7 +539,70 @@ public class Dock.Launcher : BaseItem {
          );
      }
  
@@ -748,20 +886,21 @@ index 4442ea7..87530d8 100644
      }
  }
 diff --git a/src/DBus/TrayBridge.vala b/src/DBus/TrayBridge.vala
-index 896513a..4663cca 100644
+index 896513a..ac4cf64 100644
 --- a/src/DBus/TrayBridge.vala
 +++ b/src/DBus/TrayBridge.vala
-@@ -24,6 +24,9 @@ public class Dock.TrayBridge : Object {
+@@ -24,6 +24,10 @@ public class Dock.TrayBridge : Object {
      public bool dock_tray_wake { get; private set; default = true; }
      public bool dock_tray_dot { get; private set; default = true; }
      public bool dock_workspace_right_click_delete { get; private set; default = true; }
 +    public bool dock_workspace_middle_click_delete { get; private set; default = true; }
 +    public bool dock_workspace_active_dot { get; private set; default = true; }
 +    public bool dock_pull_to_window { get; private set; default = true; }
++    public bool dock_click_minimize { get; private set; default = true; }
      public bool dock_hover_zoom { get; private set; default = true; }
  
      private class TrayItem : Object {
-@@ -156,6 +159,10 @@ public class Dock.TrayBridge : Object {
+@@ -156,6 +160,11 @@ public class Dock.TrayBridge : Object {
          bool new_wake = true;
          bool new_dot = true;
          bool new_ws_right_click_delete = true;
@@ -769,10 +908,11 @@ index 896513a..4663cca 100644
 +        bool has_ws_middle_click_delete = false;
 +        bool new_ws_active_dot = true;
 +        bool new_pull_to_window = true;
++        bool new_click_minimize = true;
          bool new_hover_zoom = true;
  
          try {
-@@ -180,6 +187,13 @@ public class Dock.TrayBridge : Object {
+@@ -180,6 +189,15 @@ public class Dock.TrayBridge : Object {
                          new_dot = parsed;
                      } else if (k == "dock_workspace_right_click_delete") {
                          new_ws_right_click_delete = parsed;
@@ -783,10 +923,12 @@ index 896513a..4663cca 100644
 +                        new_ws_active_dot = parsed;
 +                    } else if (k == "dock_pull_to_window") {
 +                        new_pull_to_window = parsed;
++                    } else if (k == "dock_click_minimize") {
++                        new_click_minimize = parsed;
                      } else if (k == "dock_hover_zoom") {
                          new_hover_zoom = parsed;
                      }
-@@ -189,10 +203,23 @@ public class Dock.TrayBridge : Object {
+@@ -189,10 +207,26 @@ public class Dock.TrayBridge : Object {
              debug ("TrayBridge: config read failed: %s", e.message);
          }
  
@@ -806,6 +948,9 @@ index 896513a..4663cca 100644
 +        }
 +        if (new_pull_to_window != dock_pull_to_window) {
 +            dock_pull_to_window = new_pull_to_window;
++        }
++        if (new_click_minimize != dock_click_minimize) {
++            dock_click_minimize = new_click_minimize;
 +        }
          if (new_hover_zoom != dock_hover_zoom) {
              dock_hover_zoom = new_hover_zoom;
@@ -927,10 +1072,10 @@ index 2d05ae0..77a77a1 100644
  
      private void update_transparency () {
 diff --git a/src/WindowSystem/DesktopIntegration.vala b/src/WindowSystem/DesktopIntegration.vala
-index a29cda8..8becf2c 100644
+index a29cda8..c03174d 100644
 --- a/src/WindowSystem/DesktopIntegration.vala
 +++ b/src/WindowSystem/DesktopIntegration.vala
-@@ -22,14 +22,21 @@ public interface Dock.DesktopIntegration : GLib.Object {
+@@ -22,14 +22,22 @@ public interface Dock.DesktopIntegration : GLib.Object {
      public signal void windows_changed ();
      public signal void active_workspace_changed ();
      public signal void workspace_removed (int index);
@@ -940,6 +1085,7 @@ index a29cda8..8becf2c 100644
      public abstract async Window[] get_windows () throws GLib.DBusError, GLib.IOError;
      public abstract async void show_windows_for (string app_id) throws GLib.DBusError, GLib.IOError;
      public abstract async void focus_window (uint64 uid) throws GLib.DBusError, GLib.IOError;
++    public abstract async void minimize_window (uint64 uid, int target_x, int target_y) throws GLib.DBusError, GLib.IOError;
 +    public abstract async void close_window (uint64 uid) throws GLib.DBusError, GLib.IOError;
      public abstract async void move_window_to_workspace (uint64 window, int workspace) throws GLib.DBusError, GLib.IOError;
      public abstract async void activate_workspace (int index) throws GLib.DBusError, GLib.IOError;
@@ -1028,7 +1174,7 @@ index 76dd315..1c0cc35 100644
      }
  }
 diff --git a/src/WindowSystem/WindowSystem.vala b/src/WindowSystem/WindowSystem.vala
-index de3c9ff..1fe90f0 100644
+index de3c9ff..2df001e 100644
 --- a/src/WindowSystem/WindowSystem.vala
 +++ b/src/WindowSystem/WindowSystem.vala
 @@ -10,6 +10,7 @@
@@ -1049,7 +1195,7 @@ index de3c9ff..1fe90f0 100644
          } catch (Error e) {
              critical ("Failed to get desktop integration: %s", e.message);
          }
-@@ -90,4 +94,102 @@
+@@ -90,4 +94,115 @@
              critical ("Failed to move window to workspace: %s", e.message);
          }
      }
@@ -1062,6 +1208,19 @@ index de3c9ff..1fe90f0 100644
 +            yield desktop_integration.focus_window (uid);
 +        } catch (Error e) {
 +            debug ("Failed to focus window %" + uint64.FORMAT + ": %s", uid, e.message);
++        }
++    }
++
++    public async void minimize_window (uint64 uid, int target_x, int target_y) {
++        if (desktop_integration == null) {
++            return;
++        }
++        try {
++            yield desktop_integration.minimize_window (uid, target_x, target_y);
++        } catch (DBusError.UNKNOWN_METHOD e) {
++            debug ("DesktopIntegration.MinimizeWindow not available on running Gala: %s", e.message);
++        } catch (Error e) {
++            debug ("Failed to minimize window %" + uint64.FORMAT + ": %s", uid, e.message);
 +        }
 +    }
 +

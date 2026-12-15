@@ -1,0 +1,622 @@
+diff --git a/src/Effects/GenieEffect.vala b/src/Effects/GenieEffect.vala
+new file mode 100644
+index 00000000..60da69aa
+--- /dev/null
++++ b/src/Effects/GenieEffect.vala
+@@ -0,0 +1,296 @@
++/*
++ * Copyright 2026 pantheon-plus contributors
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * GPU-accelerated macOS Genie Effect ("神奇效果") for window minimize & unminimize.
++ *
++ * Subclasses Clutter.DeformEffect (backed by Clutter.OffscreenEffect + Cogl.Primitive
++ * GPU triangle-strip mesh) so the window actor — including CSD/SSD shadows and any
++ * inner effects such as gala-rounded-corners — is rendered once per frame to an
++ * offscreen texture and deformed smoothly across a 12x48 vertex grid all the way
++ * into the target Dock icon coordinates without bottom clipping.
++ */
++
++namespace Gala {
++    public class GenieEffect : Clutter.DeformEffect {
++        public const string EFFECT_NAME = "gala-genie-effect";
++        public const uint MINIMIZE_DURATION_MS = 340;
++        public const uint UNMINIMIZE_DURATION_MS = 320;
++
++        private const uint MESH_X_TILES = 12;
++        private const uint MESH_Y_TILES = 48;
++
++        private float target_x;
++        private float target_y;
++        private float icon_width;
++        private float box_x_off;
++        private float box_y_off;
++
++        private double _progress = 0.0;
++        public double progress {
++            get {
++                return _progress;
++            }
++            set {
++                var clamped = value.clamp (0.0, 1.0);
++                if (Math.fabs (_progress - clamped) > 1e-6) {
++                    _progress = clamped;
++                    frame_params_valid = false;
++                    invalidate ();
++                }
++            }
++        }
++
++        // Per-frame cached deformation parameters (recomputed once at vertex (0,0))
++        private bool frame_params_valid = false;
++        private float cached_local_tx = 0.0f;
++        private float cached_local_ty = 0.0f;
++        private float cached_cur_top = 0.0f;
++        private float cached_cur_bot = 0.0f;
++        private float cached_span = 1.0f;
++        private float cached_pinch = 0.0f;
++        private float cached_half_icon = 24.0f;
++        private float cached_fade_alpha = 1.0f;
++        private bool cached_toward_top = false;
++
++        private Clutter.Timeline? active_timeline = null;
++
++        public GenieEffect (
++            float target_x,
++            float target_y,
++            float icon_width,
++            float box_x_off = 0.0f,
++            float box_y_off = 0.0f,
++            double initial_progress = 0.0
++        ) {
++            Object ();
++            this.target_x = target_x;
++            this.target_y = target_y;
++            this.icon_width = Math.fmaxf (icon_width, 24.0f);
++            this.box_x_off = box_x_off;
++            this.box_y_off = box_y_off;
++            this._progress = initial_progress.clamp (0.0, 1.0);
++            this.frame_params_valid = false;
++            set_n_tiles (MESH_X_TILES, MESH_Y_TILES);
++        }
++
++        public void cancel () {
++            if (active_timeline != null) {
++                var tl = active_timeline;
++                active_timeline = null;
++                tl.stop ();
++            }
++        }
++
++        public async bool run_animation (double from_progress, double to_progress, uint duration_ms) {
++            cancel ();
++
++            progress = from_progress;
++
++            Clutter.Actor? watched_actor = get_actor ();
++            if (!Meta.Prefs.get_gnome_animations () || duration_ms == 0 || watched_actor == null) {
++                progress = to_progress;
++                return true;
++            }
++
++            var timeline = new Clutter.Timeline.for_actor (watched_actor, duration_ms) {
++                progress_mode = Clutter.AnimationMode.LINEAR
++            };
++            active_timeline = timeline;
++
++            bool is_finished = false;
++
++            ulong new_frame_id = timeline.new_frame.connect ((msecs) => {
++                double t = timeline.get_progress ();
++                progress = from_progress + (to_progress - from_progress) * t;
++            });
++
++            ulong stopped_id = timeline.stopped.connect ((_is_finished) => {
++                is_finished = _is_finished;
++                if (is_finished) {
++                    progress = to_progress;
++                }
++                if (active_timeline == timeline) {
++                    active_timeline = null;
++                }
++                run_animation.callback ();
++            });
++
++            ulong destroy_id = 0;
++            destroy_id = watched_actor.destroy.connect (() => {
++                destroy_id = 0;
++                cancel ();
++            });
++
++            timeline.start ();
++
++            yield;
++
++            if (new_frame_id != 0) {
++                timeline.disconnect (new_frame_id);
++            }
++            if (stopped_id != 0) {
++                timeline.disconnect (stopped_id);
++            }
++            if (destroy_id != 0 && GLib.SignalHandler.is_connected (watched_actor, destroy_id)) {
++                watched_actor.disconnect (destroy_id);
++            }
++            if (active_timeline == timeline) {
++                active_timeline = null;
++            }
++
++            return is_finished;
++        }
++
++        public override void set_actor (Clutter.Actor? new_actor) {
++            if (new_actor == null) {
++                cancel ();
++            }
++            frame_params_valid = false;
++            base.set_actor (new_actor);
++        }
++
++        public override bool modify_paint_volume (Clutter.PaintVolume volume) {
++            unowned var cur_actor = get_actor ();
++            if (cur_actor == null) {
++                return true;
++            }
++
++            float stage_ax = 0.0f;
++            float stage_ay = 0.0f;
++            cur_actor.get_transformed_position (out stage_ax, out stage_ay);
++
++            float local_tx = target_x - stage_ax;
++            float local_ty = target_y - stage_ay;
++            float pad = Math.fmaxf (icon_width, 64.0f);
++
++            Clutter.ActorBox target_box = {
++                local_tx - pad,
++                local_ty - pad,
++                local_tx + pad,
++                local_ty + pad
++            };
++            volume.union_box (target_box);
++            return true;
++        }
++
++        private static inline float clampf (float v, float lo, float hi) {
++            return v < lo ? lo : (v > hi ? hi : v);
++        }
++
++        private static inline float lerpf (float a, float b, float t) {
++            return a + (b - a) * t;
++        }
++
++        private static inline float ease_out_quad (float t) {
++            float inv = 1.0f - t;
++            return 1.0f - inv * inv;
++        }
++
++        private static inline float ease_out_cubic (float t) {
++            float inv = 1.0f - t;
++            return 1.0f - inv * inv * inv;
++        }
++
++        private static inline float ease_in_out_cubic (float t) {
++            if (t < 0.5f) {
++                return 4.0f * t * t * t;
++            }
++            float f = -2.0f * t + 2.0f;
++            return 1.0f - (f * f * f) * 0.5f;
++        }
++
++        private void update_frame_params (Clutter.Actor cur_actor, float width, float height) {
++            float stage_ax = 0.0f;
++            float stage_ay = 0.0f;
++            cur_actor.get_transformed_position (out stage_ax, out stage_ay);
++
++            // ClutterOffscreenEffect draws the deformed mesh in offscreen texture space
++            // scaled back to actor-local logical coords by (1 / resource_scale) + (x_off, y_off).
++            float rscale = Math.fmaxf (cur_actor.get_resource_scale (), 1.0f);
++
++            cached_local_tx = (target_x - stage_ax - box_x_off) * rscale;
++            cached_local_ty = (target_y - stage_ay - box_y_off) * rscale;
++
++            float p = (float) _progress;
++            cached_toward_top = (cached_local_ty < 0.0f);
++
++            // Two-phase macOS Genie timing:
++            //   - Leading edge (bottom for bottom dock) dives to the Dock icon quickly (0.00..0.42)
++            //   - Trailing edge (top for bottom dock) holds briefly while the S-curve funnel pinches,
++            //     then glides smoothly down into the icon (0.18..1.00)
++            float p_lead = ease_out_quad (clampf (p / 0.42f, 0.0f, 1.0f));
++            float p_trail = ease_in_out_cubic (clampf ((p - 0.18f) / 0.82f, 0.0f, 1.0f));
++
++            if (!cached_toward_top) {
++                cached_cur_top = lerpf (0.0f, cached_local_ty, p_trail);
++                cached_cur_bot = lerpf (height, cached_local_ty, p_lead);
++                cached_span = Math.fmaxf (cached_local_ty, height * 0.25f);
++            } else {
++                cached_cur_top = lerpf (0.0f, cached_local_ty, p_lead);
++                cached_cur_bot = lerpf (height, cached_local_ty, p_trail);
++                cached_span = Math.fmaxf (height - cached_local_ty, height * 0.25f);
++            }
++
++            // Pinch-in ramp: 0 distortion at p=0, full hourglass funnel by p=0.52
++            cached_pinch = ease_out_cubic (clampf (p / 0.52f, 0.0f, 1.0f));
++
++            // Gently taper icon entry width during the final 25% as the tail slips inside
++            float scaled_icon_w = icon_width * rscale;
++            float neck_factor = 0.5f;
++            if (p > 0.75f) {
++                float nt = clampf ((p - 0.75f) / 0.25f, 0.0f, 1.0f);
++                neck_factor = lerpf (0.5f, 0.20f, nt * nt);
++            }
++            cached_half_icon = scaled_icon_w * neck_factor;
++
++            // Keep window 100% solid through the funnel, fade only in the final 15%
++            if (p > 0.85f) {
++                float ft = clampf ((p - 0.85f) / 0.15f, 0.0f, 1.0f);
++                cached_fade_alpha = clampf (1.0f - ft * ft, 0.0f, 1.0f);
++            } else {
++                cached_fade_alpha = 1.0f;
++            }
++
++            frame_params_valid = true;
++        }
++
++#if HAS_MUTTER47
++        public override void deform_vertex (float width, float height, Clutter.TextureVertex vertex) {
++#else
++        public override void deform_vertex (float width, float height, Cogl.TextureVertex vertex) {
++#endif
++            unowned var cur_actor = get_actor ();
++            if (cur_actor == null || width <= 1.0f || height <= 1.0f || _progress <= 1e-5) {
++                return;
++            }
++
++            if ((vertex.tx == 0.0f && vertex.ty == 0.0f) || !frame_params_valid) {
++                update_frame_params (cur_actor, width, height);
++            }
++
++            float u = vertex.tx;
++            float v = vertex.ty;
++
++            float y = lerpf (cached_cur_top, cached_cur_bot, v);
++            float s = !cached_toward_top
++                ? clampf (y / cached_span, 0.0f, 1.0f)
++                : clampf ((height - y) / cached_span, 0.0f, 1.0f);
++
++            // Smooth cosine S-curve (authentic macOS Genie bottleneck)
++            float bend = 0.5f - 0.5f * Math.cosf ((float) Math.PI * s);
++            float k = bend * cached_pinch;
++
++            float left_x = lerpf (0.0f, cached_local_tx - cached_half_icon, k);
++            float right_x = lerpf (width, cached_local_tx + cached_half_icon, k);
++
++            vertex.x = lerpf (left_x, right_x, u);
++            vertex.y = y;
++
++            if (cached_fade_alpha < 0.999f) {
++                float a = vertex.color.get_alpha () * cached_fade_alpha;
++                vertex.color.init_from_4f (a, a, a, a);
++            }
++        }
++    }
++}
+diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
+index c94b9737..b1971bc5 100644
+--- a/src/Misc/DesktopIntegration.vala
++++ b/src/Misc/DesktopIntegration.vala
+@@ -313,6 +313,17 @@ public class Gala.DesktopIntegration : GLib.Object {
+         window.@delete (wm.get_display ().get_current_time ());
+     }
+ 
++    public void minimize_window (uint64 uid, int target_x, int target_y) throws GLib.DBusError, GLib.IOError {
++        var window = find_window_by_uid (uid);
++        if (target_x >= 0 && target_y >= 0) {
++            wm.set_genie_target (window, (float) target_x, (float) target_y);
++        }
++
++        if (!window.minimized) {
++            window.minimize ();
++        }
++    }
++
+     public void set_dock_popover_blur (
+         bool active,
+         uint left,
+diff --git a/src/WindowManager.vala b/src/WindowManager.vala
+index 67438fa6..e28319c0 100644
+--- a/src/WindowManager.vala
++++ b/src/WindowManager.vala
+@@ -110,6 +110,8 @@ namespace Gala {
+         private Gee.HashSet<Meta.WindowActor> emerging = new Gee.HashSet<Meta.WindowActor> ();
+         private GLib.HashTable<Meta.Window, Graphene.Point?> emerge_origins =
+             new GLib.HashTable<Meta.Window, Graphene.Point?> (direct_hash, direct_equal);
++        private GLib.HashTable<Meta.Window, Graphene.Point?> genie_targets =
++            new GLib.HashTable<Meta.Window, Graphene.Point?> (direct_hash, direct_equal);
+         private const int64 PENDING_EMERGE_TTL_US = 5 * 1000 * 1000;
+         private string? pending_emerge_app_id = null;
+         private Graphene.Point pending_emerge_point = {};
+@@ -1012,50 +1014,153 @@ namespace Gala {
+             changing_size.remove (actor);
+         }
+ 
++        public void set_genie_target (Meta.Window window, float target_x, float target_y) {
++            genie_targets[window] = Graphene.Point () {
++                x = target_x,
++                y = target_y
++            };
++        }
++
++        private void resolve_genie_target (
++            Meta.Window window,
++            out float target_x,
++            out float target_y,
++            out float icon_w
++        ) {
++            if (genie_targets.contains (window)) {
++                var stored = genie_targets[window];
++                if (stored != null) {
++                    target_x = stored.x;
++                    target_y = stored.y;
++                    icon_w = 48.0f;
++                    return;
++                }
++            }
++
++            Mtk.Rectangle icon = {};
++            if (window.get_icon_geometry (out icon) && icon.width > 0 && icon.height > 0) {
++                var ui_scale = get_display ().get_monitor_scale (get_display ().get_monitor_index_for_rect (icon));
++                icon.x = Utils.scale_to_int (icon.x, ui_scale);
++                icon.y = Utils.scale_to_int (icon.y, ui_scale);
++                icon.width = Utils.scale_to_int (icon.width, ui_scale);
++                icon.height = Utils.scale_to_int (icon.height, ui_scale);
++
++                target_x = (float) icon.x + (float) icon.width * 0.5f;
++                target_y = (float) icon.y + (float) icon.height * 0.5f;
++                icon_w = Math.fmaxf ((float) icon.width, 32.0f);
++                return;
++            }
++
++            unowned var display = get_display ();
++            var monitor_index = window.get_monitor ();
++            if (monitor_index < 0) {
++                monitor_index = display.get_primary_monitor ();
++            }
++            var mon_geom = display.get_monitor_geometry (monitor_index);
++            target_x = (float) mon_geom.x + (float) mon_geom.width * 0.5f;
++            target_y = (float) mon_geom.y + (float) mon_geom.height - 28.0f;
++            icon_w = 48.0f;
++        }
++
++        private static void capture_pre_genie_offset (
++            Meta.WindowActor actor,
++            out float box_x_off,
++            out float box_y_off
++        ) {
++            box_x_off = 0.0f;
++            box_y_off = 0.0f;
++
++            unowned var pv = actor.get_paint_volume ();
++            if (pv != null && pv.get_width () > 1.0f && pv.get_height () > 1.0f) {
++                var orig = pv.get_origin ();
++                box_x_off = orig.x;
++                box_y_off = orig.y;
++            }
++        }
++
++        private static void cleanup_genie_effect (Meta.WindowActor actor) {
++            var effect = actor.get_effect (GenieEffect.EFFECT_NAME) as GenieEffect;
++            if (effect != null) {
++                effect.cancel ();
++                if (effect.get_actor () == actor) {
++                    actor.remove_effect (effect);
++                }
++            }
++        }
++
++        private static void attach_genie_effect_outermost (Meta.WindowActor actor, GenieEffect genie_effect) {
++            // Place GenieEffect first in the effect chain so it wraps any existing offscreen
++            // effects (such as gala-rounded-corners) instead of being clipped by their FBO bounds.
++            var existing = new Gee.ArrayList<Clutter.Effect> ();
++            foreach (unowned Clutter.Effect fx in actor.get_effects ()) {
++                if (fx != genie_effect && fx.name != GenieEffect.EFFECT_NAME) {
++                    existing.add (fx);
++                }
++            }
++
++            foreach (var fx in existing) {
++                actor.remove_effect (fx);
++            }
++
++            actor.add_effect_with_name (GenieEffect.EFFECT_NAME, genie_effect);
++
++            foreach (var fx in existing) {
++                if (fx.name != null && fx.name != "") {
++                    actor.add_effect_with_name (fx.name, fx);
++                } else {
++                    actor.add_effect (fx);
++                }
++            }
++        }
++
+         public override void minimize (Meta.WindowActor actor) {
+             animate_minimize.begin (actor);
+         }
+ 
+         private async void animate_minimize (Meta.WindowActor actor) {
+-            emerge_origins.remove (actor.meta_window);
++            unowned var window = actor.meta_window;
++            emerge_origins.remove (window);
+ 
+-            if (actor.get_meta_window ().window_type != NORMAL) {
++            if (window.window_type != NORMAL || !Meta.Prefs.get_gnome_animations ()) {
++                cleanup_genie_effect (actor);
+                 minimize_completed (actor);
+                 return;
+             }
+ 
++            double start_progress = 0.0;
++            var existing_genie = actor.get_effect (GenieEffect.EFFECT_NAME) as GenieEffect;
++            if (existing_genie != null && existing_genie.progress > 0.01 && existing_genie.progress < 0.99) {
++                start_progress = existing_genie.progress;
++            }
++
+             kill_window_effects (actor);
+             minimizing.add (actor);
+ 
+-            var builder = new TransitionBuilder (actor, AnimationDuration.HIDE, EASE_IN_EXPO);
+-
+-            Mtk.Rectangle icon = {};
+-            if (actor.get_meta_window ().get_icon_geometry (out icon)) {
+-                // Fix icon position and size according to ui scaling factor.
+-                var ui_scale = get_display ().get_monitor_scale (get_display ().get_monitor_index_for_rect (icon));
+-                icon.x = Utils.scale_to_int (icon.x, ui_scale);
+-                icon.y = Utils.scale_to_int (icon.y, ui_scale);
+-                icon.width = Utils.scale_to_int (icon.width, ui_scale);
+-                icon.height = Utils.scale_to_int (icon.height, ui_scale);
++            float target_x, target_y, icon_w;
++            resolve_genie_target (window, out target_x, out target_y, out icon_w);
+ 
+-                actor.set_pivot_point (
+-                    (actor.x - icon.x) / (icon.width - actor.width),
+-                    (actor.y - icon.y) / (icon.height - actor.height)
+-                );
++            float box_x_off, box_y_off;
++            capture_pre_genie_offset (actor, out box_x_off, out box_y_off);
+ 
+-                builder.add_property ("scale-x", (double) (icon.width / actor.width));
+-                builder.add_property ("scale-y", (double) (icon.height / actor.height));
+-            } else {
+-                actor.set_pivot_point (0.5f, 1.0f);
++            actor.opacity = 255U;
++            actor.set_scale (1.0, 1.0);
++            actor.translation_x = 0.0f;
++            actor.translation_y = 0.0f;
++            actor.set_pivot_point (0.0f, 0.0f);
+ 
+-                builder.add_property ("scale-x", 0.0);
+-                builder.add_property ("scale-y", 0.0);
++            var duration = (uint) Math.round ((double) GenieEffect.MINIMIZE_DURATION_MS * (1.0 - start_progress));
++            if (duration < 60) {
++                duration = 60;
+             }
+ 
+-            builder.add_property ("opacity", 0u);
++            var genie = new GenieEffect (target_x, target_y, icon_w, box_x_off, box_y_off, start_progress);
++            attach_genie_effect_outermost (actor, genie);
+ 
+-            yield builder.run ();
++            yield genie.run_animation (start_progress, 1.0, duration);
+ 
++            if (genie.get_actor () == actor) {
++                actor.remove_effect (genie);
++            }
+             actor.set_pivot_point (0.0f, 0.0f);
+             minimizing.remove (actor);
+             minimize_completed (actor);
+@@ -1230,6 +1335,7 @@ namespace Gala {
+             }
+ 
+             if (emerge_origin != null) {
++                cleanup_genie_effect (actor);
+                 unminimizing.add (actor);
+                 yield animate_emerge (actor, emerge_origin);
+                 unminimizing.remove (actor);
+@@ -1237,24 +1343,52 @@ namespace Gala {
+                 return;
+             }
+ 
+-            if (window.window_type != NORMAL) {
++            if (window.window_type != NORMAL || !Meta.Prefs.get_gnome_animations ()) {
++                cleanup_genie_effect (actor);
++                actor.opacity = 255U;
++                actor.set_scale (1.0, 1.0);
++                actor.set_pivot_point (0.0f, 0.0f);
+                 unminimize_completed (actor);
+                 return;
+             }
+ 
+-            actor.remove_all_transitions ();
++            double start_progress = 1.0;
++            var existing_genie = actor.get_effect (GenieEffect.EFFECT_NAME) as GenieEffect;
++            if (existing_genie != null && existing_genie.progress > 0.01 && existing_genie.progress < 0.99) {
++                start_progress = existing_genie.progress;
++            }
+ 
++            kill_window_effects (actor);
+             unminimizing.add (actor);
+ 
+-            actor.set_pivot_point (0.5f, 1.0f);
++            float target_x, target_y, icon_w;
++            resolve_genie_target (window, out target_x, out target_y, out icon_w);
+ 
+-            var builder = new TransitionBuilder (actor, AnimationDuration.HIDE, EASE_OUT_EXPO);
+-            builder.add_property_with_from ("scale-x", 0.01, 1.0);
+-            builder.add_property_with_from ("scale-y", 0.1, 1.0);
+-            builder.add_property_with_from ("opacity", 0U, 255U);
++            float box_x_off, box_y_off;
++            capture_pre_genie_offset (actor, out box_x_off, out box_y_off);
+ 
+-            yield builder.run ();
++            actor.opacity = 255U;
++            actor.set_scale (1.0, 1.0);
++            actor.translation_x = 0.0f;
++            actor.translation_y = 0.0f;
++            actor.set_pivot_point (0.0f, 0.0f);
+ 
++            var duration = (uint) Math.round ((double) GenieEffect.UNMINIMIZE_DURATION_MS * start_progress);
++            if (duration < 60) {
++                duration = 60;
++            }
++
++            var genie = new GenieEffect (target_x, target_y, icon_w, box_x_off, box_y_off, start_progress);
++            attach_genie_effect_outermost (actor, genie);
++
++            yield genie.run_animation (start_progress, 0.0, duration);
++
++            if (genie.get_actor () == actor) {
++                actor.remove_effect (genie);
++            }
++            actor.opacity = 255U;
++            actor.set_scale (1.0, 1.0);
++            actor.set_pivot_point (0.0f, 0.0f);
+             unminimizing.remove (actor);
+             unminimize_completed (actor);
+         }
+@@ -1359,6 +1493,8 @@ namespace Gala {
+ 
+         public override void destroy (Meta.WindowActor actor) {
+             emerge_origins.remove (actor.meta_window);
++            genie_targets.remove (actor.meta_window);
++            cleanup_genie_effect (actor);
+             actor.remove_all_transitions ();
+ 
+             animate_destroy.begin (actor);
+@@ -1432,6 +1568,7 @@ namespace Gala {
+                 return;
+             }
+ 
++            cleanup_genie_effect (actor);
+             actor.remove_all_transitions ();
+             actor.opacity = 255U;
+             actor.set_scale (1.0, 1.0);
+@@ -1444,6 +1581,8 @@ namespace Gala {
+         }
+ 
+         public override void kill_window_effects (Meta.WindowActor actor) {
++            cleanup_genie_effect (actor);
++
+             if (pending_size_change.unset (actor)) {
+                 size_change_completed (actor);
+             }
+diff --git a/src/meson.build b/src/meson.build
+index 5f6bf410..2e9d9bd5 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -23,6 +23,7 @@ gala_bin_sources = files(
+     'Dialogs/AccessDialog.vala',
+     'Dialogs/CloseDialog.vala',
+     'Dialogs/InhibitShortcutsDialog.vala',
++    'Effects/GenieEffect.vala',
+     'HotCorners/Barrier.vala',
+     'HotCorners/HotCorner.vala',
+     'HotCorners/HotCornerManager.vala',
