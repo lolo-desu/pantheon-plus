@@ -30,9 +30,9 @@ Usage: $(basename "$0") [OPTIONS]
 Component flags (combine freely, or use --all):
   --all          Install everything (theme, apps, input, plugins, patches, settings)
   --theme        Install icons (elementary-pantheon-milo), GTK3/GTK4 CSS, and fontconfig
-  --apps         Install pantheon-plus GUI, pantheon-clip (daemon + UI + systemd unit), pantheon-snip, pantheon-pin, satty config
+  --apps         Install pantheon-plus GUI, pantheon-launcher (daemon + trigger + systemd unit), pantheon-clip (daemon + UI + systemd unit), pantheon-snip, pantheon-pin, satty config
   --input        Install Fcitx5 configs, elementary-pantheon light/dark themes, and build ibusxwaylandscale addon
-  --plugins      Build & install gala-rounded-corners, gala-kimpanel, gala-snip, wingpanel-tray, wingpanel-datetime-zh
+  --plugins      Build & install gala-rounded-corners, gala-kimpanel, gala-snip, gala-pop-shell, wingpanel-tray, wingpanel-datetime-zh
   --patches      Build & install patched Gala, Dock, Wingpanel, libwingpanel-interface, notifications, and portal-no-flash
   --settings     Apply Pantheon 8 gsettings (fonts, icon theme, Super overview, shortcuts, 5m idle-delay)
 
@@ -100,7 +100,7 @@ install_deps() {
         local deb_pkgs=(
             git meson ninja-build valac build-essential pkg-config patch
             libgtk-4-dev libgranite-7-dev libwingpanel-dev libgala-dev
-            libgee-0.8-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev
+            libgee-0.8-dev libjson-glib-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev
             libfcitx5core-dev libfcitx5utils-dev libxcb1-dev libxcb-randr0-dev
             libwayland-dev wayland-protocols
             python3 python3-gi python3-cairo python3-pil python3-xlib
@@ -110,6 +110,7 @@ install_deps() {
         )
         echo "  Core packages: ${deb_pkgs[*]}"
         echo "  Optional (install if in your repo): satty fonts-ibm-plex fonts-noto-cjk fonts-noto-color-emoji"
+        echo "  Pop!_OS Launcher backend: pop-launcher (not in standard Debian repos — build from https://github.com/pop-os/launcher with cargo/just or install from Pop!_OS APT repo)"
         run sudo apt-get update
         run sudo apt-get install -y "${deb_pkgs[@]}"
         if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -120,13 +121,15 @@ install_deps() {
     elif [[ "$DISTRO_FAMILY" == "arch" ]]; then
         local arch_pkgs=(
             git meson ninja vala base-devel pkgconf patch
-            gtk4 granite7 wingpanel gala libgee cairo pango gdk-pixbuf2
+            gtk4 granite7 wingpanel gala libgee json-glib cairo pango gdk-pixbuf2
+            pop-launcher
             fcitx5 fcitx5-rime libxcb wayland wayland-protocols
             python python-gobject python-cairo python-pillow python-xlib
             wl-clipboard xclip libnotify satty
             ttf-ibm-plex ttf-ibm-plex-sans-sc ttf-ibmplex-mono-nerd noto-fonts-cjk noto-fonts-emoji
         )
         echo "  Packages: ${arch_pkgs[*]}"
+        echo "  Pop!_OS Launcher backend: pop-launcher (installed via pacman -S pop-launcher)"
         run sudo pacman -S --needed "${arch_pkgs[@]}"
     else
         echo "Warning: unsupported distro family '${DISTRO_FAMILY}'. Install build & runtime deps manually." >&2
@@ -171,8 +174,32 @@ install_theme() {
     fi
 }
 
+build_meson_target() {
+    local section="$1"
+    local name="$2"
+    local src_dir="$3"
+    local prefix="$4"
+    local libdir="$5"
+    echo "==> [${section}] Building & installing ${name} (prefix=${prefix}, libdir=${libdir})..."
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[dry-run] meson setup /tmp/pantheon-plus-${name}-build ${src_dir} --prefix=${prefix} --libdir=${libdir} --buildtype=release"
+        echo "[dry-run] ninja -C /tmp/pantheon-plus-${name}-build && sudo ninja -C /tmp/pantheon-plus-${name}-build install"
+        return 0
+    fi
+    local bdir
+    bdir="$(mktemp -d -t "pantheon-plus-${name}.XXXXXX")"
+    trap 'rm -rf "$bdir"' RETURN
+    meson setup "$bdir" "$src_dir" --prefix="$prefix" --libdir="$libdir" --buildtype=release
+    ninja -C "$bdir"
+    sudo ninja -C "$bdir" install
+}
+
+build_meson_plugin() {
+    build_meson_target "plugins" "$@"
+}
+
 install_apps() {
-    echo "==> [apps] Installing pantheon-plus GUI, pantheon-clip, pantheon-snip, pantheon-pin, and Satty config..."
+    echo "==> [apps] Installing pantheon-plus GUI, pantheon-launcher, pantheon-clip, pantheon-snip, pantheon-pin, and Satty config..."
     run mkdir -p "$BIN_DIR" "$SYSTEMD_USER_DIR" "${XDG_CONFIG_HOME}/satty" "${XDG_DATA_HOME}/applications" "${XDG_DATA_HOME}/icons/hicolor/scalable/apps"
     run install -m 755 "${REPO_ROOT}/apps/pantheon-plus-gui/pantheon-plus" "${BIN_DIR}/pantheon-plus"
     run install -m 755 "${REPO_ROOT}/apps/pantheon-plus-gui/pantheon-caffeine" "${BIN_DIR}/pantheon-caffeine"
@@ -185,6 +212,26 @@ install_apps() {
     run install -m 644 "${REPO_ROOT}/apps/pantheon-clip/pantheon-clip.service" "${SYSTEMD_USER_DIR}/pantheon-clip.service"
     run install -m 644 "${REPO_ROOT}/apps/pantheon-snip/satty/config.toml" "${XDG_CONFIG_HOME}/satty/config.toml"
 
+    # Build & install Pop!_OS-style Pantheon Launcher (/usr/local/bin/pantheon-launcher & pantheon-launcher-trigger)
+    if [[ ! -x "$(command -v pop-launcher 2>/dev/null || true)" ]]; then
+        echo "Warning: 'pop-launcher' backend not found in PATH. Install via 'sudo pacman -S pop-launcher' (Arch/CachyOS) or build from https://github.com/pop-os/launcher (Debian/Ubuntu)." >&2
+    fi
+    build_meson_target "apps" "pantheon-launcher" "${REPO_ROOT}/apps/pantheon-launcher" "/usr/local" "lib"
+    local launcher_unit_src=""
+    for cand in \
+        "${REPO_ROOT}/apps/pantheon-launcher/pantheon-launcher.service" \
+        "${REPO_ROOT}/apps/pantheon-launcher/data/pantheon-launcher.service"; do
+        if [[ -f "$cand" ]]; then
+            launcher_unit_src="$cand"
+            break
+        fi
+    done
+    if [[ -n "$launcher_unit_src" ]]; then
+        run install -m 644 "$launcher_unit_src" "${SYSTEMD_USER_DIR}/pantheon-launcher.service"
+    elif [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[dry-run] install -m 644 ${REPO_ROOT}/apps/pantheon-launcher/data/pantheon-launcher.service ${SYSTEMD_USER_DIR}/pantheon-launcher.service"
+    fi
+
     if command -v update-desktop-database >/dev/null 2>&1; then
         run update-desktop-database "${XDG_DATA_HOME}/applications" || true
     fi
@@ -193,6 +240,8 @@ install_apps() {
         run systemctl --user daemon-reload
         run systemctl --user enable --now pantheon-clip.service
         run systemctl --user restart pantheon-clip.service
+        run systemctl --user enable --now pantheon-launcher.service
+        run systemctl --user restart pantheon-launcher.service
     fi
 }
 
@@ -208,31 +257,13 @@ install_input() {
     run "${REPO_ROOT}/input/fcitx5-xwayland-scale/build-fcitx5-xwayland-scale.sh"
 }
 
-build_meson_plugin() {
-    local name="$1"
-    local src_dir="$2"
-    local prefix="$3"
-    local libdir="$4"
-    echo "==> [plugins] Building & installing ${name} (prefix=${prefix}, libdir=${libdir})..."
-    if [[ "$DRY_RUN" -eq 1 ]]; then
-        echo "[dry-run] meson setup /tmp/pantheon-plus-${name}-build ${src_dir} --prefix=${prefix} --libdir=${libdir} --buildtype=release"
-        echo "[dry-run] ninja -C /tmp/pantheon-plus-${name}-build && sudo ninja -C /tmp/pantheon-plus-${name}-build install"
-        return 0
-    fi
-    local bdir
-    bdir="$(mktemp -d -t "pantheon-plus-${name}.XXXXXX")"
-    trap 'rm -rf "$bdir"' RETURN
-    meson setup "$bdir" "$src_dir" --prefix="$prefix" --libdir="$libdir" --buildtype=release
-    ninja -C "$bdir"
-    sudo ninja -C "$bdir" install
-}
-
 install_plugins() {
     echo "==> [plugins] Building & installing Gala and Wingpanel native plugins..."
     # Gala plugins install to /usr/local/lib/gala/plugins (loaded ahead of system plugins by patched Gala)
     build_meson_plugin "gala-rounded-corners" "${REPO_ROOT}/plugins/gala-rounded-corners" "/usr/local" "lib"
     build_meson_plugin "gala-kimpanel" "${REPO_ROOT}/plugins/gala-kimpanel" "/usr/local" "lib"
     build_meson_plugin "gala-snip" "${REPO_ROOT}/plugins/gala-snip" "/usr/local" "lib"
+    build_meson_plugin "gala-pop-shell" "${REPO_ROOT}/plugins/gala-pop-shell" "/usr/local" "lib"
     # Wingpanel tray installs dynamically to pkg-config indicatorsdir
     build_meson_plugin "wingpanel-tray" "${REPO_ROOT}/plugins/wingpanel-tray" "/usr" "${MESON_LIBDIR}"
     # Natural Simplified Chinese datetime indicator (pacman hook on Arch, dpkg-divert on Debian)

@@ -108,10 +108,10 @@ if has_key org.gnome.settings-daemon.plugins.media-keys home-static; then
     gsettings set org.gnome.settings-daemon.plugins.media-keys home-static "[]"
 fi
 
-# 4. Super+Space -> Applications Menu
+# 4. Applications Menu -> Alt+F2 (Super+Space freed for Pop!_OS-style pantheon-launcher)
 gsettings set org.gnome.desktop.wm.keybindings panel-main-menu "[]"
 if has_schema io.elementary.desktop.wm.keybindings; then
-    gsettings set io.elementary.desktop.wm.keybindings panel-main-menu "['<Super>space', '<Alt>F2']"
+    gsettings set io.elementary.desktop.wm.keybindings panel-main-menu "['<Alt>F2']"
 fi
 if has_schema io.elementary.desktop.wm.behavior; then
     gsettings set io.elementary.desktop.wm.behavior panel-main-menu-action \
@@ -153,13 +153,14 @@ if has_schema io.elementary.desktop.wm.keybindings; then
     gsettings set io.elementary.desktop.wm.keybindings switch-to-workspace-last "['<Super>grave', '<Super>End', '<Super>0']"
 fi
 
-echo "==> Applying custom Super shortcuts (T / Return / V / Shift+S)..."
+echo "==> Applying custom Super shortcuts (Space / T / Return / V / Shift+S)..."
 CUSTOM_BASE="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings"
 gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "[
   '${CUSTOM_BASE}/custom0/',
   '${CUSTOM_BASE}/custom1/',
   '${CUSTOM_BASE}/custom2/',
-  '${CUSTOM_BASE}/custom3/'
+  '${CUSTOM_BASE}/custom3/',
+  '${CUSTOM_BASE}/custom4/'
 ]"
 
 set_custom() {
@@ -183,6 +184,8 @@ else
     SNIP_CMD="${HOME}/.local/bin/pantheon-snip"
 fi
 set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' "$SNIP_CMD"
+# 9. Super+Space -> Pop!_OS-style Pantheon Launcher
+set_custom 4 'Pantheon Launcher (Super+Space)' '<Super>space' '/usr/local/bin/pantheon-launcher-trigger'
 
 # Pantheon 8's active shortcut daemon uses io.elementary.settings-daemon.applications.
 # NOTE: pantheon-settings-daemon 8.5.0 has an upstream OOB bug where it indexes the
@@ -190,7 +193,8 @@ set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' "$SNIP_CMD"
 # MUST contain strictly ONE accelerator in its `as` list or settings-daemon segfaults.
 if has_key io.elementary.settings-daemon.applications application-shortcuts; then
     gsettings set io.elementary.settings-daemon.applications application-shortcuts "[
-      (1, 'io.elementary.terminal', @a{sv} {}, ['<Super>t']),
+      (1, '/usr/local/bin/pantheon-launcher-trigger', @a{sv} {}, ['<Super>space']),
+      (1, 'io.elementary.terminal', {}, ['<Super>t']),
       (1, 'io.elementary.terminal', {}, ['<Super>Return']),
       (1, '${HOME}/.local/bin/pantheon-clip-ui', {}, ['<Super>v']),
       (1, '${SNIP_CMD}', {}, ['<Super><Shift>s']),

@@ -3,10 +3,10 @@
 
 Provides live status monitoring and safe, non-destructive configuration for all
 Pantheon Plus desktop enhancements:
-  - Gala plugins (gala-rounded-corners, gala-kimpanel, libwingpanel-interface)
+  - Gala plugins (gala-rounded-corners, gala-kimpanel, gala-snip, gala-pop-shell, libwingpanel-interface)
   - Wingpanel indicators (libtray, libdatetime) & GTK4 panel CSS rules
   - Dock & system tray integration (~/.config/pantheon-plus/settings.conf)
-  - Input method (Fcitx5 quickphrase) & productivity tools (pantheon-clip/snip)
+  - Input method (Fcitx5 quickphrase) & productivity tools (pantheon-launcher/clip/snip)
   - Appearance (elementary-pantheon-milo icons, IBM Plex Sans SC fonts) & power
 """
 
@@ -18,6 +18,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -93,6 +94,20 @@ CAFFEINE_MODE_OPTIONS: list[tuple[str, str]] = [
 CLOCK_FORMAT_OPTIONS: list[tuple[str, str]] = [
     ("12h", "12 小时制（凌晨 / 下午）"),
     ("24h", "24 小时制"),
+]
+
+LAUNCHER_TRIGGER_BIN = "/usr/local/bin/pantheon-launcher-trigger"
+LAUNCHER_DAEMON_BIN = "/usr/local/bin/pantheon-launcher"
+LAUNCHER_SERVICE_NAME = "pantheon-launcher.service"
+LAUNCHER_DBUS_NAME = "org.pantheon.Launcher"
+LAUNCHER_DBUS_PATH = "/org/pantheon/Launcher"
+LAUNCHER_DBUS_IFACE = "org.pantheon.Launcher"
+
+LAUNCHER_SHORTCUT_OPTIONS: list[tuple[str, str]] = [
+    ("<Super>space", "Super + Space（默认）"),
+    ("<Super>slash", "Super + /（Pop!_OS 经典）"),
+    ("<Alt>space", "Alt + Space（Spotlight 风格）"),
+    ("<Super>r", "Super + R"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -630,6 +645,167 @@ def get_clip_history_stats() -> tuple[int, int]:
         return (len(items), pinned)
     except Exception:
         return (0, 0)
+
+
+def get_pop_launcher_installed() -> bool:
+    return bool(
+        shutil.which("pop-launcher")
+        or os.access("/usr/bin/pop-launcher", os.X_OK)
+        or os.access("/usr/local/bin/pop-launcher", os.X_OK)
+    )
+
+
+def get_launcher_service_installed() -> bool:
+    unit_candidates = (
+        XDG_CONFIG_HOME / "systemd" / "user" / LAUNCHER_SERVICE_NAME,
+        Path("/usr/local/lib/systemd/user") / LAUNCHER_SERVICE_NAME,
+        Path("/usr/lib/systemd/user") / LAUNCHER_SERVICE_NAME,
+    )
+    return any(p.is_file() for p in unit_candidates) or os.path.isfile(LAUNCHER_DAEMON_BIN)
+
+
+def get_launcher_service_active() -> bool:
+    try:
+        proc = subprocess.run(
+            ["systemctl", "--user", "is-active", LAUNCHER_SERVICE_NAME],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+        )
+        return proc.stdout.strip() == "active"
+    except Exception:
+        return False
+
+
+def set_launcher_service_enabled(enabled: bool) -> bool:
+    action = "enable" if enabled else "disable"
+    try:
+        proc = subprocess.run(
+            ["systemctl", "--user", action, "--now", LAUNCHER_SERVICE_NAME],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def notify_launcher_reload_config() -> None:
+    """Best-effort D-Bus call to org.pantheon.Launcher.ReloadConfig()."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync(
+            LAUNCHER_DBUS_NAME,
+            LAUNCHER_DBUS_PATH,
+            LAUNCHER_DBUS_IFACE,
+            "ReloadConfig",
+            None,
+            None,
+            Gio.DBusCallFlags.NO_AUTO_START,
+            1500,
+            None,
+        )
+    except Exception:
+        pass
+
+
+def _is_launcher_shortcut_target(target: str) -> bool:
+    return os.path.basename(target.strip()) == "pantheon-launcher-trigger"
+
+
+def read_launcher_shortcut_from_gsettings() -> str | None:
+    """Read currently bound launcher accelerator from application-shortcuts, if any."""
+    schema_id = "io.elementary.settings-daemon.applications"
+    s = get_gsettings(schema_id)
+    if s is None or not gsettings_has_key(schema_id, "application-shortcuts"):
+        return None
+    try:
+        val = s.get_value("application-shortcuts")
+        for i in range(val.n_children()):
+            item = val.get_child_value(i)
+            target = item.get_child_value(1).get_string()
+            if _is_launcher_shortcut_target(target):
+                accels = list(item.get_child_value(3).unpack())
+                if accels:
+                    return str(accels[0])
+    except Exception:
+        pass
+    return None
+
+
+def _filter_accel(bindings: list[str], accel: str) -> list[str]:
+    low = accel.lower()
+    return [b for b in bindings if b.lower() != low]
+
+
+def apply_launcher_shortcuts(enabled: bool, shortcut: str) -> None:
+    """Live-update Pantheon application-shortcuts (strictly 1 accel/tuple) and WM keybindings."""
+    app_schema = "io.elementary.settings-daemon.applications"
+    s_app = get_gsettings(app_schema)
+    if s_app is not None and gsettings_has_key(app_schema, "application-shortcuts"):
+        try:
+            cur = s_app.get_value("application-shortcuts")
+            kept: list[GLib.Variant] = []
+            for i in range(cur.n_children()):
+                item = cur.get_child_value(i)
+                target = item.get_child_value(1).get_string()
+                if _is_launcher_shortcut_target(target):
+                    continue
+                kept.append(item)
+            if enabled and shortcut:
+                # pantheon-settings-daemon 8.5.0 requires strictly ONE accelerator per tuple
+                kept.append(GLib.Variant("(isa{sv}as)", (1, LAUNCHER_TRIGGER_BIN, {}, [shortcut])))
+            new_val = GLib.Variant.new_array(GLib.VariantType("(isa{sv}as)"), kept)
+            s_app.set_value("application-shortcuts", new_val)
+        except Exception:
+            pass
+
+    # Manage panel-main-menu cleanly when <Super>space is claimed or released
+    takes_super_space = enabled and shortcut.lower() == "<super>space"
+    s_gnome_wm = get_gsettings("org.gnome.desktop.wm.keybindings")
+    s_elem_wm = get_gsettings("io.elementary.desktop.wm.keybindings")
+    has_gnome_pmm = s_gnome_wm is not None and gsettings_has_key("org.gnome.desktop.wm.keybindings", "panel-main-menu")
+    has_elem_pmm = s_elem_wm is not None and gsettings_has_key("io.elementary.desktop.wm.keybindings", "panel-main-menu")
+
+    if takes_super_space:
+        if has_gnome_pmm and s_gnome_wm is not None:
+            cur_g = list(s_gnome_wm.get_strv("panel-main-menu"))
+            new_g = _filter_accel(cur_g, "<Super>space")
+            if new_g != cur_g:
+                s_gnome_wm.set_strv("panel-main-menu", new_g)
+        if has_elem_pmm and s_elem_wm is not None:
+            cur_e = list(s_elem_wm.get_strv("panel-main-menu"))
+            new_e = _filter_accel(cur_e, "<Super>space")
+            if not new_e:
+                new_e = ["<Alt>F2"]
+            if new_e != cur_e:
+                s_elem_wm.set_strv("panel-main-menu", new_e)
+    else:
+        if has_elem_pmm and s_elem_wm is not None:
+            cur_e = list(s_elem_wm.get_strv("panel-main-menu"))
+            if not any(b.lower() == "<super>space" for b in cur_e):
+                s_elem_wm.set_strv("panel-main-menu", ["<Super>space"] + cur_e)
+            # Keep GNOME schema clear of <Super>space when elementary schema owns it
+            if has_gnome_pmm and s_gnome_wm is not None:
+                cur_g = list(s_gnome_wm.get_strv("panel-main-menu"))
+                new_g = _filter_accel(cur_g, "<Super>space")
+                if new_g != cur_g:
+                    s_gnome_wm.set_strv("panel-main-menu", new_g)
+        elif has_gnome_pmm and s_gnome_wm is not None:
+            cur_g = list(s_gnome_wm.get_strv("panel-main-menu"))
+            if not any(b.lower() == "<super>space" for b in cur_g):
+                s_gnome_wm.set_strv("panel-main-menu", ["<Super>space"] + cur_g)
+
+    # Clear/restore <Alt>space conflict on activate-window-menu
+    if s_gnome_wm is not None and gsettings_has_key("org.gnome.desktop.wm.keybindings", "activate-window-menu"):
+        cur_awm = list(s_gnome_wm.get_strv("activate-window-menu"))
+        if enabled and shortcut.lower() == "<alt>space":
+            new_awm = _filter_accel(cur_awm, "<Alt>space")
+            if new_awm != cur_awm:
+                s_gnome_wm.set_strv("activate-window-menu", new_awm)
+        elif not cur_awm:
+            s_gnome_wm.set_strv("activate-window-menu", ["<Alt>space"])
 
 
 def resolve_caffeine_bin() -> str:
@@ -1261,6 +1437,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._toast_timeout_id = 0
         self._caffeine_poll_id = 0
         self._caffeine_busy = False
+        self._launcher_busy = False
         self._gsettings_refs: list[Gio.Settings] = []
 
         # Track dynamic widgets updated on refresh
@@ -1273,6 +1450,11 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._overview_caffeine_sw: Gtk.Switch | None = None
 
         self._kimpanel_status_box: Gtk.Box | None = None
+        self._launcher_enabled_sw: Gtk.Switch | None = None
+        self._launcher_desc_lbl: Gtk.Label | None = None
+        self._launcher_shortcut_dd: Gtk.DropDown | None = None
+        self._launcher_backdrop_sw: Gtk.Switch | None = None
+        self._launcher_status_box: Gtk.Box | None = None
         self._clip_desc_lbl: Gtk.Label | None = None
         self._clip_switch: Gtk.Switch | None = None
         self._portal_status_box: Gtk.Box | None = None
@@ -1602,7 +1784,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         wp_dir = discover_wingpanel_indicators_dir()
 
         loaded_core = 0
-        total_core = 7
+        total_core = 8
 
         def _clear_list(lb: Gtk.ListBox) -> None:
             while True:
@@ -1618,6 +1800,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             loaded_set: set[str],
             pending_set: set[str],
             host_running: bool,
+            pending_install_label: str = "待重载/注销",
         ) -> tuple[Gtk.ListBoxRow, bool]:
             so_name = os.path.basename(path)
             exists = os.path.isfile(path)
@@ -1628,7 +1811,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 pill = make_status_pill("ok", "已加载")
                 return make_setting_row(title, f"{desc} · {path}", pill)[0], True
             if exists and host_running:
-                pill = make_status_pill("warn", "待重载/注销")
+                pill = make_status_pill("warn", pending_install_label)
                 return make_setting_row(title, f"{desc} · {path}", pill)[0], False
             if exists:
                 pill = make_status_pill("warn", "已安装")
@@ -1636,27 +1819,38 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             pill = make_status_pill("off", "未安装")
             return make_setting_row(title, f"{desc} · {path}", pill)[0], False
 
+        gala_specs = [
+            ("全局统一圆角着色器", "librounded-corners.so", "/usr/local/lib/gala/plugins/librounded-corners.so"),
+            ("原生输入法候选面板", "libkimpanel.so", "/usr/local/lib/gala/plugins/libkimpanel.so"),
+            ("合成器原生冻结截图", "libpantheon-snip.so", "/usr/local/lib/gala/plugins/libpantheon-snip.so"),
+            ("Pop!_OS 窗口切换插件", "libpop-shell.so", "/usr/local/lib/gala/plugins/libpop-shell.so"),
+            ("顶栏动态避让桥接", "libwingpanel-interface.so", "/usr/local/lib/gala/plugins/libwingpanel-interface.so"),
+        ]
+        wp_specs = [
+            ("系统托盘指示器", "AppIndicator / StatusNotifier", os.path.join(wp_dir, "libtray.so")),
+            ("中文自然时段时钟", "凌晨 / 上午 / 下午 / 晚上", os.path.join(wp_dir, "libdatetime.so")),
+            ("音频与媒体控制指示器", "PipeWire / MPRIS 音量与播放", os.path.join(wp_dir, "libsound.so")),
+        ]
+        total_core = len(gala_specs) + len(wp_specs)
+
         if self._gala_card is not None:
             _clear_list(self._gala_card)
-            gala_specs = [
-                ("全局统一圆角着色器", "librounded-corners.so", "/usr/local/lib/gala/plugins/librounded-corners.so"),
-                ("原生输入法候选面板", "libkimpanel.so", "/usr/local/lib/gala/plugins/libkimpanel.so"),
-                ("合成器原生冻结截图", "libpantheon-snip.so", "/usr/local/lib/gala/plugins/libpantheon-snip.so"),
-                ("顶栏动态避让桥接", "libwingpanel-interface.so", "/usr/local/lib/gala/plugins/libwingpanel-interface.so"),
-            ]
             for title, desc, path in gala_specs:
-                row, is_ok = _plugin_row(title, desc, path, gala_libs, gala_pending, bool(gala_pids))
+                row, is_ok = _plugin_row(
+                    title,
+                    desc,
+                    path,
+                    gala_libs,
+                    gala_pending,
+                    bool(gala_pids),
+                    pending_install_label="已安装待重登",
+                )
                 self._gala_card.append(row)
                 if is_ok:
                     loaded_core += 1
 
         if self._wingpanel_card is not None:
             _clear_list(self._wingpanel_card)
-            wp_specs = [
-                ("系统托盘指示器", "AppIndicator / StatusNotifier", os.path.join(wp_dir, "libtray.so")),
-                ("中文自然时段时钟", "凌晨 / 上午 / 下午 / 晚上", os.path.join(wp_dir, "libdatetime.so")),
-                ("音频与媒体控制指示器", "PipeWire / MPRIS 音量与播放", os.path.join(wp_dir, "libsound.so")),
-            ]
             for title, desc, path in wp_specs:
                 row, is_ok = _plugin_row(title, desc, path, wp_libs, wp_pending, bool(wp_pids))
                 self._wingpanel_card.append(row)
@@ -1670,6 +1864,32 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             dock_pill = make_status_pill("ok", "运行中") if dock_pids else make_status_pill("off", "未运行")
             self._tools_card.append(
                 make_setting_row("Pantheon Dock", "底部应用栏与托盘联动", dock_pill)[0]
+            )
+
+            # Pop!_OS Launcher daemon
+            launcher_active = get_launcher_service_active()
+            launcher_installed = get_launcher_service_installed()
+            pop_ok = get_pop_launcher_installed()
+            if launcher_active and pop_ok:
+                launcher_pill = make_status_pill("ok", "运行中")
+            elif launcher_active:
+                launcher_pill = make_status_pill("warn", "缺少后端")
+            elif launcher_installed:
+                launcher_pill = make_status_pill("off", "已停止")
+            else:
+                launcher_pill = make_status_pill("off", "未安装")
+            cur_shortcut = (
+                read_launcher_shortcut_from_gsettings()
+                or read_kv_file(SETTINGS_CONF).get("launcher_shortcut", "").strip()
+                or "<Super>space"
+            )
+            shortcut_disp = self._format_launcher_shortcut_short(cur_shortcut)
+            self._tools_card.append(
+                make_setting_row(
+                    f"Pop!_OS 快速启动器 ({shortcut_disp})",
+                    f"{LAUNCHER_SERVICE_NAME} · {'pop-launcher 已就绪' if pop_ok else '缺少 pop-launcher 后端'}",
+                    launcher_pill,
+                )[0]
             )
 
             # Clip daemon
@@ -2028,7 +2248,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
     def _build_input_page(self) -> Gtk.Box:
         page = self._make_page_container(
             "输入法与效率",
-            "管理 Fcitx5 原生候选面板、快捷键避让，以及 Win+V 剪贴板与 Win+Shift+S 截图工具。",
+            "管理 Fcitx5 原生候选面板、Pop!_OS 风格快速启动器，以及 Win+V 剪贴板与 Win+Shift+S 截图工具。",
         )
 
         page.append(make_label("Fcitx5 输入法集成", css_classes=["pplus-section-title"]))
@@ -2054,6 +2274,66 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         )
 
         page.append(card_ime)
+
+        # Pop!_OS-style Quick Launcher
+        page.append(make_label("Pop!_OS 风格快速启动器", css_classes=["pplus-section-title"]))
+        card_launcher = make_card()
+
+        self._launcher_enabled_sw = Gtk.Switch()
+        self._launcher_enabled_sw.connect("notify::active", self._on_launcher_enabled_toggled)
+        launcher_row, self._launcher_desc_lbl = make_setting_row(
+            "启用 Pop!_OS 快速启动器 (pantheon-launcher)",
+            "管理 pantheon-launcher.service 守护进程与全局呼出快捷键，支持应用启动、窗口切换与计算器",
+            self._launcher_enabled_sw,
+        )
+        card_launcher.append(launcher_row)
+
+        shortcut_model = Gtk.StringList.new([label for _, label in LAUNCHER_SHORTCUT_OPTIONS])
+        self._launcher_shortcut_dd = Gtk.DropDown(model=shortcut_model)
+        self._launcher_shortcut_dd.connect("notify::selected", self._on_launcher_shortcut_changed)
+        card_launcher.append(
+            make_setting_row(
+                "呼出快捷键",
+                "切换后立即生效；选择 Super + Space 时自动接管应用菜单快捷键，切离后自动恢复",
+                self._launcher_shortcut_dd,
+            )[0]
+        )
+
+        self._launcher_backdrop_sw = Gtk.Switch()
+        self._launcher_backdrop_sw.connect("notify::active", self._on_launcher_backdrop_toggled)
+        card_launcher.append(
+            make_setting_row(
+                "背景遮罩变暗",
+                "呼出启动器时叠加柔和半透明暗色背景，突出搜索结果并支持实时热重载",
+                self._launcher_backdrop_sw,
+            )[0]
+        )
+
+        # Live component status badges + quick launch button
+        status_row = Gtk.ListBoxRow()
+        status_row.set_activatable(False)
+        status_row.set_selectable(False)
+        status_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+
+        status_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        status_top.set_valign(Gtk.Align.CENTER)
+        status_title = make_label("组件运行状态", css_classes=["pplus-row-title"])
+        status_title.set_hexpand(True)
+        btn_open_launcher_inline = Gtk.Button(label="立即打开启动器")
+        btn_open_launcher_inline.set_valign(Gtk.Align.CENTER)
+        btn_open_launcher_inline.connect("clicked", self._on_open_launcher)
+        status_top.append(status_title)
+        status_top.append(btn_open_launcher_inline)
+
+        self._launcher_status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._launcher_status_box.set_valign(Gtk.Align.CENTER)
+
+        status_vbox.append(status_top)
+        status_vbox.append(self._launcher_status_box)
+        status_row.set_child(status_vbox)
+        card_launcher.append(status_row)
+
+        page.append(card_launcher)
 
         page.append(make_label("剪贴板与截图效率", css_classes=["pplus-section-title"]))
         card_prod = make_card()
@@ -2082,6 +2362,10 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         qa_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         qa_banner.add_css_class("pplus-action-banner")
 
+        btn_launcher = Gtk.Button(label="立即打开启动器")
+        btn_launcher.set_valign(Gtk.Align.CENTER)
+        btn_launcher.connect("clicked", self._on_open_launcher)
+
         btn_clip = Gtk.Button(label="打开剪贴板")
         btn_clip.set_valign(Gtk.Align.CENTER)
         btn_clip.connect("clicked", self._on_open_clipboard)
@@ -2094,6 +2378,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         btn_greeter.set_valign(Gtk.Align.CENTER)
         btn_greeter.connect("clicked", self._on_sync_greeter)
 
+        qa_banner.append(btn_launcher)
         qa_banner.append(btn_clip)
         qa_banner.append(btn_snip)
         qa_banner.append(btn_greeter)
@@ -2110,9 +2395,49 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             elif "libkimpanel.so" in gala_libs:
                 self._kimpanel_status_box.append(make_status_pill("ok", "已加载"))
             elif os.path.isfile("/usr/local/lib/gala/plugins/libkimpanel.so"):
-                self._kimpanel_status_box.append(make_status_pill("warn", "已安装待注销" if gala_running else "已安装"))
+                self._kimpanel_status_box.append(make_status_pill("warn", "已安装待重登" if gala_running else "已安装"))
             else:
                 self._kimpanel_status_box.append(make_status_pill("off", "未安装"))
+
+        launcher_active = get_launcher_service_active()
+        launcher_installed = get_launcher_service_installed()
+        pop_ok = get_pop_launcher_installed()
+        if self._launcher_desc_lbl is not None:
+            state_str = "服务运行中" if launcher_active else ("服务已停止" if launcher_installed else "服务未安装")
+            bound = read_launcher_shortcut_from_gsettings()
+            if bound:
+                bind_txt = f"当前已绑定快捷键 {self._format_launcher_shortcut_short(bound)}"
+            else:
+                bind_txt = "当前未绑定全局快捷键"
+            self._launcher_desc_lbl.set_label(f"{state_str}（{LAUNCHER_SERVICE_NAME}）· {bind_txt}")
+
+        if self._launcher_status_box is not None:
+            while (c := self._launcher_status_box.get_first_child()) is not None:
+                self._launcher_status_box.remove(c)
+            # 1. pop-launcher backend
+            self._launcher_status_box.append(
+                make_status_pill("ok", "pop-launcher 后端就绪")
+                if pop_ok
+                else make_status_pill("off", "缺少 pop-launcher 后端")
+            )
+            # 2. pantheon-launcher.service
+            if launcher_active:
+                self._launcher_status_box.append(make_status_pill("ok", "守护服务运行中"))
+            elif launcher_installed:
+                self._launcher_status_box.append(make_status_pill("warn", "守护服务已停止"))
+            else:
+                self._launcher_status_box.append(make_status_pill("off", "守护服务未安装"))
+            # 3. gala-pop-shell plugin
+            if "libpop-shell.so" in gala_libs and "libpop-shell.so" in gala_pending:
+                self._launcher_status_box.append(make_status_pill("ok", "窗口插件已更新·待重登"))
+            elif "libpop-shell.so" in gala_libs:
+                self._launcher_status_box.append(make_status_pill("ok", "窗口插件已加载"))
+            elif os.path.isfile("/usr/local/lib/gala/plugins/libpop-shell.so"):
+                self._launcher_status_box.append(
+                    make_status_pill("warn", "窗口插件待重登" if gala_running else "窗口插件已安装")
+                )
+            else:
+                self._launcher_status_box.append(make_status_pill("off", "窗口插件未安装"))
 
         if self._clip_desc_lbl is not None:
             active = get_clip_service_active()
@@ -2313,6 +2638,17 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             # 6. Input & productivity
             if self._quickphrase_sw:
                 self._quickphrase_sw.set_active(read_quickphrase_disabled())
+            if self._launcher_enabled_sw:
+                self._launcher_enabled_sw.set_active(get_launcher_service_active())
+            if self._launcher_shortcut_dd:
+                shortcut_raw = (
+                    pp.get("launcher_shortcut", "").strip()
+                    or read_launcher_shortcut_from_gsettings()
+                    or "<Super>space"
+                )
+                self._launcher_shortcut_dd.set_selected(self._launcher_shortcut_to_index(shortcut_raw))
+            if self._launcher_backdrop_sw:
+                self._launcher_backdrop_sw.set_active(parse_bool(pp.get("launcher_backdrop_dim"), False))
             if self._clip_switch:
                 self._clip_switch.set_active(get_clip_service_active())
 
@@ -2362,6 +2698,31 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         if v < 0.30:
             return 2
         return 3
+
+    @staticmethod
+    def _launcher_shortcut_to_index(raw: str) -> int:
+        low = raw.strip().lower()
+        for idx, (accel, _) in enumerate(LAUNCHER_SHORTCUT_OPTIONS):
+            if accel.lower() == low:
+                return idx
+        return 0
+
+    @staticmethod
+    def _format_launcher_shortcut_short(accel: str) -> str:
+        low = accel.strip().lower()
+        mapping = {
+            "<super>space": "Super+Space",
+            "<super>slash": "Super+/",
+            "<alt>space": "Alt+Space",
+            "<super>r": "Super+R",
+        }
+        return mapping.get(low, accel or "Super+Space")
+
+    def _get_selected_launcher_shortcut(self) -> tuple[str, str]:
+        idx = self._launcher_shortcut_dd.get_selected() if self._launcher_shortcut_dd else 0
+        if not (0 <= idx < len(LAUNCHER_SHORTCUT_OPTIONS)):
+            idx = 0
+        return LAUNCHER_SHORTCUT_OPTIONS[idx]
 
     # -----------------------------------------------------------------------
     # Signal Handlers
@@ -2468,6 +2829,131 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         if s:
             s.set_string("overlay-key", "Super_L" if sw.get_active() else "")
             self._show_toast("Win 键多任务概览行为已实时更新")
+
+    def _on_open_launcher(self, _btn: Gtk.Button) -> None:
+        candidates = (
+            LAUNCHER_TRIGGER_BIN,
+            str(HOME / ".local" / "bin" / "pantheon-launcher-trigger"),
+            "pantheon-launcher-trigger",
+        )
+        cmd_bin = next(
+            (c for c in candidates if (os.path.isabs(c) and os.access(c, os.X_OK)) or (not os.path.isabs(c) and shutil.which(c))),
+            None,
+        )
+        if cmd_bin is None:
+            self._show_toast("未找到启动器触发程序（/usr/local/bin/pantheon-launcher-trigger）")
+            return
+        try:
+            subprocess.Popen(
+                [cmd_bin],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except Exception:
+            self._show_toast("未能启动 Pop!_OS 快速启动器")
+
+    def _on_launcher_enabled_toggled(self, sw: Gtk.Switch, _pspec: Any) -> None:
+        if self._loading or self._launcher_busy:
+            return
+        target = sw.get_active()
+        accel, _label = self._get_selected_launcher_shortcut()
+        short_label = self._format_launcher_shortcut_short(accel)
+        self._launcher_busy = True
+        sw.set_sensitive(False)
+        if self._launcher_shortcut_dd is not None:
+            self._launcher_shortcut_dd.set_sensitive(False)
+
+        def _worker() -> None:
+            ok = set_launcher_service_enabled(target)
+            actual = get_launcher_service_active()
+
+            def _finish() -> bool:
+                self._launcher_busy = False
+                sw.set_sensitive(True)
+                if self._launcher_shortcut_dd is not None:
+                    self._launcher_shortcut_dd.set_sensitive(True)
+
+                self._loading = True
+                sw.set_active(actual)
+                self._loading = False
+
+                if target:
+                    if ok or actual:
+                        update_kv_file(
+                            SETTINGS_CONF,
+                            {
+                                "launcher_enabled": "true",
+                                "launcher_shortcut": accel,
+                            },
+                            header_comment="# Pantheon Plus Dock & Panel settings",
+                        )
+                        apply_launcher_shortcuts(True, accel)
+                        self._show_toast(f"已启用 Pop!_OS 快速启动器（快捷键：{short_label}）")
+                    else:
+                        update_kv_file(
+                            SETTINGS_CONF,
+                            {"launcher_enabled": "false"},
+                            header_comment="# Pantheon Plus Dock & Panel settings",
+                        )
+                        self._show_toast("启用 pantheon-launcher.service 失败，请确认已安装服务单元")
+                else:
+                    update_kv_file(
+                        SETTINGS_CONF,
+                        {"launcher_enabled": "false"},
+                        header_comment="# Pantheon Plus Dock & Panel settings",
+                    )
+                    apply_launcher_shortcuts(False, accel)
+                    if ok or not actual:
+                        self._show_toast("已停用 Pop!_OS 快速启动器并恢复默认应用菜单快捷键")
+                    else:
+                        self._show_toast("已解除启动器快捷键，但停用服务失败，请检查 systemd 单元")
+
+                self._populate_overview_status()
+                return GLib.SOURCE_REMOVE
+
+            GLib.idle_add(_finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_launcher_shortcut_changed(self, _dd: Gtk.DropDown, _pspec: Any) -> None:
+        if self._loading or self._launcher_busy:
+            return
+        accel, _label = self._get_selected_launcher_shortcut()
+        short_label = self._format_launcher_shortcut_short(accel)
+        update_kv_file(
+            SETTINGS_CONF,
+            {"launcher_shortcut": accel},
+            header_comment="# Pantheon Plus Dock & Panel settings",
+        )
+        launcher_on = (
+            self._launcher_enabled_sw.get_active()
+            if self._launcher_enabled_sw is not None
+            else get_launcher_service_active()
+        )
+        if launcher_on or read_launcher_shortcut_from_gsettings() is not None:
+            apply_launcher_shortcuts(True, accel)
+            if accel.lower() == "<super>space":
+                self._show_toast(f"启动器快捷键已设为 {short_label}（已接管应用菜单快捷键）")
+            else:
+                self._show_toast(f"启动器快捷键已设为 {short_label}（Super+Space 已恢复至应用菜单）")
+        else:
+            self._show_toast(f"启动器快捷键已保存为 {short_label}（启用启动器后生效）")
+        self._populate_overview_status()
+
+    def _on_launcher_backdrop_toggled(self, sw: Gtk.Switch, _pspec: Any) -> None:
+        if self._loading:
+            return
+        enabled = sw.get_active()
+        update_kv_file(
+            SETTINGS_CONF,
+            {"launcher_backdrop_dim": "true" if enabled else "false"},
+            header_comment="# Pantheon Plus Dock & Panel settings",
+        )
+        threading.Thread(target=notify_launcher_reload_config, daemon=True).start()
+        self._show_toast("已开启启动器背景遮罩变暗" if enabled else "已关闭启动器背景遮罩变暗")
 
     def _on_open_clipboard(self, _btn: Gtk.Button) -> None:
         clip_ui = str(HOME / ".local" / "bin" / "pantheon-clip-ui")

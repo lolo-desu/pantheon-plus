@@ -1,0 +1,891 @@
+/*
+ * Copyright (C) 2026 Milo / Pantheon Plus
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+namespace PantheonLauncher {
+
+    public class LauncherWindow : Gtk.ApplicationWindow, PantheonWayland.ExtendedBehavior {
+        private const int WINDOW_WIDTH = 640;
+        private const int MAX_LIST_HEIGHT_SCROLL = 446; // Exact 9 rows (6px top pad + 9*48px + 8*1px sep), avoids 10th-row sliver
+        private const int MAX_LIST_HEIGHT_FIT = 520;    // Full natural height + bottom padding when <= 9 rows
+        private const uint FOCUS_ARM_MS = 400;
+        private const uint FOCUS_DISMISS_VERIFY_MS = 180;
+        private const int64 TOGGLE_DEBOUNCE_US = 350000; // 350ms
+
+        private Config config;
+        private LauncherService service;
+        private bool keep_open;
+        private bool is_dark = false;
+
+        // UI widgets
+        private Gtk.Box input_bar;
+        private Gtk.Entry search_entry;
+        private Gtk.Button clear_btn;
+        private Gtk.Button help_btn;
+        private Gtk.Separator top_sep;
+        private Gtk.ScrolledWindow scrolled;
+        private Gtk.Box list_box;
+        private Gtk.Popover? context_popover = null;
+
+        // Result state
+        private GenericArray<SearchItem> current_items = new GenericArray<SearchItem> ();
+        private GenericArray<ResultRow> current_rows = new GenericArray<ResultRow> ();
+        private GenericArray<Gtk.Separator> row_seps = new GenericArray<Gtk.Separator> ();
+        private int selected_index = -1;
+        private uint pending_context_item_id = 0;
+        private int pending_context_row_index = -1;
+        private bool suppress_entry_changed = false;
+
+        // Pointer movement guard (stationary cursor never steals row 0)
+        private bool has_open_pointer_pos = false;
+        private double open_pointer_x = 0.0;
+        private double open_pointer_y = 0.0;
+        private bool pointer_moved_since_open = false;
+
+        // Focus-loss auto-dismiss state machine
+        private bool auto_dismiss_armed = false;
+        private uint arm_source_id = 0;
+        private uint dismiss_source_id = 0;
+        private int64 opened_monotonic_us = 0;
+        private bool hiding = false;
+        private Gdk.Surface? connected_surface = null;
+
+        public LauncherWindow (
+            Gtk.Application app,
+            Config config,
+            LauncherService service,
+            bool keep_open,
+            bool prefer_dark
+        ) {
+            Object (
+                application: app,
+                title: "Launcher",
+                decorated: true,
+                resizable: false,
+                modal: false,
+                default_width: WINDOW_WIDTH,
+                default_height: -1,
+                hide_on_close: !keep_open
+            );
+
+            this.config = config;
+            this.service = service;
+            this.keep_open = keep_open;
+
+            width_request = WINDOW_WIDTH;
+            add_css_class ("launcher-window");
+            set_dark_theme (prefer_dark);
+
+            build_header ();
+            build_body ();
+            setup_controllers ();
+            connect_service ();
+
+            this.map.connect_after (on_window_map);
+            ((Gtk.Widget) this).unrealize.connect (() => {
+                connected_surface = null;
+            });
+
+            if (!keep_open) {
+                this.notify["is-active"].connect (on_active_changed);
+            }
+        }
+
+        public void set_dark_theme (bool dark) {
+            is_dark = dark;
+            if (dark) {
+                add_css_class ("launcher-dark");
+            } else {
+                remove_css_class ("launcher-dark");
+            }
+        }
+
+        public bool within_toggle_debounce () {
+            if (!visible) {
+                return false;
+            }
+            int64 elapsed = get_monotonic_time () - opened_monotonic_us;
+            return elapsed >= 0 && elapsed < TOGGLE_DEBOUNCE_US;
+        }
+
+        public void open_launcher (string? initial_query = null) {
+            hiding = false;
+            dismiss_context_popover ();
+            cancel_focus_timers ();
+            auto_dismiss_armed = false;
+            reset_pointer_guard ();
+
+            opened_monotonic_us = get_monotonic_time ();
+
+            string query = initial_query ?? "";
+            suppress_entry_changed = true;
+            search_entry.text = query;
+            search_entry.set_position (-1);
+            suppress_entry_changed = false;
+            update_search_bar_buttons (query);
+
+            service.start ();
+            service.search (query);
+
+            present ();
+
+            Idle.add (() => {
+                if (visible) {
+                    search_entry.grab_focus ();
+                    search_entry.set_position (-1);
+                }
+                return Source.REMOVE;
+            });
+        }
+
+        public void hide_launcher () {
+            if (hiding) {
+                return;
+            }
+            if (keep_open) {
+                return;
+            }
+            hiding = true;
+            dismiss_context_popover ();
+            cancel_focus_timers ();
+            auto_dismiss_armed = false;
+
+            service.close_session ();
+            clear_results ();
+
+            set_visible (false);
+            set_default_size (WINDOW_WIDTH, -1);
+            hiding = false;
+        }
+
+        private static bool is_wayland_display (Gdk.Display? display) {
+            if (display == null) {
+                return false;
+            }
+            return display.get_type ().name () == "GdkWaylandDisplay";
+        }
+
+        private void on_window_map () {
+            if (!is_wayland_display (get_display ())) {
+                return;
+            }
+            // Bind io_elementary_pantheon_extended_behavior_v1 strictly once per Gdk.Surface!
+            // GTK4 keeps the same wl_surface across hide()/present(); calling connect_to_shell()
+            // a second time on the same wl_surface triggers Wayland EPROTO (Error 71) in Gala.
+            var surface = get_surface ();
+            if (surface != null && surface != connected_surface) {
+                connect_to_shell ();
+                connected_surface = surface;
+            }
+            set_keep_above ();
+            make_centered ();
+            if (config.backdrop_dim) {
+                make_modal (true);
+            }
+            focus ();
+        }
+
+        private void build_header () {
+            var header = new Gtk.HeaderBar ();
+            header.add_css_class ("flat");
+            header.add_css_class ("default-decoration");
+            header.add_css_class ("launcher-header");
+            header.show_title_buttons = false;
+
+            var bar_wrap = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            bar_wrap.add_css_class ("launcher-search-wrap");
+            bar_wrap.hexpand = true;
+
+            input_bar = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
+            input_bar.add_css_class ("launcher-input-bar");
+            input_bar.hexpand = true;
+            input_bar.valign = Gtk.Align.CENTER;
+            bar_wrap.append (input_bar);
+
+            var search_icon = new Gtk.Image.from_icon_name ("system-search-symbolic");
+            search_icon.pixel_size = 18;
+            search_icon.add_css_class ("launcher-search-icon");
+            search_icon.valign = Gtk.Align.CENTER;
+            input_bar.append (search_icon);
+
+            search_entry = new Gtk.Entry ();
+            search_entry.add_css_class ("launcher-entry");
+            search_entry.hexpand = true;
+            search_entry.valign = Gtk.Align.CENTER;
+            search_entry.placeholder_text = "输入以搜索应用和窗口，或输入 ? 查看全部指令";
+            search_entry.changed.connect (on_entry_changed);
+            search_entry.activate.connect (on_entry_activate);
+            search_entry.notify["has-focus"].connect (() => {
+                if (search_entry.has_focus) {
+                    input_bar.add_css_class ("focused");
+                } else {
+                    input_bar.remove_css_class ("focused");
+                }
+            });
+            input_bar.append (search_entry);
+
+            clear_btn = new Gtk.Button.from_icon_name ("edit-clear-symbolic");
+            clear_btn.add_css_class ("flat");
+            clear_btn.add_css_class ("image-button");
+            clear_btn.add_css_class ("launcher-bar-btn");
+            clear_btn.focusable = false;
+            clear_btn.valign = Gtk.Align.CENTER;
+            clear_btn.visible = false;
+            clear_btn.tooltip_text = "清空输入";
+            clear_btn.clicked.connect (() => {
+                search_entry.text = "";
+                search_entry.grab_focus ();
+            });
+            input_bar.append (clear_btn);
+
+            help_btn = new Gtk.Button.with_label ("?");
+            help_btn.add_css_class ("flat");
+            help_btn.add_css_class ("launcher-help-btn");
+            help_btn.focusable = false;
+            help_btn.valign = Gtk.Align.CENTER;
+            help_btn.tooltip_text = "查看全部快捷指令 (?)";
+            help_btn.clicked.connect (() => {
+                if (search_entry.text.strip () == "?") {
+                    search_entry.text = "";
+                } else {
+                    search_entry.text = "?";
+                    search_entry.set_position (-1);
+                }
+                search_entry.grab_focus ();
+            });
+            input_bar.append (help_btn);
+
+            header.title_widget = bar_wrap;
+            set_titlebar (header);
+        }
+
+        private void build_body () {
+            var root = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+            root.add_css_class ("launcher-body");
+            set_child (root);
+
+            top_sep = new Gtk.Separator (Gtk.Orientation.HORIZONTAL);
+            top_sep.add_css_class ("launcher-top-sep");
+            top_sep.visible = false;
+            root.append (top_sep);
+
+            scrolled = new Gtk.ScrolledWindow ();
+            scrolled.add_css_class ("launcher-scroll");
+            scrolled.hscrollbar_policy = Gtk.PolicyType.NEVER;
+            scrolled.vscrollbar_policy = Gtk.PolicyType.AUTOMATIC;
+            scrolled.propagate_natural_height = true;
+            scrolled.max_content_height = MAX_LIST_HEIGHT_FIT;
+            scrolled.visible = false;
+
+            list_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+            list_box.add_css_class ("launcher-list");
+            scrolled.set_child (list_box);
+
+            root.append (scrolled);
+        }
+
+        private void setup_controllers () {
+            // Capture-phase key controller for shortcuts that Gtk.Entry/Window would otherwise swallow
+            var capture_key = new Gtk.EventControllerKey ();
+            capture_key.propagation_phase = Gtk.PropagationPhase.CAPTURE;
+            capture_key.key_pressed.connect (on_key_capture);
+            ((Gtk.Widget) this).add_controller (capture_key);
+
+            // Bubble-phase key controller for Up/Down/Escape/Return so Fcitx 5 IME preedit runs first
+            var bubble_key = new Gtk.EventControllerKey ();
+            bubble_key.propagation_phase = Gtk.PropagationPhase.BUBBLE;
+            bubble_key.key_pressed.connect (on_key_bubble);
+            ((Gtk.Widget) this).add_controller (bubble_key);
+
+            // Window-level pointer motion tracker (>2px movement unlocks hover selection)
+            var motion = new Gtk.EventControllerMotion ();
+            motion.motion.connect ((x, y) => {
+                if (!has_open_pointer_pos) {
+                    open_pointer_x = x;
+                    open_pointer_y = y;
+                    has_open_pointer_pos = true;
+                    return;
+                }
+                if (!pointer_moved_since_open) {
+                    double dx = x - open_pointer_x;
+                    double dy = y - open_pointer_y;
+                    if (Math.hypot (dx, dy) > 2.0) {
+                        pointer_moved_since_open = true;
+                    }
+                }
+            });
+            ((Gtk.Widget) this).add_controller (motion);
+        }
+
+        private void connect_service () {
+            service.results_updated.connect (on_results_updated);
+            service.close_requested.connect (() => {
+                hide_launcher ();
+            });
+            service.fill_requested.connect ((text) => {
+                suppress_entry_changed = false;
+                search_entry.text = text;
+                search_entry.grab_focus ();
+                search_entry.set_position (-1);
+            });
+            service.context_received.connect (on_context_received);
+            service.desktop_entry_requested.connect ((req) => {
+                DesktopLauncher.launch (req);
+                hide_launcher ();
+            });
+        }
+
+        private void reset_pointer_guard () {
+            has_open_pointer_pos = false;
+            pointer_moved_since_open = false;
+        }
+
+        private void update_search_bar_buttons (string text) {
+            clear_btn.visible = (text.length > 0);
+            if (text.strip () == "?") {
+                help_btn.add_css_class ("active");
+            } else {
+                help_btn.remove_css_class ("active");
+            }
+        }
+
+        private void on_entry_changed () {
+            string text = search_entry.text;
+            update_search_bar_buttons (text);
+            if (suppress_entry_changed) {
+                return;
+            }
+            dismiss_context_popover ();
+            service.search (text);
+        }
+
+        private void on_entry_activate () {
+            if (is_context_popover_open ()) {
+                return;
+            }
+            activate_selected ();
+        }
+
+        private bool on_key_capture (uint keyval, uint keycode, Gdk.ModifierType state) {
+            bool ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
+            bool shift = (state & Gdk.ModifierType.SHIFT_MASK) != 0;
+            bool alt = (state & Gdk.ModifierType.ALT_MASK) != 0;
+
+            if (is_context_popover_open ()) {
+                if (keyval == Gdk.Key.Escape) {
+                    dismiss_context_popover ();
+                    return true;
+                }
+                return false;
+            }
+
+            // Ctrl + 1..9 (top row & keypad): immediate Activate(rows[0..8].id)
+            if (ctrl && !alt) {
+                int digit = keyval_to_digit_index (keyval);
+                if (digit >= 0) {
+                    activate_index (digit);
+                    return true;
+                }
+            }
+
+            // Ctrl + J / Ctrl + N -> next row
+            if (ctrl && !alt && (keyval == Gdk.Key.j || keyval == Gdk.Key.J || keyval == Gdk.Key.n || keyval == Gdk.Key.N)) {
+                select_relative (1);
+                return true;
+            }
+
+            // Ctrl + K / Ctrl + P -> previous row
+            if (ctrl && !alt && (keyval == Gdk.Key.k || keyval == Gdk.Key.K || keyval == Gdk.Key.p || keyval == Gdk.Key.P)) {
+                select_relative (-1);
+                return true;
+            }
+
+            // Shift + Tab -> previous row
+            if (keyval == Gdk.Key.ISO_Left_Tab || (shift && keyval == Gdk.Key.Tab)) {
+                select_relative (-1);
+                return true;
+            }
+
+            // Tab -> Complete(selected.id)
+            if (keyval == Gdk.Key.Tab && !ctrl && !alt && !shift) {
+                if (selected_index >= 0 && selected_index < (int) current_items.length) {
+                    var item = current_items[selected_index];
+                    if (!item.is_notice) {
+                        service.complete (item.id);
+                    }
+                }
+                return true;
+            }
+
+            // Ctrl + Q -> Quit(selected.id)
+            if (ctrl && !alt && (keyval == Gdk.Key.q || keyval == Gdk.Key.Q)) {
+                if (selected_index >= 0 && selected_index < (int) current_items.length) {
+                    var item = current_items[selected_index];
+                    if (!item.is_notice) {
+                        service.quit_item (item.id);
+                    }
+                }
+                return true;
+            }
+
+            // Ctrl + C -> normal copy if entry has selection, else copy selected description/name & hide
+            if (ctrl && !alt && !shift && (keyval == Gdk.Key.c || keyval == Gdk.Key.C)) {
+                int sel_start, sel_end;
+                if (search_entry.get_selection_bounds (out sel_start, out sel_end) && sel_start != sel_end) {
+                    return false;
+                }
+                if (selected_index >= 0 && selected_index < (int) current_items.length) {
+                    var item = current_items[selected_index];
+                    if (!item.is_notice) {
+                        string copy_text = (item.description.strip ().length > 0) ? item.description : item.name;
+                        copy_to_clipboard (copy_text);
+                        hide_launcher ();
+                    }
+                    return true;
+                }
+                return false;
+            }
+
+            // Context menu triggers: Ctrl+Return, Menu, Shift+F10
+            if ((ctrl && (keyval == Gdk.Key.Return || keyval == Gdk.Key.KP_Enter)) ||
+                keyval == Gdk.Key.Menu ||
+                (shift && keyval == Gdk.Key.F10)) {
+                if (selected_index >= 0 && selected_index < (int) current_items.length) {
+                    request_context_for_row (selected_index);
+                }
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool on_key_bubble (uint keyval, uint keycode, Gdk.ModifierType state) {
+            if (keyval == Gdk.Key.Escape) {
+                if (is_context_popover_open ()) {
+                    dismiss_context_popover ();
+                } else if (keep_open) {
+                    close ();
+                } else {
+                    hide_launcher ();
+                }
+                return true;
+            }
+
+            if (is_context_popover_open ()) {
+                return false;
+            }
+
+            if (keyval == Gdk.Key.Down || keyval == Gdk.Key.KP_Down) {
+                select_relative (1);
+                return true;
+            }
+
+            if (keyval == Gdk.Key.Up || keyval == Gdk.Key.KP_Up) {
+                select_relative (-1);
+                return true;
+            }
+
+            if (keyval == Gdk.Key.Return || keyval == Gdk.Key.KP_Enter) {
+                activate_selected ();
+                return true;
+            }
+
+            return false;
+        }
+
+        private static int keyval_to_digit_index (uint keyval) {
+            if (keyval >= Gdk.Key.@1 && keyval <= Gdk.Key.@9) {
+                return (int) (keyval - Gdk.Key.@1);
+            }
+            if (keyval >= Gdk.Key.KP_1 && keyval <= Gdk.Key.KP_9) {
+                return (int) (keyval - Gdk.Key.KP_1);
+            }
+            return -1;
+        }
+
+        private void on_results_updated (GenericArray<SearchItem> items) {
+            dismiss_context_popover ();
+            clear_results ();
+
+            for (uint i = 0; i < items.length; i++) {
+                current_items.add (items[i]);
+            }
+
+            if (current_items.length == 0) {
+                top_sep.visible = false;
+                scrolled.visible = false;
+                set_default_size (WINDOW_WIDTH, -1);
+                queue_resize ();
+                return;
+            }
+
+            for (int i = 0; i < (int) current_items.length; i++) {
+                if (i > 0) {
+                    var sep = new Gtk.Separator (Gtk.Orientation.HORIZONTAL);
+                    sep.add_css_class ("launcher-row-sep");
+                    row_seps.add (sep);
+                    list_box.append (sep);
+                }
+
+                var row = new ResultRow (current_items[i], i);
+                row.activated.connect ((idx) => {
+                    activate_index (idx);
+                });
+                row.context_requested.connect ((idx) => {
+                    select_index (idx, false);
+                    request_context_for_row (idx);
+                });
+                row.pointer_entered.connect ((idx) => {
+                    if (pointer_moved_since_open && !is_context_popover_open ()) {
+                        select_index (idx, false);
+                    }
+                });
+
+                current_rows.add (row);
+                list_box.append (row);
+            }
+
+            scrolled.max_content_height = (current_items.length <= 9)
+                ? MAX_LIST_HEIGHT_FIT
+                : MAX_LIST_HEIGHT_SCROLL;
+
+            top_sep.visible = true;
+            scrolled.visible = true;
+
+            // Reset scroll to top and select row 0
+            var vadj = scrolled.get_vadjustment ();
+            if (vadj != null) {
+                vadj.set_value (0.0);
+            }
+
+            if (!current_items[0].is_notice) {
+                select_index (0, false);
+            } else {
+                selected_index = -1;
+            }
+
+            set_default_size (WINDOW_WIDTH, -1);
+            queue_resize ();
+        }
+
+        private void clear_results () {
+            current_items.remove_range (0, current_items.length);
+            current_rows.remove_range (0, current_rows.length);
+            row_seps.remove_range (0, row_seps.length);
+            selected_index = -1;
+
+            Gtk.Widget? child = list_box.get_first_child ();
+            while (child != null) {
+                Gtk.Widget? next = child.get_next_sibling ();
+                list_box.remove (child);
+                child = next;
+            }
+
+            top_sep.visible = false;
+            scrolled.visible = false;
+        }
+
+        private void select_relative (int delta) {
+            int count = (int) current_rows.length;
+            if (count == 0) {
+                return;
+            }
+            if (count == 1 && current_items[0].is_notice) {
+                return;
+            }
+
+            // Re-arm pointer guard on keyboard nav so stationary mouse never steals back focus
+            reset_pointer_guard ();
+
+            int next;
+            if (selected_index < 0) {
+                next = (delta > 0) ? 0 : (count - 1);
+            } else {
+                next = (selected_index + delta) % count;
+                if (next < 0) {
+                    next += count;
+                }
+            }
+
+            select_index (next, true);
+        }
+
+        private void select_index (int index, bool scroll_into_view) {
+            int count = (int) current_rows.length;
+            if (index < 0 || index >= count) {
+                return;
+            }
+            if (current_items[index].is_notice) {
+                return;
+            }
+
+            if (selected_index >= 0 && selected_index < count) {
+                current_rows[selected_index].set_selected (false);
+            }
+            selected_index = index;
+            current_rows[selected_index].set_selected (true);
+
+            update_separator_visibility ();
+
+            if (scroll_into_view) {
+                scroll_row_into_view (current_rows[selected_index]);
+            }
+        }
+
+        private void update_separator_visibility () {
+            for (int i = 0; i < (int) row_seps.length; i++) {
+                // Separator i sits between row i and row i+1
+                bool adjacent_to_selected = (selected_index == i || selected_index == i + 1);
+                if (adjacent_to_selected) {
+                    row_seps[i].add_css_class ("hidden-sep");
+                } else {
+                    row_seps[i].remove_css_class ("hidden-sep");
+                }
+            }
+        }
+
+        private void scroll_row_into_view (ResultRow row) {
+            var vadj = scrolled.get_vadjustment ();
+            if (vadj == null) {
+                return;
+            }
+            Graphene.Rect rect;
+            if (!row.compute_bounds (list_box, out rect)) {
+                return;
+            }
+            double top = rect.origin.y;
+            double bottom = top + rect.size.height;
+            double page_top = vadj.value;
+            double page_size = vadj.page_size;
+            double page_bottom = page_top + page_size;
+
+            if (top < page_top + 6.0) {
+                vadj.set_value (Math.fmax (0.0, top - 6.0));
+            } else if (bottom > page_bottom - 6.0) {
+                double max_val = Math.fmax (0.0, vadj.upper - page_size);
+                vadj.set_value (Math.fmin (max_val, bottom - page_size + 6.0));
+            }
+        }
+
+        private void activate_selected () {
+            if (selected_index >= 0 && selected_index < (int) current_items.length) {
+                activate_index (selected_index);
+            }
+        }
+
+        private void activate_index (int index) {
+            if (index < 0 || index >= (int) current_items.length) {
+                return;
+            }
+            var item = current_items[index];
+            if (item.is_notice) {
+                return;
+            }
+            service.activate (item.id);
+        }
+
+        private void request_context_for_row (int index) {
+            if (index < 0 || index >= (int) current_items.length) {
+                return;
+            }
+            var item = current_items[index];
+            if (item.is_notice) {
+                return;
+            }
+            pending_context_item_id = item.id;
+            pending_context_row_index = index;
+            service.request_context (item.id);
+        }
+
+        private void on_context_received (uint item_id, GenericArray<ContextOption> options) {
+            if (options.length == 0) {
+                return;
+            }
+
+            ResultRow? target_row = null;
+            if (pending_context_row_index >= 0 &&
+                pending_context_row_index < (int) current_rows.length &&
+                current_rows[pending_context_row_index].item.id == item_id) {
+                target_row = current_rows[pending_context_row_index];
+            } else {
+                for (int i = 0; i < (int) current_rows.length; i++) {
+                    if (current_rows[i].item.id == item_id) {
+                        target_row = current_rows[i];
+                        break;
+                    }
+                }
+            }
+
+            if (target_row == null) {
+                return;
+            }
+
+            dismiss_context_popover ();
+
+            var pop = new Gtk.Popover ();
+            pop.add_css_class ("launcher-context-popover");
+            pop.autohide = true;
+            pop.has_arrow = true;
+            pop.position = Gtk.PositionType.BOTTOM;
+
+            var menu_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 2);
+            menu_box.add_css_class ("launcher-context-box");
+
+            Gtk.Button? first_btn = null;
+            for (uint i = 0; i < options.length; i++) {
+                var opt = options[i];
+                uint opt_id = opt.id;
+                var btn = new Gtk.Button.with_label (opt.name);
+                btn.add_css_class ("flat");
+                btn.add_css_class ("launcher-context-item");
+                var lbl = btn.get_child () as Gtk.Label;
+                if (lbl != null) {
+                    lbl.xalign = 0.0f;
+                }
+                btn.clicked.connect (() => {
+                    dismiss_context_popover ();
+                    service.activate_context (item_id, opt_id);
+                });
+                if (first_btn == null) {
+                    first_btn = btn;
+                }
+                menu_box.append (btn);
+            }
+
+            pop.set_child (menu_box);
+
+            Gtk.Widget anchor = (target_row.context_btn != null) ? (Gtk.Widget) target_row.context_btn : (Gtk.Widget) target_row;
+            pop.set_parent (anchor);
+            pop.closed.connect (() => {
+                if (context_popover == pop) {
+                    context_popover = null;
+                }
+                pop.unparent ();
+                if (visible && !hiding) {
+                    search_entry.grab_focus ();
+                    if (!keep_open && !is_active && auto_dismiss_armed && dismiss_source_id == 0) {
+                        dismiss_source_id = Timeout.add (FOCUS_DISMISS_VERIFY_MS, check_focus_dismiss);
+                    }
+                }
+            });
+
+            context_popover = pop;
+            // Cancel any pending dismiss timer while context popover is opening
+            if (dismiss_source_id != 0) {
+                Source.remove (dismiss_source_id);
+                dismiss_source_id = 0;
+            }
+
+            pop.popup ();
+            if (first_btn != null) {
+                first_btn.grab_focus ();
+            }
+        }
+
+        private bool is_context_popover_open () {
+            return context_popover != null && context_popover.visible;
+        }
+
+        private void dismiss_context_popover () {
+            if (context_popover != null) {
+                var pop = context_popover;
+                context_popover = null;
+                pop.popdown ();
+                if (pop.get_parent () != null) {
+                    pop.unparent ();
+                }
+            }
+        }
+
+        private void copy_to_clipboard (string text) {
+            var display = get_display ();
+            if (display != null) {
+                display.get_clipboard ().set_text (text);
+            }
+
+            // Persist clipboard via wl-copy on Wayland so content survives immediate window hide
+            if (is_wayland_display (display)) {
+                string? wl_copy = Environment.find_program_in_path ("wl-copy");
+                if (wl_copy != null) {
+                    try {
+                        var sub = new Subprocess (
+                            SubprocessFlags.STDIN_PIPE | SubprocessFlags.STDOUT_SILENCE | SubprocessFlags.STDERR_SILENCE,
+                            wl_copy
+                        );
+                        var pipe = sub.get_stdin_pipe ();
+                        if (pipe != null) {
+                            size_t written;
+                            pipe.write_all (text.data, out written, null);
+                            pipe.close (null);
+                        }
+                    } catch (Error e) {
+                        // Gdk.Clipboard already set above
+                    }
+                }
+            }
+        }
+
+        // Focus-loss auto-dismiss state machine
+        private void cancel_focus_timers () {
+            if (arm_source_id != 0) {
+                Source.remove (arm_source_id);
+                arm_source_id = 0;
+            }
+            if (dismiss_source_id != 0) {
+                Source.remove (dismiss_source_id);
+                dismiss_source_id = 0;
+            }
+        }
+
+        private void on_active_changed () {
+            if (keep_open || hiding || !visible) {
+                return;
+            }
+
+            if (is_active) {
+                if (dismiss_source_id != 0) {
+                    Source.remove (dismiss_source_id);
+                    dismiss_source_id = 0;
+                }
+                if (!auto_dismiss_armed && arm_source_id == 0) {
+                    arm_source_id = Timeout.add (FOCUS_ARM_MS, () => {
+                        arm_source_id = 0;
+                        if (visible && !hiding && is_active) {
+                            auto_dismiss_armed = true;
+                        }
+                        return Source.REMOVE;
+                    });
+                }
+                return;
+            }
+
+            // Never dismiss while a Gtk.Popover context menu is open
+            if (is_context_popover_open ()) {
+                return;
+            }
+
+            // Before stably active for 400ms (e.g., Super-key release bounce), cancel arming and wait
+            if (!auto_dismiss_armed) {
+                if (arm_source_id != 0) {
+                    Source.remove (arm_source_id);
+                    arm_source_id = 0;
+                }
+                return;
+            }
+
+            // Require focus to remain lost for 180ms before hiding
+            if (dismiss_source_id == 0) {
+                dismiss_source_id = Timeout.add (FOCUS_DISMISS_VERIFY_MS, check_focus_dismiss);
+            }
+        }
+
+        private bool check_focus_dismiss () {
+            dismiss_source_id = 0;
+            if (visible && !hiding && !keep_open && !is_active && !is_context_popover_open ()) {
+                hide_launcher ();
+            }
+            return Source.REMOVE;
+        }
+    }
+}
