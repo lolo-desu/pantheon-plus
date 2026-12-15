@@ -356,7 +356,7 @@ window.launcher-window.launcher-dark button.launcher-context-item:hover {
 
         private void ensure_window () {
             if (win == null) {
-                win = new LauncherWindow (this, config, service, keep_open, prefer_dark);
+                win = new LauncherWindow (this, config, service, keep_open, prefer_dark, fallback_bridge);
                 if (!daemon_mode && keep_open) {
                     win.close_request.connect (() => {
                         quit ();

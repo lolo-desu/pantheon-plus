@@ -301,10 +301,10 @@ index 00000000..60da69aa
 +    }
 +}
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index 047e0523..daa5ea66 100644
+index 0c7a3726..80c892eb 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
-@@ -323,6 +323,25 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -537,6 +537,25 @@ public class Gala.DesktopIntegration : GLib.Object {
          window.@delete (wm.get_display ().get_current_time ());
      }
  
@@ -331,28 +331,26 @@ index 047e0523..daa5ea66 100644
          bool active,
          uint left,
 diff --git a/src/WindowManager.vala b/src/WindowManager.vala
-index 34369932..bb5f1781 100644
+index 295cbb08..30cabeec 100644
 --- a/src/WindowManager.vala
 +++ b/src/WindowManager.vala
-@@ -118,9 +118,17 @@ namespace Gala {
-             int64 created_us;
-         }
- 
+@@ -131,6 +131,15 @@ namespace Gala {
+         private Gee.HashSet<Meta.Window> emerge_suppress_size_change = new Gee.HashSet<Meta.Window> ();
+         private GLib.HashTable<Meta.Window, EmergeRequest> emerge_origins =
+             new GLib.HashTable<Meta.Window, EmergeRequest> (direct_hash, direct_equal);
++
 +        private struct GenieTargetInfo {
 +            float x;
 +            float y;
 +            float icon_size;
 +        }
 +
-         private Gee.HashSet<Meta.WindowActor> emerging = new Gee.HashSet<Meta.WindowActor> ();
-         private GLib.HashTable<Meta.Window, EmergeRequest?> emerge_origins =
-             new GLib.HashTable<Meta.Window, EmergeRequest?> (direct_hash, direct_equal);
 +        private GLib.HashTable<Meta.Window, GenieTargetInfo?> genie_targets =
 +            new GLib.HashTable<Meta.Window, GenieTargetInfo?> (direct_hash, direct_equal);
          private const int64 PENDING_EMERGE_TTL_US = 5 * 1000 * 1000;
+         private const uint PENDING_EMERGE_PREVIEW_TTL_MS = 3500;
          private const int64 PENDING_EMERGE_DRAG_TTL_US = 1500 * 1000;
-         private const int64 DRAG_HANDOFF_MAX_WAIT_US = 180 * 1000;
-@@ -329,6 +337,9 @@ namespace Gala {
+@@ -345,6 +354,9 @@ namespace Gala {
              display.grab_op_end.connect (() => {
                  has_active_wm_grab = false;
              });
@@ -362,7 +360,7 @@ index 34369932..bb5f1781 100644
  
              stage.show ();
  
-@@ -1037,50 +1048,166 @@ namespace Gala {
+@@ -1058,50 +1070,166 @@ namespace Gala {
              changing_size.remove (actor);
          }
  
@@ -483,9 +481,9 @@ index 34369932..bb5f1781 100644
          }
  
          private async void animate_minimize (Meta.WindowActor actor) {
--            emerge_origins.remove (actor.meta_window);
+-            discard_emerge_origin (actor.meta_window);
 +            unowned var window = actor.meta_window;
-+            emerge_origins.remove (window);
++            discard_emerge_origin (window);
  
 -            if (actor.get_meta_window ().window_type != NORMAL) {
 +            if (window.window_type != NORMAL || !Meta.Prefs.get_gnome_animations ()) {
@@ -504,9 +502,7 @@ index 34369932..bb5f1781 100644
              minimizing.add (actor);
  
 -            var builder = new TransitionBuilder (actor, AnimationDuration.HIDE, EASE_IN_EXPO);
-+            float target_x, target_y, icon_w;
-+            resolve_genie_target (window, out target_x, out target_y, out icon_w);
- 
+-
 -            Mtk.Rectangle icon = {};
 -            if (actor.get_meta_window ().get_icon_geometry (out icon)) {
 -                // Fix icon position and size according to ui scaling factor.
@@ -515,14 +511,16 @@ index 34369932..bb5f1781 100644
 -                icon.y = Utils.scale_to_int (icon.y, ui_scale);
 -                icon.width = Utils.scale_to_int (icon.width, ui_scale);
 -                icon.height = Utils.scale_to_int (icon.height, ui_scale);
-+            float box_x_off, box_y_off;
-+            capture_pre_genie_offset (actor, out box_x_off, out box_y_off);
++            float target_x, target_y, icon_w;
++            resolve_genie_target (window, out target_x, out target_y, out icon_w);
  
 -                actor.set_pivot_point (
 -                    (actor.x - icon.x) / (icon.width - actor.width),
 -                    (actor.y - icon.y) / (icon.height - actor.height)
 -                );
--
++            float box_x_off, box_y_off;
++            capture_pre_genie_offset (actor, out box_x_off, out box_y_off);
+ 
 -                builder.add_property ("scale-x", (double) (icon.width / actor.width));
 -                builder.add_property ("scale-y", (double) (icon.height / actor.height));
 -            } else {
@@ -553,16 +551,16 @@ index 34369932..bb5f1781 100644
              actor.set_pivot_point (0.0f, 0.0f);
              minimizing.remove (actor);
              minimize_completed (actor);
-@@ -1445,6 +1572,8 @@ namespace Gala {
+@@ -1658,6 +1786,8 @@ namespace Gala {
              }
  
              if (emerge_req != null) {
 +                cleanup_genie_effect (actor);
 +                genie_targets.remove (window);
                  unminimizing.add (actor);
-                 if (emerge_req.continue_drag) {
-                     yield animate_emerge_drag (actor);
-@@ -1456,24 +1585,54 @@ namespace Gala {
+                 if (emerge_req.has_rect) {
+                     apply_drop_target_rect (window, emerge_req.target_rect);
+@@ -1677,24 +1807,54 @@ namespace Gala {
                  return;
              }
  
@@ -625,16 +623,16 @@ index 34369932..bb5f1781 100644
              unminimizing.remove (actor);
              unminimize_completed (actor);
          }
-@@ -1601,6 +1760,8 @@ namespace Gala {
+@@ -1856,6 +2016,8 @@ namespace Gala {
          public override void destroy (Meta.WindowActor actor) {
              cancel_drag_grab_handoff (actor.meta_window);
-             emerge_origins.remove (actor.meta_window);
+             discard_emerge_origin (actor.meta_window);
 +            genie_targets.remove (actor.meta_window);
 +            cleanup_genie_effect (actor);
              actor.remove_all_transitions ();
  
              animate_destroy.begin (actor);
-@@ -1674,6 +1835,7 @@ namespace Gala {
+@@ -1936,6 +2098,7 @@ namespace Gala {
                  return;
              }
  
@@ -642,7 +640,7 @@ index 34369932..bb5f1781 100644
              actor.remove_all_transitions ();
              actor.opacity = 255U;
              actor.set_scale (1.0, 1.0);
-@@ -1686,6 +1848,8 @@ namespace Gala {
+@@ -1948,6 +2111,8 @@ namespace Gala {
          }
  
          public override void kill_window_effects (Meta.WindowActor actor) {
@@ -652,7 +650,7 @@ index 34369932..bb5f1781 100644
                  size_change_completed (actor);
              }
 diff --git a/src/meson.build b/src/meson.build
-index 5f6bf410..2e9d9bd5 100644
+index 22fc2151..041e9d2d 100644
 --- a/src/meson.build
 +++ b/src/meson.build
 @@ -23,6 +23,7 @@ gala_bin_sources = files(

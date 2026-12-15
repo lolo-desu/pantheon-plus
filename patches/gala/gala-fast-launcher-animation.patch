@@ -1,5 +1,5 @@
 diff --git a/src/WindowManager.vala b/src/WindowManager.vala
-index 99ebafa3..e0412096 100644
+index 99ebafa3..13fb5e52 100644
 --- a/src/WindowManager.vala
 +++ b/src/WindowManager.vala
 @@ -1099,6 +1099,21 @@ namespace Gala {
@@ -24,31 +24,47 @@ index 99ebafa3..e0412096 100644
          private async void animate_map (Meta.WindowActor actor) {
              var window = actor.meta_window;
  
-@@ -1111,6 +1126,13 @@ namespace Gala {
+@@ -1111,6 +1126,22 @@ namespace Gala {
                          actor.set_position (outer_rect.x, outer_rect.y);
                      }
  
 +                    if (is_fast_utility_popup (window)) {
-+                        var builder = new TransitionBuilder (actor, 60, EASE_OUT_QUAD);
++                        actor.set_pivot_point (0.5f, 0.25f);
++
++                        var builder = new TransitionBuilder (actor, 130, Clutter.AnimationMode.EASE_OUT_CUBIC);
 +                        builder.add_property_with_from ("opacity", 0U, 255U);
++                        builder.add_property_with_from ("scale-x", 0.975, 1.0);
++                        builder.add_property_with_from ("scale-y", 0.975, 1.0);
++                        builder.add_property_with_from ("translation-y", 6.0f, 0.0f);
 +                        yield builder.run ();
++
++                        actor.translation_y = 0.0f;
++                        actor.set_scale (1.0, 1.0);
++                        actor.set_pivot_point (0.0f, 0.0f);
 +                        break;
 +                    }
 +
                      actor.set_pivot_point (0.5f, 1.0f);
  
                      var builder = new TransitionBuilder (actor, AnimationDuration.HIDE, EASE_OUT_EXPO);
-@@ -1153,6 +1175,17 @@ namespace Gala {
+@@ -1153,6 +1184,24 @@ namespace Gala {
  
              switch (window.window_type) {
                  case Meta.WindowType.NORMAL:
 +                    if (is_fast_utility_popup (window)) {
++                        actor.set_pivot_point (0.5f, 0.25f);
 +                        actor.show ();
 +
-+                        var builder = new TransitionBuilder (actor, 45, EASE_OUT_QUAD);
++                        var builder = new TransitionBuilder (actor, 100, Clutter.AnimationMode.EASE_IN_CUBIC);
 +                        builder.add_property_with_from ("opacity", 255U, 0U);
++                        builder.add_property_with_from ("scale-x", 1.0, 0.98);
++                        builder.add_property_with_from ("scale-y", 1.0, 0.98);
++                        builder.add_property_with_from ("translation-y", 0.0f, 4.0f);
 +                        yield builder.run ();
 +
++                        actor.translation_y = 0.0f;
++                        actor.set_scale (1.0, 1.0);
++                        actor.set_pivot_point (0.0f, 0.0f);
 +                        Utils.clear_window_cache (window);
 +                        break;
 +                    }
@@ -56,3 +72,21 @@ index 99ebafa3..e0412096 100644
                      actor.set_pivot_point (0.5f, 0.5f);
                      actor.show ();
  
+@@ -1206,6 +1255,7 @@ namespace Gala {
+             actor.remove_all_transitions ();
+             actor.opacity = 255U;
+             actor.set_scale (1.0, 1.0);
++            actor.translation_y = 0.0f;
+             actor.rotation_angle_x = 0.0;
+             actor.set_pivot_point (0.0f, 0.0f);
+ 
+@@ -1222,6 +1272,9 @@ namespace Gala {
+             end_animation (ref mapping, actor);
+             end_animation (ref destroying, actor);
+             end_animation (ref changing_size, actor);
++            actor.translation_y = 0.0f;
++            actor.set_scale (1.0, 1.0);
++            actor.set_pivot_point (0.0f, 0.0f);
+         }
+ 
+         public override void switch_workspace (int from, int to, Meta.MotionDirection direction) {

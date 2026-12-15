@@ -33,14 +33,28 @@ namespace GalaPopShell {
         public const string BUS_NAME = "com.System76.PopShell";
         public const string OBJECT_PATH = "/com/System76/PopShell";
 
+        private class WindowEntry : GLib.Object {
+            public WindowItem item;
+            public int dock_index;
+            public string app_key;
+            public uint64 order_seq;
+            public uint64 window_id;
+            public uint64 app_first_seq;
+        }
+
         private unowned Gala.WindowManager? wm;
         private WindowHighlightOverlay? highlight_overlay = null;
         private uint32 generation = 1;
+        private uint32 fallback_generation = 2;
         private uint32 next_id = 1;
 
         private HashTable<uint64?, unowned Meta.Window> entity_to_window;
         private HashTable<unowned Meta.Window, uint64?> window_to_entity;
         private HashTable<unowned Meta.Window, ulong> unmanaged_handlers;
+
+        private GLib.Settings? dock_settings = null;
+        private ulong dock_changed_handler_id = 0;
+        private HashTable<string, int> dock_order;
 
         public PopShellDBus (Gala.WindowManager wm) {
             this.wm = wm;
@@ -48,10 +62,51 @@ namespace GalaPopShell {
             entity_to_window = new HashTable<uint64?, unowned Meta.Window> (uint64_hash, uint64_equal);
             window_to_entity = new HashTable<unowned Meta.Window, uint64?> (direct_hash, direct_equal);
             unmanaged_handlers = new HashTable<unowned Meta.Window, ulong> (direct_hash, direct_equal);
+            dock_order = new HashTable<string, int> (str_hash, str_equal);
+            init_dock_order_watcher ();
+        }
+
+        private void init_dock_order_watcher () {
+            var schema_source = SettingsSchemaSource.get_default ();
+            if (schema_source == null) {
+                return;
+            }
+            var schema = schema_source.lookup ("io.elementary.dock", true);
+            if (schema == null || !schema.has_key ("launchers")) {
+                return;
+            }
+            dock_settings = new GLib.Settings ("io.elementary.dock");
+            dock_changed_handler_id = dock_settings.changed["launchers"].connect (() => {
+                reload_dock_order ();
+            });
+            reload_dock_order ();
+        }
+
+        private void reload_dock_order () {
+            dock_order.remove_all ();
+            if (dock_settings == null) {
+                return;
+            }
+            string[] launchers = dock_settings.get_strv ("launchers");
+            for (int i = 0; i < launchers.length; i++) {
+                string key = normalize_desktop_id (launchers[i]);
+                if (key.length > 0 && !dock_order.contains (key)) {
+                    dock_order.insert (key, i);
+                }
+            }
         }
 
         [DBus (visible = false)]
         public void cleanup () {
+            if (dock_settings != null) {
+                if (dock_changed_handler_id != 0 && SignalHandler.is_connected (dock_settings, dock_changed_handler_id)) {
+                    dock_settings.disconnect (dock_changed_handler_id);
+                }
+                dock_changed_handler_id = 0;
+                dock_settings = null;
+            }
+            dock_order.remove_all ();
+
             if (highlight_overlay != null) {
                 highlight_overlay.clear ();
                 highlight_overlay.destroy ();
@@ -83,7 +138,8 @@ namespace GalaPopShell {
             int active_ws_idx = ws_mgr.get_active_workspace_index ();
 
             var tab_list = display.get_tab_list (Meta.TabList.NORMAL, null);
-            var items = new GenericArray<WindowItem?> ();
+            var entries = new GenericArray<WindowEntry> ();
+            var min_seq_by_app = new HashTable<string, uint64?> (str_hash, str_equal);
 
             foreach (unowned Meta.Window w in tab_list) {
                 if (!should_include_window (w)) {
@@ -115,22 +171,94 @@ namespace GalaPopShell {
                     }
                 }
 
-                items.add (WindowItem () {
+                uint64 stable_seq = (uint64) w.get_stable_sequence ();
+                uint64 win_id = w.get_id ();
+                uint64 order_seq = (stable_seq > 0) ? stable_seq : win_id;
+
+                string?[] match_candidates = {
+                    desktop_entry,
+                    w.get_gtk_application_id (),
+                    w.get_sandboxed_app_id (),
+                    w.get_wm_class (),
+                    w.get_wm_class_instance (),
+                    app_name
+                };
+                int dock_idx;
+                string app_key = resolve_dock_app_key (
+                    match_candidates,
+                    "win:%llu".printf (win_id),
+                    out dock_idx
+                );
+
+                var entry = new WindowEntry ();
+                entry.item = WindowItem () {
                     entity = entity,
                     name = title,
                     description = description,
                     desktop_entry = desktop_entry
-                });
+                };
+                entry.dock_index = dock_idx;
+                entry.app_key = app_key;
+                entry.order_seq = order_seq;
+                entry.window_id = win_id;
+                entry.app_first_seq = order_seq;
+                entries.add (entry);
+
+                uint64? cur_min = min_seq_by_app.lookup (app_key);
+                if (cur_min == null || order_seq < (!) cur_min) {
+                    min_seq_by_app.insert (app_key, order_seq);
+                }
             }
 
-            int count = (int) items.length;
+            int count = (int) entries.length;
             if (count <= 0) {
                 return new WindowItem[0];
             }
 
+            for (int i = 0; i < count; i++) {
+                var e = entries[i];
+                uint64? min_seq = min_seq_by_app.lookup (e.app_key);
+                if (min_seq != null) {
+                    e.app_first_seq = (!) min_seq;
+                }
+            }
+
+            // Fixed left-to-right Dock order (never MRU):
+            // 1. Pinned Dock apps strictly by io.elementary.dock launchers index 0..N-1.
+            // 2. Unpinned running apps after all pinned apps, grouped by app and sorted
+            //    by their earliest open window's stable creation sequence.
+            // 3. Multiple windows of the same app in stable ascending creation sequence.
+            entries.sort ((a, b) => {
+                if (a.dock_index != b.dock_index) {
+                    return (a.dock_index < b.dock_index) ? -1 : 1;
+                }
+                if (a.dock_index == int.MAX) {
+                    if (a.app_first_seq != b.app_first_seq) {
+                        return (a.app_first_seq < b.app_first_seq) ? -1 : 1;
+                    }
+                    int key_cmp = strcmp (a.app_key, b.app_key);
+                    if (key_cmp != 0) {
+                        return key_cmp;
+                    }
+                }
+                if (a.order_seq != b.order_seq) {
+                    return (a.order_seq < b.order_seq) ? -1 : 1;
+                }
+                if (a.window_id != b.window_id) {
+                    return (a.window_id < b.window_id) ? -1 : 1;
+                }
+                if (a.item.entity.gen != b.item.entity.gen) {
+                    return (a.item.entity.gen < b.item.entity.gen) ? -1 : 1;
+                }
+                if (a.item.entity.id != b.item.entity.id) {
+                    return (a.item.entity.id < b.item.entity.id) ? -1 : 1;
+                }
+                return 0;
+            });
+
             WindowItem[] result = new WindowItem[count];
             for (int i = 0; i < count; i++) {
-                result[i] = items[i];
+                result[i] = entries[i].item;
             }
             return result;
         }
@@ -220,13 +348,26 @@ namespace GalaPopShell {
                 return key_to_entity (existing);
             }
 
-            uint32 id = next_id++;
-            if (next_id == 0) {
-                generation++;
-                next_id = 1;
+            uint32 gen = generation;
+            uint32 id = (uint32) w.get_stable_sequence ();
+            uint64 key = entity_to_key (gen, id);
+
+            if (id == 0 || entity_to_window.contains (key)) {
+                gen = fallback_generation;
+                do {
+                    id = next_id++;
+                    if (next_id == 0) {
+                        fallback_generation++;
+                        if (fallback_generation == generation) {
+                            fallback_generation++;
+                        }
+                        gen = fallback_generation;
+                        next_id = 1;
+                    }
+                    key = entity_to_key (gen, id);
+                } while (entity_to_window.contains (key));
             }
 
-            uint64 key = entity_to_key (generation, id);
             entity_to_window.insert (key, w);
             window_to_entity.insert (w, key);
 
@@ -234,9 +375,50 @@ namespace GalaPopShell {
             unmanaged_handlers.insert (w, handler_id);
 
             return WindowEntity () {
-                gen = generation,
+                gen = gen,
                 id = id
             };
+        }
+
+        private string resolve_dock_app_key (
+            string?[] candidates,
+            string fallback_key,
+            out int dock_index
+        ) {
+            dock_index = int.MAX;
+            string first_norm = "";
+            foreach (unowned string? cand in candidates) {
+                string norm = normalize_desktop_id (cand);
+                if (norm.length == 0) {
+                    continue;
+                }
+                if (first_norm.length == 0) {
+                    first_norm = norm;
+                }
+                if (dock_order.contains (norm)) {
+                    dock_index = dock_order.lookup (norm);
+                    return norm;
+                }
+            }
+            return (first_norm.length > 0) ? first_norm : fallback_key;
+        }
+
+        private static string normalize_desktop_id (string? raw) {
+            if (raw == null) {
+                return "";
+            }
+            string s = raw.strip ();
+            if (s.length == 0) {
+                return "";
+            }
+            if (s.index_of_char ('/') >= 0) {
+                s = Path.get_basename (s);
+            }
+            s = s.down ();
+            if (s.has_suffix (".desktop")) {
+                s = s.substring (0, s.length - 8);
+            }
+            return s;
         }
 
         private void on_window_unmanaged (Meta.Window w) {

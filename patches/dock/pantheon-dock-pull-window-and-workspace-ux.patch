@@ -268,10 +268,10 @@ index bfd5c8a..451167b 100644
 +    font-size: 0.85em;
 +}
 diff --git a/src/AppSystem/Launcher.vala b/src/AppSystem/Launcher.vala
-index ac64b5f..028fd2f 100644
+index ac64b5f..c594480 100644
 --- a/src/AppSystem/Launcher.vala
 +++ b/src/AppSystem/Launcher.vala
-@@ -59,8 +59,16 @@ public class Dock.Launcher : BaseItem {
+@@ -59,8 +59,20 @@ public class Dock.Launcher : BaseItem {
  
      private uint queue_dnd_cycle_id = 0;
  
@@ -284,11 +284,15 @@ index ac64b5f..028fd2f 100644
 +    private uint64 focused_uid_on_press = 0;
 +    private bool dragging_pull = false;
 +    private bool pulled_to_window = false;
++    private bool awaiting_pull_release = false;
++    private uint pull_release_timeout_id = 0;
++    private int64 last_pull_drag_end_us = 0;
 +    private ulong drag_pulled_handler_id = 0;
++    private ulong drag_released_handler_id = 0;
  
      public Launcher (App app) {
          Object (app: app, group: Group.LAUNCHER);
-@@ -243,13 +251,20 @@ public class Dock.Launcher : BaseItem {
+@@ -243,13 +255,20 @@ public class Dock.Launcher : BaseItem {
  
          gesture_click.button = 0;
          gesture_click.pressed.connect (() => {
@@ -310,12 +314,13 @@ index ac64b5f..028fd2f 100644
          });
          gesture_click.released.connect (on_click_released);
  
-@@ -312,17 +327,35 @@ public class Dock.Launcher : BaseItem {
+@@ -312,17 +331,77 @@ public class Dock.Launcher : BaseItem {
          add_controller (drop_controller_motion);
          drop_controller_motion.enter.connect (queue_dnd_cycle);
          drop_controller_motion.leave.connect (remove_dnd_cycle);
 +
 +        drag_pulled_handler_id = WindowSystem.get_default ().dock_icon_drag_pulled.connect (on_dock_icon_drag_pulled);
++        drag_released_handler_id = WindowSystem.get_default ().dock_icon_drag_released.connect (on_dock_icon_drag_released);
      }
  
      ~Launcher () {
@@ -330,13 +335,54 @@ index ac64b5f..028fd2f 100644
 +        }
 +    }
 +
++    private void clear_pull_release_wait () {
++        awaiting_pull_release = false;
++        if (pull_release_timeout_id != 0) {
++            Source.remove (pull_release_timeout_id);
++            pull_release_timeout_id = 0;
++        }
++    }
++
++    private void arm_pull_release_failsafe () {
++        if (pull_release_timeout_id != 0) {
++            Source.remove (pull_release_timeout_id);
++        }
++        pull_release_timeout_id = Timeout.add_seconds (20, () => {
++            pull_release_timeout_id = 0;
++            awaiting_pull_release = false;
++            return Source.REMOVE;
++        });
++    }
++
++    private static string strip_desktop_suffix (string id) {
++        if (id.ascii_down ().has_suffix (".desktop")) {
++            return id.slice (0, id.length - 8);
++        }
++        return id;
++    }
++
++    private bool app_id_matches (string candidate) {
++        string my_app_id = app.app_info.get_id () ?? "";
++        if (candidate == "" || my_app_id == "") {
++            return false;
++        }
++        return strip_desktop_suffix (candidate).ascii_casecmp (strip_desktop_suffix (my_app_id)) == 0;
++    }
++
 +    private void disconnect_launcher_signals () {
++        clear_pull_release_wait ();
++        unowned var ws = WindowSystem.get_default ();
 +        if (drag_pulled_handler_id != 0) {
-+            unowned var ws = WindowSystem.get_default ();
 +            if (SignalHandler.is_connected (ws, drag_pulled_handler_id)) {
 +                SignalHandler.disconnect (ws, drag_pulled_handler_id);
 +            }
 +            drag_pulled_handler_id = 0;
++        }
++        if (drag_released_handler_id != 0) {
++            if (SignalHandler.is_connected (ws, drag_released_handler_id)) {
++                SignalHandler.disconnect (ws, drag_released_handler_id);
++            }
++            drag_released_handler_id = 0;
 +        }
      }
  
@@ -348,7 +394,7 @@ index ac64b5f..028fd2f 100644
          base.cleanup ();
          bounce_down = null;
          bounce_up = null;
-@@ -332,17 +365,47 @@ public class Dock.Launcher : BaseItem {
+@@ -332,17 +411,47 @@ public class Dock.Launcher : BaseItem {
      }
  
      private void on_click_released (int n_press, double x, double y) {
@@ -398,7 +444,7 @@ index ac64b5f..028fd2f 100644
                  } else {
                      app.launch (context);
                  }
-@@ -360,6 +423,90 @@ public class Dock.Launcher : BaseItem {
+@@ -360,6 +469,90 @@ public class Dock.Launcher : BaseItem {
          }
      }
  
@@ -489,7 +535,7 @@ index ac64b5f..028fd2f 100644
      private void animate_launch () {
          if (bounce_up.state == PLAYING || bounce_down.state == PLAYING) {
              return;
-@@ -406,7 +553,77 @@ public class Dock.Launcher : BaseItem {
+@@ -406,7 +599,99 @@ public class Dock.Launcher : BaseItem {
          );
      }
  
@@ -500,9 +546,11 @@ index ac64b5f..028fd2f 100644
 +        }
 +    }
 +
-+    protected override void drag_started (Gtk.DragSource source, Gdk.Drag drag) {
++    protected override void drag_started (ImmediateDragSource source, Gdk.Drag drag) {
++        clear_pull_release_wait ();
 +        pulled_to_window = false;
 +        dragging_pull = false;
++        last_pull_drag_end_us = 0;
 +
 +        if (!edit_drag_mode && DockSettings.get_default ().dock_pull_to_window) {
 +            dragging_pull = true;
@@ -515,27 +563,46 @@ index ac64b5f..028fd2f 100644
 +    protected override void drag_ended () {
 +        if (dragging_pull) {
 +            dragging_pull = false;
++            last_pull_drag_end_us = GLib.get_monotonic_time ();
 +            WindowSystem.get_default ().end_dock_icon_drag.begin ();
 +        }
 +        pulled_to_window = false;
 +    }
 +
 +    private void on_dock_icon_drag_pulled (string app_id, uint64 uid, int cursor_x, int cursor_y) {
-+        if (!dragging_pull) {
++        bool within_grace = (last_pull_drag_end_us > 0) &&
++            ((GLib.get_monotonic_time () - last_pull_drag_end_us) < 400 * 1000);
++        if (!dragging_pull && !within_grace) {
 +            return;
 +        }
 +
-+        string my_app_id = app.app_info.get_id () ?? "";
-+        if (app_id != my_app_id && (app_id + ".desktop") != my_app_id) {
++        if (!app_id_matches (app_id)) {
 +            return;
 +        }
 +
 +        pulled_to_window = true;
 +        dragging_pull = false;
++        last_pull_drag_end_us = 0;
++        awaiting_pull_release = true;
++        arm_pull_release_failsafe ();
 +
 +        if (drag_source != null) {
-+            drag_source.cancel ();
++            drag_source.cancel_drag ();
 +        }
++    }
++
++    private void on_dock_icon_drag_released (string app_id, uint64 uid, int drop_x, int drop_y) {
++        if (!awaiting_pull_release && !dragging_pull) {
++            return;
++        }
++
++        if (!app_id_matches (app_id)) {
++            return;
++        }
++
++        clear_pull_release_wait ();
++        dragging_pull = false;
++        last_pull_drag_end_us = 0;
 +
 +        if (uid == 0) {
 +            var display = Gdk.Display.get_default ();
@@ -550,6 +617,7 @@ index ac64b5f..028fd2f 100644
      protected override bool drag_cancelled (Gdk.Drag drag, Gdk.DragCancelReason reason) {
 +        if (dragging_pull) {
 +            dragging_pull = false;
++            last_pull_drag_end_us = GLib.get_monotonic_time ();
 +            WindowSystem.get_default ().end_dock_icon_drag.begin ();
 +        }
 +
@@ -567,8 +635,25 @@ index ac64b5f..028fd2f 100644
          if (app.pinned && reason == NO_TARGET) {
              var popover = new PoofPopover ();
  
+diff --git a/src/Application.vala b/src/Application.vala
+index 224b310..d0f5431 100644
+--- a/src/Application.vala
++++ b/src/Application.vala
+@@ -12,6 +12,12 @@ public class Dock.Application : Gtk.Application {
+         base.startup ();
+ 
+         Granite.init ();
++
++        unowned var gtk_settings = Gtk.Settings.get_default ();
++        if (gtk_settings != null) {
++            gtk_settings.gtk_dnd_drag_threshold = 4;
++        }
++
+         ShellKeyGrabber.init ();
+         GalaDBus.init.begin ();
+         DockSettings.get_default ();
 diff --git a/src/BaseItem.vala b/src/BaseItem.vala
-index 4493c84..7cc5686 100644
+index 4493c84..bc37085 100644
 --- a/src/BaseItem.vala
 +++ b/src/BaseItem.vala
 @@ -30,9 +30,17 @@ public class Dock.BaseItem : Gtk.Box {
@@ -616,7 +701,7 @@ index 4493c84..7cc5686 100644
  
      protected Gtk.Overlay overlay;
      protected Gtk.GestureClick gesture_click;
-+    protected Gtk.DragSource? drag_source = null;
++    protected ImmediateDragSource? drag_source = null;
  
      private ZoomBin zoom_bin;
      protected Granite.Bin bin { get; private set; }
@@ -645,15 +730,22 @@ index 4493c84..7cc5686 100644
              current_pos = val;
          });
  
-@@ -203,6 +225,7 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -203,6 +225,14 @@ public class Dock.BaseItem : Gtk.Box {
  
          gesture_click = new Gtk.GestureClick ();
          gesture_click.pressed.connect (() => {
++            if (open_tooltip_timeout_id > 0) {
++                GLib.Source.remove (open_tooltip_timeout_id);
++                open_tooltip_timeout_id = 0;
++            }
++            if (popover_tooltip.visible) {
++                popover_tooltip.popdown ();
++            }
 +            press_modifiers = query_current_modifiers (gesture_click);
              unowned var gtk_settings = Gtk.Settings.get_default ();
              bool anim_enabled = gtk_settings == null || gtk_settings.gtk_enable_animations;
              if (!moving &&
-@@ -216,6 +239,9 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -216,6 +246,9 @@ public class Dock.BaseItem : Gtk.Box {
              }
          });
          gesture_click.released.connect (() => {
@@ -663,7 +755,7 @@ index 4493c84..7cc5686 100644
              set_zoom_pressed (false);
              if (gesture_click.get_current_button () != Gdk.BUTTON_PRIMARY) {
                  ItemManager.get_default ().wake_zoom_animation ();
-@@ -238,15 +264,17 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -238,17 +271,19 @@ public class Dock.BaseItem : Gtk.Box {
              return;
          }
  
@@ -679,12 +771,15 @@ index 4493c84..7cc5686 100644
  
 -        var drag_source = new Gtk.DragSource () {
 -            actions = MOVE
-+        drag_source = new Gtk.DragSource () {
++        drag_source = new ImmediateDragSource () {
 +            actions = Gdk.DragAction.MOVE | Gdk.DragAction.COPY
          };
-         add_controller (drag_source);
+-        add_controller (drag_source);
++        drag_source.attach_to (this);
          drag_source.prepare.connect (on_drag_prepare);
-@@ -278,6 +306,9 @@ public class Dock.BaseItem : Gtk.Box {
+         drag_source.drag_begin.connect (on_drag_begin);
+         drag_source.drag_cancel.connect (on_drag_cancel);
+@@ -278,6 +313,9 @@ public class Dock.BaseItem : Gtk.Box {
  
      public void set_revealed (bool revealed) {
          if (!revealed) {
@@ -694,7 +789,7 @@ index 4493c84..7cc5686 100644
              set_zoom_pressed (false);
              ItemManager.get_default ().wake_zoom_animation ();
          }
-@@ -345,23 +376,98 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -345,23 +383,98 @@ public class Dock.BaseItem : Gtk.Box {
          timed_animation = null;
      }
  
@@ -747,7 +842,7 @@ index 4493c84..7cc5686 100644
          drag_offset_y = (int) y;
  
 +        if (group == Group.LAUNCHER) {
-+            var state = press_modifiers | query_current_modifiers (drag_source);
++            var state = press_modifiers | query_current_modifiers (drag_source.gesture);
 +            edit_drag_mode = ((state & EDIT_DRAG_MODIFIERS) != 0);
 +        } else {
 +            edit_drag_mode = true;
@@ -759,7 +854,7 @@ index 4493c84..7cc5686 100644
      }
  
 -    private void on_drag_begin (Gtk.DragSource drag_source, Gdk.Drag drag) {
-+    private void on_drag_begin (Gtk.DragSource source, Gdk.Drag drag) {
++    private void on_drag_begin (ImmediateDragSource source, Gdk.Drag drag) {
 +        WorkspaceGridPopover.close_active ();
 +
 +        if (open_tooltip_timeout_id > 0) {
@@ -771,7 +866,7 @@ index 4493c84..7cc5686 100644
 +        }
 +
 +        if (group == Group.LAUNCHER && !edit_drag_mode) {
-+            var state = press_modifiers | query_current_modifiers (source);
++            var state = press_modifiers | query_current_modifiers (source.gesture);
 +            if ((state & EDIT_DRAG_MODIFIERS) != 0 ||
 +                drag.get_selected_action () == Gdk.DragAction.COPY) {
 +                edit_drag_mode = true;
@@ -787,7 +882,7 @@ index 4493c84..7cc5686 100644
 +        drag_started (source, drag);
      }
  
-+    protected virtual void drag_started (Gtk.DragSource source, Gdk.Drag drag) {}
++    protected virtual void drag_started (ImmediateDragSource source, Gdk.Drag drag) {}
 +
      private bool on_drag_cancel (Gdk.Drag drag, Gdk.DragCancelReason reason) {
 +        drag_in_progress = false;
@@ -795,7 +890,7 @@ index 4493c84..7cc5686 100644
          moving = false;
          return drag_cancelled (drag, reason);
      }
-@@ -371,18 +477,111 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -371,18 +484,111 @@ public class Dock.BaseItem : Gtk.Box {
      }
  
      private void on_drag_end () {
@@ -910,7 +1005,7 @@ index 4493c84..7cc5686 100644
      }
  
      /**
-@@ -400,27 +599,52 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -400,27 +606,52 @@ public class Dock.BaseItem : Gtk.Box {
      }
  
      private bool on_drop (Value val) {
@@ -1026,6 +1121,250 @@ index 4442ea7..b653582 100644
 +        }
      }
  }
+diff --git a/src/ImmediateDragSource.vala b/src/ImmediateDragSource.vala
+new file mode 100644
+index 0000000..a397861
+--- /dev/null
++++ b/src/ImmediateDragSource.vala
+@@ -0,0 +1,238 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0
++ *
++ * Zero-delay DnD gesture source for Pantheon Dock.
++ *
++ * GTK 4.24 introduced a hardcoded 100ms hold timer inside Gtk.DragSource that
++ * silently drops all pointer motion during the first 100ms after button press,
++ * forcing users to press-and-hold Dock icons before dragging. This helper wraps
++ * public Gtk.GestureDrag + Gdk.Drag.begin() + Gtk.DragIcon APIs to begin native
++ * Wayland/X11 DnD on the very first motion crossing a crisp 4px threshold with
++ * 0ms hold delay.
++ */
++
++public class Dock.ImmediateDragSource : GLib.Object {
++    public const double DEFAULT_DRAG_THRESHOLD = 4.0;
++
++    public Gdk.DragAction actions { get; set; default = Gdk.DragAction.MOVE | Gdk.DragAction.COPY; }
++    public double threshold { get; set; default = DEFAULT_DRAG_THRESHOLD; }
++    public Gtk.GestureDrag gesture { get; private set; }
++
++    public signal Gdk.ContentProvider? prepare (double x, double y);
++    public signal void drag_begin (Gdk.Drag drag);
++    public signal bool drag_cancel (Gdk.Drag drag, Gdk.DragCancelReason reason);
++    public signal void drag_end (Gdk.Drag drag, bool delete_data);
++
++    private unowned Gtk.Widget? attached_widget = null;
++    private Gdk.Drag? active_drag = null;
++    private Gdk.Paintable? icon_paintable = null;
++    private int icon_hot_x = 0;
++    private int icon_hot_y = 0;
++    private double start_x = 0.0;
++    private double start_y = 0.0;
++    private bool start_valid = false;
++    private ulong drag_cancel_id = 0;
++    private ulong drag_finished_id = 0;
++
++    construct {
++        gesture = new Gtk.GestureDrag ();
++        gesture.drag_begin.connect (on_gesture_begin);
++        gesture.drag_update.connect (on_gesture_update);
++        gesture.drag_end.connect (on_gesture_end);
++        gesture.cancel.connect (on_gesture_cancel);
++    }
++
++    ~ImmediateDragSource () {
++        disconnect_drag_signals ();
++        active_drag = null;
++        icon_paintable = null;
++        attached_widget = null;
++    }
++
++    public void attach_to (Gtk.Widget widget) {
++        attached_widget = widget;
++        widget.add_controller (gesture);
++    }
++
++    public unowned Gdk.Drag? get_drag () {
++        return active_drag;
++    }
++
++    public void set_icon (Gdk.Paintable? paintable, int hot_x, int hot_y) {
++        icon_paintable = paintable;
++        icon_hot_x = hot_x;
++        icon_hot_y = hot_y;
++
++        if (active_drag != null && paintable != null) {
++            Gtk.DragIcon.set_from_paintable (active_drag, paintable, hot_x, hot_y);
++        }
++    }
++
++    public void cancel_drag () {
++        if (active_drag == null) {
++            return;
++        }
++
++        var drag = active_drag;
++        disconnect_drag_signals ();
++        active_drag = null;
++        icon_paintable = null;
++
++        bool handled = drag_cancel (drag, Gdk.DragCancelReason.USER_CANCELLED);
++        drag_end (drag, false);
++        drag.drop_done (handled);
++    }
++
++    private void disconnect_drag_signals () {
++        if (active_drag == null) {
++            drag_cancel_id = 0;
++            drag_finished_id = 0;
++            return;
++        }
++
++        if (drag_cancel_id != 0) {
++            if (SignalHandler.is_connected (active_drag, drag_cancel_id)) {
++                SignalHandler.disconnect (active_drag, drag_cancel_id);
++            }
++            drag_cancel_id = 0;
++        }
++
++        if (drag_finished_id != 0) {
++            if (SignalHandler.is_connected (active_drag, drag_finished_id)) {
++                SignalHandler.disconnect (active_drag, drag_finished_id);
++            }
++            drag_finished_id = 0;
++        }
++    }
++
++    private void on_gesture_begin (double x, double y) {
++        start_x = x;
++        start_y = y;
++        start_valid = true;
++    }
++
++    private void on_gesture_end (double offset_x, double offset_y) {
++        start_valid = false;
++    }
++
++    private void on_gesture_cancel (Gdk.EventSequence? sequence) {
++        start_valid = false;
++    }
++
++    private void on_gesture_update (double offset_x, double offset_y) {
++        if (!start_valid || active_drag != null) {
++            return;
++        }
++
++        double eff_threshold = threshold.clamp (1.0, 32.0);
++        if ((offset_x * offset_x + offset_y * offset_y) < (eff_threshold * eff_threshold)) {
++            return;
++        }
++
++        start_valid = false;
++
++        var widget = attached_widget ?? gesture.get_widget ();
++        if (widget == null) {
++            return;
++        }
++
++        var native = widget.get_native ();
++        if (native == null) {
++            return;
++        }
++
++        var surface = native.get_surface ();
++        if (surface == null) {
++            return;
++        }
++
++        var device = gesture.get_device ();
++        if (device == null) {
++            return;
++        }
++
++        var seat = device.get_seat ();
++        if (seat != null && device == seat.get_keyboard ()) {
++            device = seat.get_pointer ();
++        }
++        if (device == null) {
++            return;
++        }
++
++        double dx = Math.round (offset_x);
++        double dy = Math.round (offset_y);
++
++        var content = prepare (start_x, start_y);
++        if (content == null) {
++            return;
++        }
++
++        var drag = Gdk.Drag.begin (surface, device, content, actions, dx, dy);
++        if (drag == null) {
++            return;
++        }
++
++        // Claim sequence and reset sibling gestures (such as GestureClick) so
++        // releasing the mouse never fires a click after DnD has started.
++        gesture.set_state (Gtk.EventSequenceState.CLAIMED);
++        var controllers = widget.observe_controllers ();
++        uint n_controllers = controllers.get_n_items ();
++        for (uint i = 0; i < n_controllers; i++) {
++            var ctrl = controllers.get_item (i) as Gtk.EventController;
++            if (ctrl != null && ctrl != gesture && ctrl is Gtk.Gesture) {
++                ctrl.reset ();
++            }
++        }
++
++        active_drag = drag;
++        icon_paintable = null;
++
++        drag_begin (drag);
++
++        // Reset self after drag_begin so query_current_modifiers(source.gesture)
++        // still sees the current event during drag_begin.
++        gesture.reset ();
++
++        if (active_drag != drag) {
++            return;
++        }
++
++        var drag_icon = new Gtk.DragIcon.get_for_drag (drag);
++        if (drag_icon.get_child () == null && icon_paintable != null) {
++            Gtk.DragIcon.set_from_paintable (drag, icon_paintable, icon_hot_x, icon_hot_y);
++        }
++
++        drag_finished_id = drag.dnd_finished.connect (on_gdk_drag_finished);
++        drag_cancel_id = drag.cancel.connect (on_gdk_drag_cancel);
++    }
++
++    private void on_gdk_drag_finished () {
++        if (active_drag == null) {
++            return;
++        }
++
++        var drag = active_drag;
++        disconnect_drag_signals ();
++        active_drag = null;
++        icon_paintable = null;
++
++        bool delete_data = (drag.get_selected_action () == Gdk.DragAction.MOVE);
++        drag_end (drag, delete_data);
++        drag.drop_done (true);
++    }
++
++    private void on_gdk_drag_cancel (Gdk.DragCancelReason reason) {
++        if (active_drag == null) {
++            return;
++        }
++
++        var drag = active_drag;
++        disconnect_drag_signals ();
++        active_drag = null;
++        icon_paintable = null;
++
++        bool handled = drag_cancel (drag, reason);
++        drag_end (drag, false);
++        drag.drop_done (handled);
++    }
++}
 diff --git a/src/ItemGroup.vala b/src/ItemGroup.vala
 index e485cb2..55533b6 100644
 --- a/src/ItemGroup.vala
@@ -1202,14 +1541,15 @@ index 2d05ae0..03ba418 100644
  
      private void update_transparency () {
 diff --git a/src/WindowSystem/DesktopIntegration.vala b/src/WindowSystem/DesktopIntegration.vala
-index a29cda8..4627972 100644
+index a29cda8..99c896c 100644
 --- a/src/WindowSystem/DesktopIntegration.vala
 +++ b/src/WindowSystem/DesktopIntegration.vala
-@@ -22,14 +22,22 @@ public interface Dock.DesktopIntegration : GLib.Object {
+@@ -22,14 +22,23 @@ public interface Dock.DesktopIntegration : GLib.Object {
      public signal void windows_changed ();
      public signal void active_workspace_changed ();
      public signal void workspace_removed (int index);
 +    public signal void dock_icon_drag_pulled (string app_id, uint64 uid, int cursor_x, int cursor_y);
++    public signal void dock_icon_drag_released (string app_id, uint64 uid, int drop_x, int drop_y);
  
      public abstract async RunningApplication[] get_running_applications () throws GLib.DBusError, GLib.IOError;
      public abstract async Window[] get_windows () throws GLib.DBusError, GLib.IOError;
@@ -1304,28 +1644,32 @@ index 76dd315..1c0cc35 100644
      }
  }
 diff --git a/src/WindowSystem/WindowSystem.vala b/src/WindowSystem/WindowSystem.vala
-index de3c9ff..acb13d4 100644
+index de3c9ff..60ca6c7 100644
 --- a/src/WindowSystem/WindowSystem.vala
 +++ b/src/WindowSystem/WindowSystem.vala
-@@ -10,6 +10,7 @@
+@@ -10,6 +10,8 @@
      }
  
      public signal void workspace_removed (int index);
 +    public signal void dock_icon_drag_pulled (string app_id, uint64 uid, int cursor_x, int cursor_y);
++    public signal void dock_icon_drag_released (string app_id, uint64 uid, int drop_x, int drop_y);
  
      public DesktopIntegration? desktop_integration { get; private set; }
      public GLib.GenericArray<Window> windows { get; private owned set; }
-@@ -36,6 +37,9 @@
+@@ -36,6 +38,12 @@
              desktop_integration.windows_changed.connect (sync_windows);
              desktop_integration.active_workspace_changed.connect (sync_active_workspace);
              desktop_integration.workspace_removed.connect ((index) => workspace_removed (index));
 +            desktop_integration.dock_icon_drag_pulled.connect ((app_id, uid, cursor_x, cursor_y) => {
 +                dock_icon_drag_pulled (app_id, uid, cursor_x, cursor_y);
 +            });
++            desktop_integration.dock_icon_drag_released.connect ((app_id, uid, drop_x, drop_y) => {
++                dock_icon_drag_released (app_id, uid, drop_x, drop_y);
++            });
          } catch (Error e) {
              critical ("Failed to get desktop integration: %s", e.message);
          }
-@@ -90,4 +94,115 @@
+@@ -90,4 +98,115 @@
              critical ("Failed to move window to workspace: %s", e.message);
          }
      }
@@ -1852,10 +2196,10 @@ index 1243d06..4409cb8 100644
      public void window_entered (Window window) {
 diff --git a/src/WorkspaceSystem/WorkspaceGridPopover.vala b/src/WorkspaceSystem/WorkspaceGridPopover.vala
 new file mode 100644
-index 0000000..be7c0b3
+index 0000000..fd1f72c
 --- /dev/null
 +++ b/src/WorkspaceSystem/WorkspaceGridPopover.vala
-@@ -0,0 +1,1232 @@
+@@ -0,0 +1,1233 @@
 +/*
 + * SPDX-License-Identifier: GPL-3.0
 + *
@@ -2935,7 +3279,7 @@ index 0000000..be7c0b3
 +        });
 +        tile_box.add_controller (click);
 +
-+        var tile_drag = new Gtk.DragSource () {
++        var tile_drag = new ImmediateDragSource () {
 +            actions = Gdk.DragAction.MOVE
 +        };
 +        tile_drag.prepare.connect ((x, y) => {
@@ -2982,7 +3326,8 @@ index 0000000..be7c0b3
 +        tile_drag.drag_end.connect ((drag, delete_data) => {
 +            finish_drag_ui (true);
 +        });
-+        tile_box.add_controller (tile_drag);
++        tile_drag.attach_to (tile_box);
++        tile_box.set_data<ImmediateDragSource> ("tile-drag-source", tile_drag);
 +
 +        return new Gtk.FlowBoxChild () {
 +            child = tile_box,
@@ -3349,10 +3694,18 @@ index 36a8e64..71f3299 100644
 +    }
  }
 diff --git a/src/meson.build b/src/meson.build
-index b8d5a70..2640957 100644
+index b8d5a70..7f2039e 100644
 --- a/src/meson.build
 +++ b/src/meson.build
-@@ -31,6 +31,7 @@ sources = [
+@@ -5,6 +5,7 @@ sources = [
+     'BottomMargin.vala',
+     'ContainerItem.vala',
+     'DockSettings.vala',
++    'ImmediateDragSource.vala',
+     'ItemGroup.vala',
+     'ItemManager.vala',
+     'MainWindow.vala',
+@@ -31,6 +32,7 @@ sources = [
      'WorkspaceSystem' / 'DynamicWorkspaceItem.vala',
      'WorkspaceSystem' / 'IconGroup.vala',
      'WorkspaceSystem' / 'Workspace.vala',

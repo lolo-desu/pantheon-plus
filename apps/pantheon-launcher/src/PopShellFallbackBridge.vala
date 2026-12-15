@@ -35,15 +35,30 @@ namespace PantheonLauncher {
             public string title;
             public string description;
             public string desktop_entry;
-            public bool has_focus;
-            public bool is_hidden;
-            public int64 appeared_time;
+            public int dock_index;
+            public string app_key;
+            public uint64 app_first_uid;
         }
 
         private unowned DBusConnection conn;
+        private DockOrderTracker dock_order;
+        private HashTable<uint64?, string> last_desktop_entries;
 
         public PopShellFallbackService (DBusConnection conn) {
             this.conn = conn;
+            this.dock_order = new DockOrderTracker ();
+            this.last_desktop_entries = new HashTable<uint64?, string> (uint64_hash, uint64_equal);
+        }
+
+        [DBus (visible = false)]
+        public void cleanup () {
+            dock_order.cleanup ();
+            last_desktop_entries.remove_all ();
+        }
+
+        [DBus (visible = false)]
+        public string? lookup_cached_desktop_entry (uint64 entity_key) {
+            return last_desktop_entries.lookup (entity_key);
         }
 
         public FallbackWindowItem[] window_list () throws DBusError, IOError {
@@ -75,6 +90,8 @@ namespace PantheonLauncher {
             var list_var = win_reply.get_child_value (0);
             size_t count = list_var.n_children ();
             var candidates = new GenericArray<WindowCandidate> ();
+            var min_uid_by_app = new HashTable<string, uint64?> (str_hash, str_equal);
+            last_desktop_entries.remove_all ();
 
             for (size_t i = 0; i < count; i++) {
                 var entry = list_var.get_child_value (i);
@@ -88,20 +105,14 @@ namespace PantheonLauncher {
                 string raw_title = "";
                 string app_id = "";
                 string wm_class = "";
-                bool has_focus = false;
-                bool is_hidden = false;
                 int32 ws_idx = -1;
                 bool on_all_ws = false;
-                int64 appeared = 0;
 
                 dict.lookup ("title", "s", out raw_title);
                 dict.lookup ("app-id", "s", out app_id);
                 dict.lookup ("wm-class", "s", out wm_class);
-                dict.lookup ("has-focus", "b", out has_focus);
-                dict.lookup ("is-hidden", "b", out is_hidden);
                 dict.lookup ("workspace-index", "i", out ws_idx);
                 dict.lookup ("on-all-workspaces", "b", out on_all_ws);
-                dict.lookup ("time-appeared-on-workspace", "x", out appeared);
 
                 if (is_excluded_id (app_id) || is_excluded_id (wm_class)) {
                     continue;
@@ -124,29 +135,66 @@ namespace PantheonLauncher {
                         : ws_label;
                 }
 
+                string?[] match_candidates = { desktop_entry, app_id, wm_class, app_name };
+                int dock_idx;
+                string app_key = dock_order.resolve_app_key (
+                    match_candidates,
+                    "win:%llu".printf (uid),
+                    out dock_idx
+                );
+
                 var cand = new WindowCandidate ();
                 cand.uid = uid;
                 cand.title = title;
                 cand.description = description;
                 cand.desktop_entry = desktop_entry;
-                cand.has_focus = has_focus;
-                cand.is_hidden = is_hidden;
-                cand.appeared_time = appeared;
+                cand.dock_index = dock_idx;
+                cand.app_key = app_key;
+                cand.app_first_uid = uid;
                 candidates.add (cand);
+
+                uint64? cur_min = min_uid_by_app.lookup (app_key);
+                if (cur_min == null || uid < (!) cur_min) {
+                    min_uid_by_app.insert (app_key, uid);
+                }
+
+                if (desktop_entry.length > 0) {
+                    last_desktop_entries.insert (uid, desktop_entry);
+                } else if (app_key.length > 0) {
+                    last_desktop_entries.insert (uid, app_key);
+                }
             }
 
-            // Sort: focused first, then visible before hidden/minimized, then most recent first
+            for (uint i = 0; i < candidates.length; i++) {
+                var c = candidates[i];
+                uint64? min_uid = min_uid_by_app.lookup (c.app_key);
+                if (min_uid != null) {
+                    c.app_first_uid = (!) min_uid;
+                }
+            }
+
+            // Fixed left-to-right Dock order (never MRU):
+            // 1. Pinned Dock apps strictly by io.elementary.dock launchers index 0..N-1.
+            // 2. Unpinned running apps after all pinned apps, grouped by app and sorted
+            //    by their earliest open window's stable creation uid.
+            // 3. Multiple windows of the same app in stable ascending creation uid order.
             candidates.sort ((a, b) => {
-                if (a.has_focus != b.has_focus) {
-                    return a.has_focus ? -1 : 1;
+                if (a.dock_index != b.dock_index) {
+                    return (a.dock_index < b.dock_index) ? -1 : 1;
                 }
-                if (a.is_hidden != b.is_hidden) {
-                    return a.is_hidden ? 1 : -1;
+                if (a.dock_index == int.MAX) {
+                    if (a.app_first_uid != b.app_first_uid) {
+                        return (a.app_first_uid < b.app_first_uid) ? -1 : 1;
+                    }
+                    int key_cmp = strcmp (a.app_key, b.app_key);
+                    if (key_cmp != 0) {
+                        return key_cmp;
+                    }
                 }
-                if (a.appeared_time != b.appeared_time) {
-                    return (a.appeared_time > b.appeared_time) ? -1 : 1;
+                if (a.uid != b.uid) {
+                    return (a.uid < b.uid) ? -1 : 1;
                 }
-                return strcmp (a.title, b.title);
+                return 0;
             });
 
             FallbackWindowItem[] result = new FallbackWindowItem[candidates.length];
@@ -312,6 +360,23 @@ namespace PantheonLauncher {
             }
             return null;
         }
+
+        private static uint uint64_hash (uint64? key) {
+            if (key == null) {
+                return 0;
+            }
+            uint64 v = (!) key;
+            return (uint) (v ^ (v >> 32));
+        }
+
+        private static bool uint64_equal (uint64? a, uint64? b) {
+            if (a == null || b == null) {
+                return a == b;
+            }
+            uint64 va = (!) a;
+            uint64 vb = (!) b;
+            return va == vb;
+        }
     }
 
     public class PopShellFallbackBridge : GLib.Object {
@@ -319,6 +384,7 @@ namespace PantheonLauncher {
         private const string OBJECT_PATH = "/com/System76/PopShell";
 
         public signal void settled (bool acquired);
+        public bool active { get; private set; default = false; }
 
         private uint bus_owner_id = 0;
         private uint object_reg_id = 0;
@@ -326,11 +392,19 @@ namespace PantheonLauncher {
         private PopShellFallbackService? service = null;
         private bool did_settle = false;
 
+        public string? lookup_cached_desktop_entry (uint64 entity_key) {
+            if (service == null) {
+                return null;
+            }
+            return service.lookup_cached_desktop_entry (entity_key);
+        }
+
         public void start () {
             if (bus_owner_id != 0) {
                 return;
             }
             did_settle = false;
+            active = false;
             bus_owner_id = Bus.own_name (
                 BusType.SESSION,
                 BUS_NAME,
@@ -342,6 +416,7 @@ namespace PantheonLauncher {
         }
 
         public void stop () {
+            active = false;
             unregister_object ();
             if (bus_owner_id != 0) {
                 Bus.unown_name (bus_owner_id);
@@ -363,11 +438,13 @@ namespace PantheonLauncher {
         }
 
         private void on_name_acquired (DBusConnection conn, string name) {
+            active = true;
             debug ("PopShellFallback: acquired %s (Gala DesktopIntegration fallback active)", name);
             emit_settled (true);
         }
 
         private void on_name_lost (DBusConnection? conn, string name) {
+            active = false;
             debug ("PopShellFallback: %s owned by another service (yielding cleanly)", name);
             unregister_object ();
             emit_settled (false);
@@ -378,7 +455,10 @@ namespace PantheonLauncher {
                 bus_conn.unregister_object (object_reg_id);
                 object_reg_id = 0;
             }
-            service = null;
+            if (service != null) {
+                service.cleanup ();
+                service = null;
+            }
         }
 
         private void emit_settled (bool acquired) {

@@ -22,12 +22,16 @@ set -euo pipefail
 #      top-edge barrier push / popover / focus) + root-level HideTracker modal & grab-op suppression
 #      (removes edge barriers and ignores hover/triggers during Gala modals such as Win+Shift+S
 #      libpantheon-snip.so and during window drags)
-#   8. Fast popup map/destroy animations for pantheon-launcher (io.elementary.pantheon.launcher)
-#      and pantheon-clip (io.elementary.pantheon.clip): zero-displacement pure opacity fade —
-#      60ms EASE_OUT_QUAD open (opacity 0->255) and 45ms EASE_OUT_QUAD close (opacity 255->0)
-#   9. Dock icon pull-to-window morphing & workspace popover helpers on DesktopIntegration
-#      (BeginDockIconDrag / EndDockIconDrag / DockIconDragPulled / EmergeWindowFromPoint /
-#      CloseWindow) plus 250ms EASE_OUT_EXPO point-emerge animation in WindowManagerGala
+#   8. Crisp micro-animations for pantheon-launcher (io.elementary.pantheon.launcher)
+#      and pantheon-clip (io.elementary.pantheon.clip): 130ms EASE_OUT_CUBIC open
+#      (pivot 0.5/0.25, opacity 0->255, scale 0.975->1.0, translation-y 6->0) and
+#      100ms EASE_IN_CUBIC close (opacity 255->0, scale 1.0->0.98, translation-y 0->4)
+#   9. Dock icon pull-to-window frosted glass preview card (Gala.DockPullPreviewActor with
+#      Dock-matched Gaussian blur, protruding bottom 52px app icon & layered drop shadows,
+#      320ms EASE_OUT_EXPO bloom, bottom cancel zone) + DesktopIntegration D-Bus hooks
+#      (BeginDockIconDrag / EndDockIconDrag / DockIconDragPulled / DockIconDragReleased /
+#      EmergeWindowFromPoint / CloseWindow) + 340ms EASE_OUT_EXPO cross-morph on release
+#      into a comfortable fixed floating window size (with 3.5s resting preview for launches)
 #  10. Compositor Gaussian background blur for io.elementary.dock's workspace grid popup via
 #      Gala.BlurManager (BLUR_RADIUS=12 BackgroundBlurEffect matching the Dock bar) +
 #      DesktopIntegration SetDockPopoverBlur / SetDockPopoverBlurOpacity D-Bus hooks and

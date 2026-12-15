@@ -1,36 +1,43 @@
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index cf0b631a..02c30c50 100644
+index cf0b631a..5ee2c4f2 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
-@@ -21,11 +21,22 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -21,11 +21,29 @@ public class Gala.DesktopIntegration : GLib.Object {
      public signal void windows_changed ();
      public signal void active_workspace_changed ();
      public signal void workspace_removed (int index);
 +    public signal void dock_icon_drag_pulled (string app_id, uint64 uid, int cursor_x, int cursor_y);
++    public signal void dock_icon_drag_released (string app_id, uint64 uid, int drop_x, int drop_y);
 +
-+    private const uint DOCK_DRAG_FAILSAFE_TIMEOUT_SECONDS = 15;
-+    private const int DOCK_DRAG_PULL_THRESHOLD_PX = 104;
++    private const uint DOCK_DRAG_FAILSAFE_TIMEOUT_SECONDS = 20;
++    private const int DOCK_DRAG_PULL_THRESHOLD_PX = 84;
++    private const int DOCK_DRAG_CANCEL_ZONE_PX = 64;
++    private const uint DOCK_DRAG_RELEASE_POLL_MS = 16;
++    private const int DROP_WINDOW_MARGIN_PX = 24;
  
      private unowned WindowManagerGala wm;
      private WindowOverview window_overview;
      private GLib.HashTable<Meta.Window, int64?> time_appeared_on_workspace;
  
 +    private ulong dock_drag_cursor_handler_id = 0;
++    private ulong dock_drag_stage_event_handler_id = 0;
++    private uint dock_drag_release_poll_id = 0;
 +    private uint dock_drag_timeout_id = 0;
 +    private string? dock_drag_app_id = null;
 +    private uint64 dock_drag_preferred_uid = 0;
 +    private Graphene.Point dock_drag_start_pos = {};
 +    private float dock_drag_threshold = DOCK_DRAG_PULL_THRESHOLD_PX;
++    private DockPullPreviewActor? dock_drag_preview = null;
 +
      public DesktopIntegration (WindowManagerGala wm, WindowOverview window_overview) {
          this.wm = wm;
          this.window_overview = window_overview;
-@@ -62,6 +73,256 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -62,6 +80,463 @@ public class Gala.DesktopIntegration : GLib.Object {
          });
      }
  
 +    ~DesktopIntegration () {
-+        cleanup_dock_icon_drag ();
++        cleanup_dock_icon_drag (true);
 +    }
 +
 +    private unowned Meta.CursorTracker? get_cursor_tracker () {
@@ -67,7 +74,7 @@ index cf0b631a..02c30c50 100644
 +        return strip_desktop_suffix (candidate).ascii_casecmp (strip_desktop_suffix (target_id)) == 0;
 +    }
 +
-+    private void cleanup_dock_icon_drag () {
++    private void cleanup_dock_icon_drag (bool dismiss_preview = true) {
 +        if (dock_drag_cursor_handler_id != 0) {
 +            unowned var cursor_tracker = get_cursor_tracker ();
 +            if (cursor_tracker != null) {
@@ -76,9 +83,27 @@ index cf0b631a..02c30c50 100644
 +            dock_drag_cursor_handler_id = 0;
 +        }
 +
++        if (dock_drag_stage_event_handler_id != 0) {
++            if (wm.stage != null && SignalHandler.is_connected (wm.stage, dock_drag_stage_event_handler_id)) {
++                SignalHandler.disconnect (wm.stage, dock_drag_stage_event_handler_id);
++            }
++            dock_drag_stage_event_handler_id = 0;
++        }
++
++        if (dock_drag_release_poll_id != 0) {
++            Source.remove (dock_drag_release_poll_id);
++            dock_drag_release_poll_id = 0;
++        }
++
 +        if (dock_drag_timeout_id != 0) {
 +            Source.remove (dock_drag_timeout_id);
 +            dock_drag_timeout_id = 0;
++        }
++
++        if (dismiss_preview && dock_drag_preview != null) {
++            var preview = dock_drag_preview;
++            dock_drag_preview = null;
++            preview.play_cancel_collapse ();
 +        }
 +
 +        dock_drag_app_id = null;
@@ -172,7 +197,71 @@ index cf0b631a..02c30c50 100644
 +        return best;
 +    }
 +
-+    private void prepare_and_emerge_window (Meta.Window window, float x, float y, bool continue_drag = false) {
++    private bool is_in_cancel_zone (float cursor_x, float cursor_y, out int mon_idx, out float ui_scale) {
++        unowned var display = wm.get_display ();
++        mon_idx = display.get_monitor_index_for_rect ({
++            (int) Math.roundf (cursor_x),
++            (int) Math.roundf (cursor_y),
++            1,
++            1
++        });
++        if (mon_idx < 0) {
++            mon_idx = display.get_current_monitor ();
++        }
++        if (mon_idx < 0) {
++            mon_idx = display.get_primary_monitor ();
++        }
++
++        var mon_geom = display.get_monitor_geometry (mon_idx);
++        ui_scale = mon_idx >= 0
++            ? Utils.get_ui_scaling_factor (display, mon_idx)
++            : 1.0f;
++
++        float cancel_y = (float) (mon_geom.y + mon_geom.height)
++            - (float) Utils.scale_to_int (DOCK_DRAG_CANCEL_ZONE_PX, ui_scale);
++        return cursor_y >= cancel_y;
++    }
++
++    private Mtk.Rectangle compute_drop_window_rect (int mon_idx, float drop_x, float drop_y, float ui_scale) {
++        unowned var display = wm.get_display ();
++        unowned var active_ws = display.get_workspace_manager ().get_active_workspace ();
++        Mtk.Rectangle work_area = active_ws != null
++            ? active_ws.get_work_area_for_monitor (mon_idx)
++            : display.get_monitor_geometry (mon_idx);
++
++        if (work_area.width <= 0 || work_area.height <= 0) {
++            work_area = display.get_monitor_geometry (mon_idx);
++        }
++
++        int margin = Utils.scale_to_int (DROP_WINDOW_MARGIN_PX, ui_scale);
++        double min_w = 720.0 * ui_scale;
++        double max_w = 1440.0 * ui_scale;
++        double min_h = 480.0 * ui_scale;
++        double max_h = 920.0 * ui_scale;
++
++        int max_avail_w = int.max (240, work_area.width - margin * 2);
++        int max_avail_h = int.max (180, work_area.height - margin * 2);
++
++        int clamped_min_w = int.min ((int) Math.round (min_w), max_avail_w);
++        int clamped_min_h = int.min ((int) Math.round (min_h), max_avail_h);
++
++        int target_w = ((int) Math.round (((double) work_area.width * 0.62).clamp (min_w, max_w)))
++            .clamp (clamped_min_w, max_avail_w);
++        int target_h = ((int) Math.round (((double) work_area.height * 0.68).clamp (min_h, max_h)))
++            .clamp (clamped_min_h, max_avail_h);
++
++        int min_x = work_area.x + margin;
++        int max_x = int.max (min_x, work_area.x + work_area.width - margin - target_w);
++        int min_y = work_area.y + margin;
++        int max_y = int.max (min_y, work_area.y + work_area.height - margin - target_h);
++
++        int target_x = ((int) Math.round (drop_x) - target_w / 2).clamp (min_x, max_x);
++        int target_y = ((int) Math.round (drop_y) - target_h / 2).clamp (min_y, max_y);
++
++        return { target_x, target_y, target_w, target_h };
++    }
++
++    private void prepare_window_workspace (Meta.Window window) {
 +        unowned var multitasking_view = wm.multitasking_view;
 +        if (multitasking_view != null && multitasking_view.opened) {
 +            multitasking_view.close ();
@@ -185,15 +274,85 @@ index cf0b631a..02c30c50 100644
 +        ) {
 +            window.change_workspace (active_ws);
 +        }
++    }
 +
++    private void prepare_and_emerge_window (Meta.Window window, float x, float y, bool continue_drag = false) {
++        prepare_window_workspace (window);
 +        wm.emerge_window_from_point (window, x, y, continue_drag);
 +    }
 +
-+    private void on_dock_drag_cursor_moved () {
++    private void handle_dock_drag_release (Graphene.Point cur_pos) {
++        var preview = dock_drag_preview;
++        var app_id = dock_drag_app_id ?? "";
++        var preferred_uid = dock_drag_preferred_uid;
++
++        dock_drag_preview = null;
++        cleanup_dock_icon_drag (false);
++
++        if (preview == null) {
++            return;
++        }
++
++        int mon_idx;
++        float ui_scale;
++        if (is_in_cancel_zone (cur_pos.x, cur_pos.y, out mon_idx, out ui_scale)) {
++            preview.play_cancel_collapse ();
++            return;
++        }
++
++        var preview_rect = preview.get_card_rect ();
++        var target_rect = compute_drop_window_rect (mon_idx, cur_pos.x, cur_pos.y, ui_scale);
++        var target_window = resolve_dock_drag_target (app_id, preferred_uid);
++        uint64 target_uid = target_window != null ? target_window.get_id () : 0;
++        int drop_x = (int) Math.roundf (cur_pos.x);
++        int drop_y = (int) Math.roundf (cur_pos.y);
++
++        if (target_window != null) {
++            dock_icon_drag_released (app_id, target_uid, drop_x, drop_y);
++            prepare_window_workspace (target_window);
++            wm.emerge_window_from_rect (target_window, preview_rect, target_rect, preview);
++        } else {
++            if (app_id != "") {
++                wm.register_pending_emerge_rect (app_id, preview_rect, target_rect, preview);
++            } else {
++                preview.play_cancel_collapse ();
++            }
++            dock_icon_drag_released (app_id, 0, drop_x, drop_y);
++        }
++    }
++
++    private bool on_dock_drag_stage_event (Clutter.Event event) {
++        if (dock_drag_preview == null) {
++            return Clutter.EVENT_PROPAGATE;
++        }
++
++        if (event.get_type () == Clutter.EventType.BUTTON_RELEASE && event.get_button () == 1) {
++            Graphene.Point cur_pos;
++            unowned var cursor_tracker = get_cursor_tracker ();
++            if (cursor_tracker != null) {
++                cursor_tracker.get_pointer (out cur_pos, null);
++            } else {
++                float ex, ey;
++                event.get_coords (out ex, out ey);
++                cur_pos = Graphene.Point () { x = ex, y = ey };
++            }
++            handle_dock_drag_release (cur_pos);
++        }
++
++        return Clutter.EVENT_PROPAGATE;
++    }
++
++    private bool on_dock_drag_release_poll () {
++        if (dock_drag_preview == null) {
++            dock_drag_release_poll_id = 0;
++            return Source.REMOVE;
++        }
++
 +        unowned var cursor_tracker = get_cursor_tracker ();
 +        if (cursor_tracker == null) {
-+            cleanup_dock_icon_drag ();
-+            return;
++            dock_drag_release_poll_id = 0;
++            cleanup_dock_icon_drag (true);
++            return Source.REMOVE;
 +        }
 +
 +        Graphene.Point cur_pos;
@@ -201,32 +360,72 @@ index cf0b631a..02c30c50 100644
 +        cursor_tracker.get_pointer (out cur_pos, out mods);
 +
 +        if ((mods & Clutter.ModifierType.BUTTON1_MASK) == 0) {
-+            cleanup_dock_icon_drag ();
++            dock_drag_release_poll_id = 0;
++            handle_dock_drag_release (cur_pos);
++            return Source.REMOVE;
++        }
++
++        return Source.CONTINUE;
++    }
++
++    private void on_dock_drag_cursor_moved () {
++        unowned var cursor_tracker = get_cursor_tracker ();
++        if (cursor_tracker == null) {
++            cleanup_dock_icon_drag (true);
++            return;
++        }
++
++        Graphene.Point cur_pos;
++        Clutter.ModifierType mods;
++        cursor_tracker.get_pointer (out cur_pos, out mods);
++
++        if (dock_drag_preview != null) {
++            if ((mods & Clutter.ModifierType.BUTTON1_MASK) == 0) {
++                handle_dock_drag_release (cur_pos);
++                return;
++            }
++
++            dock_drag_preview.update_cursor_position (cur_pos.x, cur_pos.y);
++
++            int mon_idx;
++            float ui_scale;
++            bool in_cancel = is_in_cancel_zone (cur_pos.x, cur_pos.y, out mon_idx, out ui_scale);
++            dock_drag_preview.set_cancel_zone_hint (in_cancel);
++            return;
++        }
++
++        if ((mods & Clutter.ModifierType.BUTTON1_MASK) == 0) {
++            cleanup_dock_icon_drag (true);
 +            return;
 +        }
 +
 +        if (dock_drag_start_pos.y - cur_pos.y >= dock_drag_threshold) {
 +            var app_id = dock_drag_app_id ?? "";
 +            var preferred_uid = dock_drag_preferred_uid;
-+            cleanup_dock_icon_drag ();
-+
 +            var target_window = resolve_dock_drag_target (app_id, preferred_uid);
 +            uint64 target_uid = target_window != null ? target_window.get_id () : 0;
 +
-+            if (target_window == null && app_id != "") {
-+                wm.register_pending_emerge (app_id, cur_pos.x, cur_pos.y, true);
-+            }
++            int mon_idx;
++            float ui_scale;
++            is_in_cancel_zone (cur_pos.x, cur_pos.y, out mon_idx, out ui_scale);
++            var mon_geom = wm.get_display ().get_monitor_geometry (mon_idx);
 +
-+            dock_icon_drag_pulled (app_id, target_uid, (int) cur_pos.x, (int) cur_pos.y);
++            dock_drag_preview = new DockPullPreviewActor (app_id, target_window, mon_geom, ui_scale);
++            wm.ui_group.add_child (dock_drag_preview);
++            dock_drag_preview.update_cursor_position (cur_pos.x, cur_pos.y);
++            dock_drag_preview.play_bloom ();
 +
-+            if (target_window != null) {
-+                prepare_and_emerge_window (target_window, cur_pos.x, cur_pos.y, true);
++            if (wm.stage != null) {
++                dock_drag_stage_event_handler_id = wm.stage.captured_event.connect (on_dock_drag_stage_event);
 +            }
++            dock_drag_release_poll_id = Timeout.add (DOCK_DRAG_RELEASE_POLL_MS, on_dock_drag_release_poll);
++
++            dock_icon_drag_pulled (app_id, target_uid, (int) Math.roundf (cur_pos.x), (int) Math.roundf (cur_pos.y));
 +        }
 +    }
 +
 +    public void begin_dock_icon_drag (string app_id, uint64 preferred_uid) throws GLib.DBusError, GLib.IOError {
-+        cleanup_dock_icon_drag ();
++        cleanup_dock_icon_drag (true);
 +
 +        if (app_id == "" && preferred_uid == 0) {
 +            return;
@@ -260,13 +459,28 @@ index cf0b631a..02c30c50 100644
 +        dock_drag_cursor_handler_id = cursor_tracker.position_invalidated.connect (on_dock_drag_cursor_moved);
 +        dock_drag_timeout_id = Timeout.add_seconds (DOCK_DRAG_FAILSAFE_TIMEOUT_SECONDS, () => {
 +            dock_drag_timeout_id = 0;
-+            cleanup_dock_icon_drag ();
++            cleanup_dock_icon_drag (true);
 +            return Source.REMOVE;
 +        });
 +    }
 +
 +    public void end_dock_icon_drag () throws GLib.DBusError, GLib.IOError {
-+        cleanup_dock_icon_drag ();
++        if (dock_drag_preview != null) {
++            unowned var cursor_tracker = get_cursor_tracker ();
++            if (cursor_tracker != null) {
++                Graphene.Point cur_pos;
++                Clutter.ModifierType mods;
++                cursor_tracker.get_pointer (out cur_pos, out mods);
++                if ((mods & Clutter.ModifierType.BUTTON1_MASK) != 0) {
++                    // Ignore GTK4 DragSource.cancel() teardown while pointer button is still held.
++                    return;
++                }
++                handle_dock_drag_release (cur_pos);
++                return;
++            }
++        }
++
++        cleanup_dock_icon_drag (true);
 +    }
 +
 +    public void emerge_window_from_point (uint64 uid, int x, int y) throws GLib.DBusError, GLib.IOError {
@@ -282,44 +496,814 @@ index cf0b631a..02c30c50 100644
      public RunningApplication[] get_running_applications () throws GLib.DBusError, GLib.IOError {
          RunningApplication[] returned_apps = {};
          var apps = Gala.AppSystem.get_default ().get_running_apps ();
-diff --git a/src/WindowManager.vala b/src/WindowManager.vala
-index c3c184de..34369932 100644
---- a/src/WindowManager.vala
-+++ b/src/WindowManager.vala
-@@ -107,6 +107,32 @@ namespace Gala {
-         private Gee.HashSet<Meta.WindowActor> unminimizing = new Gee.HashSet<Meta.WindowActor> ();
-         private Gee.HashMap<Meta.WindowActor, SizeChangeInfo> pending_size_change = new Gee.HashMap<Meta.WindowActor, SizeChangeInfo> ();
-         private Gee.HashSet<Meta.WindowActor> changing_size = new Gee.HashSet<Meta.WindowActor> ();
-+        private struct EmergeRequest {
-+            Graphene.Point origin;
-+            bool continue_drag;
+diff --git a/src/Widgets/DockPullPreviewActor.vala b/src/Widgets/DockPullPreviewActor.vala
+new file mode 100644
+index 00000000..7b4d3661
+--- /dev/null
++++ b/src/Widgets/DockPullPreviewActor.vala
+@@ -0,0 +1,748 @@
++/*
++ * Copyright 2026 pantheon-plus contributors
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Dock-matched dark/light frosted glass pull-preview card with a protruding
++ * bottom 52px app icon and layered drop shadows. Follows the cursor while a
++ * Dock icon is dragged upward, collapses cleanly in the cancel zone, and
++ * cross-morphs into a comfortable fixed-size real window on mouse release.
++ */
++
++namespace Gala {
++    public class DockPullPreviewActor : Clutter.Actor {
++        private const int ICON_SIZE_LOGICAL = 52;
++        private const int ICON_OVERLAP_LOGICAL = 32;
++        private const int ICON_PROTRUDE_LOGICAL = ICON_SIZE_LOGICAL - ICON_OVERLAP_LOGICAL;
++        private const double CORNER_RADIUS_LOGICAL = 12.0;
++        private const int CARD_SHADOW_PAD_LOGICAL = 32;
++        private const int ICON_SHADOW_PAD_LOGICAL = 22;
++
++        private const uint BLOOM_SCALE_DURATION_MS = 320;
++        private const uint BLOOM_OPACITY_DURATION_MS = 110;
++        private const uint CANCEL_COLLAPSE_DURATION_MS = 200;
++        private const uint MORPH_FADE_DURATION_MS = 160;
++        private const double MIN_BLOOM_SCALE = 0.24;
++
++        private class CardShadowCanvas : CanvasActor {
++            public int card_w { get; construct; }
++            public int card_h { get; construct; }
++            public int pad { get; construct; }
++            public float ui_scale { get; construct; }
++
++            public CardShadowCanvas (int card_w, int card_h, int pad, float ui_scale) {
++                Object (card_w: card_w, card_h: card_h, pad: pad, ui_scale: ui_scale);
++            }
++
++            protected override void draw (Cairo.Context ctx, int width, int height) {
++                ctx.save ();
++                ctx.set_operator (Cairo.Operator.CLEAR);
++                ctx.paint ();
++                ctx.restore ();
++
++                if (width <= 0 || height <= 0) {
++                    return;
++                }
++
++                var is_dark = Drawing.StyleManager.get_instance ().prefers_color_scheme == Drawing.StyleManager.ColorScheme.DARK;
++                double radius = CORNER_RADIUS_LOGICAL * ui_scale;
++                double base_alpha = is_dark ? 0.44 : 0.24;
++
++                // Soft multi-layer ambient + elevation drop shadow around the card
++                ctx.save ();
++                ctx.set_operator (Cairo.Operator.OVER);
++                const int LAYERS = 8;
++                for (int i = LAYERS; i >= 1; i--) {
++                    double t = (double) i / (double) LAYERS;
++                    double spread = t * 18.0 * ui_scale;
++                    double y_off = (3.5 + t * 10.5) * ui_scale;
++                    double falloff = (1.0 - t) * (1.0 - t);
++                    double layer_alpha = base_alpha * (0.045 + 0.145 * falloff);
++
++                    Drawing.Utilities.cairo_rounded_rectangle (
++                        ctx,
++                        pad - spread * 0.65,
++                        pad + y_off - spread * 0.45,
++                        card_w + spread * 1.30,
++                        card_h + spread * 1.10,
++                        radius + spread * 0.55
++                    );
++                    ctx.set_source_rgba (0.0, 0.0, 0.0, layer_alpha);
++                    ctx.fill ();
++                }
++
++                // Punch out the exact frosted card interior so BackgroundBlurEffect
++                // never samples shadow pixels behind the translucent glass.
++                ctx.set_operator (Cairo.Operator.CLEAR);
++                Drawing.Utilities.cairo_rounded_rectangle (
++                    ctx,
++                    pad,
++                    pad,
++                    card_w,
++                    card_h,
++                    radius
++                );
++                ctx.fill ();
++                ctx.restore ();
++            }
 +        }
 +
-+        private struct PendingEmergeMatch {
-+            Graphene.Point origin;
-+            bool continue_drag;
-+            int64 created_us;
++        private class CardChromeCanvas : CanvasActor {
++            public float ui_scale { get; construct; }
++
++            public CardChromeCanvas (float ui_scale) {
++                Object (ui_scale: ui_scale);
++            }
++
++            protected override void draw (Cairo.Context ctx, int width, int height) {
++                ctx.save ();
++                ctx.set_operator (Cairo.Operator.CLEAR);
++                ctx.paint ();
++                ctx.restore ();
++
++                if (width <= 0 || height <= 0) {
++                    return;
++                }
++
++                var is_dark = Drawing.StyleManager.get_instance ().prefers_color_scheme == Drawing.StyleManager.ColorScheme.DARK;
++                double stroke = double.max (1.0, (double) Utils.scale_to_int (1, ui_scale));
++                double half_stroke = stroke * 0.5;
++                double outer_r = CORNER_RADIUS_LOGICAL * ui_scale;
++                double card_r = double.max (1.0, outer_r - half_stroke);
++
++                // 1. Dock-matched frosted glass fill
++                ctx.save ();
++                ctx.set_operator (Cairo.Operator.SOURCE);
++                Drawing.Utilities.cairo_rounded_rectangle (
++                    ctx,
++                    half_stroke,
++                    half_stroke,
++                    width - stroke,
++                    height - stroke,
++                    card_r
++                );
++
++                var glass_fill = new Cairo.Pattern.linear (0.0, half_stroke, 0.0, height - half_stroke);
++                if (is_dark) {
++                    glass_fill.add_color_stop_rgba (0.0, 42.0 / 255.0, 44.0 / 255.0, 49.0 / 255.0, 0.59);
++                    glass_fill.add_color_stop_rgba (0.5, 36.0 / 255.0, 38.0 / 255.0, 42.0 / 255.0, 0.58);
++                    glass_fill.add_color_stop_rgba (1.0, 30.0 / 255.0, 32.0 / 255.0, 36.0 / 255.0, 0.61);
++                } else {
++                    glass_fill.add_color_stop_rgba (0.0, 250.0 / 255.0, 250.0 / 255.0, 252.0 / 255.0, 0.68);
++                    glass_fill.add_color_stop_rgba (0.5, 246.0 / 255.0, 246.0 / 255.0, 246.0 / 255.0, 0.64);
++                    glass_fill.add_color_stop_rgba (1.0, 238.0 / 255.0, 240.0 / 255.0, 244.0 / 255.0, 0.62);
++                }
++                ctx.set_source (glass_fill);
++                ctx.fill_preserve ();
++
++                // 2. Minimalist floating-window chrome hint clipped inside the rounded card
++                ctx.save ();
++                ctx.clip ();
++                ctx.set_operator (Cairo.Operator.OVER);
++
++                double header_h = 26.0 * ui_scale;
++                if (is_dark) {
++                    ctx.set_source_rgba (1.0, 1.0, 1.0, 0.035);
++                } else {
++                    ctx.set_source_rgba (1.0, 1.0, 1.0, 0.24);
++                }
++                ctx.rectangle (0.0, 0.0, width, header_h);
++                ctx.fill ();
++
++                // Subtle hairline separating header hint from glass body
++                ctx.set_line_width (stroke);
++                if (is_dark) {
++                    ctx.set_source_rgba (1.0, 1.0, 1.0, 0.065);
++                } else {
++                    ctx.set_source_rgba (0.0, 0.0, 0.0, 0.06);
++                }
++                ctx.move_to (stroke, header_h + half_stroke);
++                ctx.line_to (width - stroke, header_h + half_stroke);
++                ctx.stroke ();
++
++                // 3 tiny muted titlebar dots at top-left
++                double dot_r = 3.0 * ui_scale;
++                double dot_y = header_h * 0.5;
++                double[] dot_xs = { 14.0 * ui_scale, 26.0 * ui_scale, 38.0 * ui_scale };
++                if (is_dark) {
++                    ctx.set_source_rgba (1.0, 1.0, 1.0, 0.22);
++                } else {
++                    ctx.set_source_rgba (0.0, 0.0, 0.0, 0.16);
++                }
++                foreach (double dot_x in dot_xs) {
++                    ctx.new_sub_path ();
++                    ctx.arc (dot_x, dot_y, dot_r, 0.0, Math.PI * 2.0);
++                    ctx.fill ();
++                }
++                ctx.restore ();
++
++                // 3. 4-edge specular inset bevel (top 0.36, sides 0.09, bottom 0.22 in dark mode)
++                ctx.set_operator (Cairo.Operator.OVER);
++                double inset = stroke * 1.5;
++                double inner_r = double.max (1.0, outer_r - inset);
++                if (width > inset * 2.0 && height > inset * 2.0) {
++                    Drawing.Utilities.cairo_rounded_rectangle (
++                        ctx,
++                        inset,
++                        inset,
++                        width - inset * 2.0,
++                        height - inset * 2.0,
++                        inner_r
++                    );
++
++                    var bevel = new Cairo.Pattern.linear (0.0, inset, 0.0, height - inset);
++                    if (is_dark) {
++                        bevel.add_color_stop_rgba (0.0, 1.0, 1.0, 1.0, 0.36);
++                        bevel.add_color_stop_rgba (0.14, 1.0, 1.0, 1.0, 0.09);
++                        bevel.add_color_stop_rgba (0.86, 1.0, 1.0, 1.0, 0.09);
++                        bevel.add_color_stop_rgba (1.0, 1.0, 1.0, 1.0, 0.22);
++                    } else {
++                        bevel.add_color_stop_rgba (0.0, 1.0, 1.0, 1.0, 0.78);
++                        bevel.add_color_stop_rgba (0.14, 1.0, 1.0, 1.0, 0.28);
++                        bevel.add_color_stop_rgba (0.86, 1.0, 1.0, 1.0, 0.28);
++                        bevel.add_color_stop_rgba (1.0, 1.0, 1.0, 1.0, 0.42);
++                    }
++                    ctx.set_line_width (stroke);
++                    ctx.set_source (bevel);
++                    ctx.stroke ();
++                }
++
++                // 4. Crisp 1px outer border
++                Drawing.Utilities.cairo_rounded_rectangle (
++                    ctx,
++                    half_stroke,
++                    half_stroke,
++                    width - stroke,
++                    height - stroke,
++                    card_r
++                );
++                ctx.set_line_width (stroke);
++                if (is_dark) {
++                    ctx.set_source_rgba (0.0, 0.0, 0.0, 0.72);
++                } else {
++                    ctx.set_source_rgba (0.0, 0.0, 0.0, 0.22);
++                }
++                ctx.stroke ();
++                ctx.restore ();
++            }
++        }
++
++        private class IconShadowCanvas : CanvasActor {
++            public int icon_px { get; construct; }
++            public int pad { get; construct; }
++            public float ui_scale { get; construct; }
++
++            public IconShadowCanvas (int icon_px, int pad, float ui_scale) {
++                Object (icon_px: icon_px, pad: pad, ui_scale: ui_scale);
++            }
++
++            protected override void draw (Cairo.Context ctx, int width, int height) {
++                ctx.save ();
++                ctx.set_operator (Cairo.Operator.CLEAR);
++                ctx.paint ();
++                ctx.restore ();
++
++                if (width <= 0 || height <= 0) {
++                    return;
++                }
++
++                var is_dark = Drawing.StyleManager.get_instance ().prefers_color_scheme == Drawing.StyleManager.ColorScheme.DARK;
++                double cx = pad + icon_px * 0.5;
++                double cy = pad + icon_px * 0.5;
++                double base_r = icon_px * 0.42;
++
++                ctx.save ();
++                ctx.set_operator (Cairo.Operator.OVER);
++
++                // Soft diffused ambient shadow directly beneath the protruding 52px icon
++                double ambient_y = cy + 6.0 * ui_scale;
++                double ambient_outer = base_r + 14.0 * ui_scale;
++                var ambient = new Cairo.Pattern.radial (cx, ambient_y, base_r * 0.18, cx, ambient_y, ambient_outer);
++                double peak_ambient = is_dark ? 0.50 : 0.34;
++                ambient.add_color_stop_rgba (0.0, 0.0, 0.0, 0.0, peak_ambient);
++                ambient.add_color_stop_rgba (0.48, 0.0, 0.0, 0.0, peak_ambient * 0.52);
++                ambient.add_color_stop_rgba (0.80, 0.0, 0.0, 0.0, peak_ambient * 0.14);
++                ambient.add_color_stop_rgba (1.0, 0.0, 0.0, 0.0, 0.0);
++                ctx.set_source (ambient);
++                ctx.paint ();
++
++                // Tighter grounded contact shadow around icon base
++                double contact_y = cy + 3.0 * ui_scale;
++                double contact_outer = base_r + 6.0 * ui_scale;
++                var contact = new Cairo.Pattern.radial (cx, contact_y, base_r * 0.15, cx, contact_y, contact_outer);
++                double peak_contact = is_dark ? 0.34 : 0.22;
++                contact.add_color_stop_rgba (0.0, 0.0, 0.0, 0.0, peak_contact);
++                contact.add_color_stop_rgba (0.65, 0.0, 0.0, 0.0, peak_contact * 0.36);
++                contact.add_color_stop_rgba (1.0, 0.0, 0.0, 0.0, 0.0);
++                ctx.set_source (contact);
++                ctx.paint ();
++
++                ctx.restore ();
++            }
++        }
++
++        public int card_width { get; private set; }
++        public int card_height { get; private set; }
++        public float ui_scale { get; private set; default = 1.0f; }
++
++        private CardShadowCanvas card_shadow_actor;
++        private Clutter.Actor blur_actor;
++        private BackgroundBlurEffect blur_effect;
++        private CardChromeCanvas card_chrome_actor;
++        private Gala.Text title_actor;
++        private IconShadowCanvas icon_shadow_actor;
++        private Gala.Icon icon_actor;
++
++        private ulong style_scheme_handler_id = 0;
++        private bool bloom_opacity_done = false;
++        private bool in_cancel_hint = false;
++        private bool dismissing = false;
++        private bool destroyed_flag = false;
++
++        public DockPullPreviewActor (
++            string app_id,
++            Meta.Window? target_window,
++            Mtk.Rectangle monitor_geom,
++            float ui_scale
++        ) {
++            Object ();
++
++            this.ui_scale = ui_scale > 0.0f ? ui_scale : 1.0f;
++
++            double mon_logical_w = (double) monitor_geom.width / (double) this.ui_scale;
++            double card_w_logical = (mon_logical_w * 0.17).clamp (280.0, 380.0);
++            double card_h_logical = Math.round (card_w_logical * 0.62);
++
++            card_width = Utils.scale_to_int ((int) Math.round (card_w_logical), this.ui_scale);
++            card_height = Utils.scale_to_int ((int) Math.round (card_h_logical), this.ui_scale);
++
++            int protrude_px = Utils.scale_to_int (ICON_PROTRUDE_LOGICAL, this.ui_scale);
++            int icon_px = Utils.scale_to_int (ICON_SIZE_LOGICAL, this.ui_scale);
++            int overlap_px = Utils.scale_to_int (ICON_OVERLAP_LOGICAL, this.ui_scale);
++            int card_shadow_pad = Utils.scale_to_int (CARD_SHADOW_PAD_LOGICAL, this.ui_scale);
++            int icon_shadow_pad = Utils.scale_to_int (ICON_SHADOW_PAD_LOGICAL, this.ui_scale);
++
++            reactive = false;
++            clip_to_allocation = false;
++            set_size (card_width, card_height + protrude_px);
++            set_pivot_point (0.5f, 0.85f);
++
++            // 1. Soft elevation shadow behind card (interior punched out for clean blur)
++            card_shadow_actor = new CardShadowCanvas (card_width, card_height, card_shadow_pad, this.ui_scale) {
++                reactive = false
++            };
++            card_shadow_actor.set_position (-card_shadow_pad, -card_shadow_pad);
++            card_shadow_actor.set_size (card_width + card_shadow_pad * 2, card_height + card_shadow_pad * 2);
++            add_child (card_shadow_actor);
++
++            // 2. Real Dock-matched Gaussian blur strictly sized to the frosted card rectangle
++            blur_actor = new Clutter.Actor () {
++                reactive = false
++            };
++            blur_actor.set_position (0.0f, 0.0f);
++            blur_actor.set_size (card_width, card_height);
++            blur_effect = new BackgroundBlurEffect (12, (float) CORNER_RADIUS_LOGICAL, this.ui_scale);
++            blur_actor.add_effect (blur_effect);
++            add_child (blur_actor);
++
++            // 3. Frosted glass card chrome (tint, minimalist header hint, 4-edge bevel, 1px border)
++            card_chrome_actor = new CardChromeCanvas (this.ui_scale) {
++                reactive = false
++            };
++            card_chrome_actor.set_position (0.0f, 0.0f);
++            card_chrome_actor.set_size (card_width, card_height);
++            add_child (card_chrome_actor);
++
++            // 4. Subtle centered app display name in upper/center area above protruding icon
++            GLib.Icon resolved_icon;
++            string display_name;
++            resolve_app_visuals (app_id, target_window, out resolved_icon, out display_name);
++
++            int title_margin_x = Utils.scale_to_int (20, this.ui_scale);
++            int title_top = Utils.scale_to_int (28, this.ui_scale);
++            int title_bottom = int.max (title_top + 24, card_height - overlap_px - Utils.scale_to_int (10, this.ui_scale));
++            int title_h = Utils.scale_to_int (26, this.ui_scale);
++            float title_y = (float) title_top + (float) (title_bottom - title_top - title_h) * 0.5f;
++
++            title_actor = new Gala.Text () {
++                text = display_name,
++                ellipsize = Pango.EllipsizeMode.END,
++                line_alignment = Pango.Alignment.CENTER,
++                reactive = false,
++                shadow_offset_y = 1.0f * this.ui_scale,
++                shadow_blur_radius = 2
++            };
++            title_actor.set_position (title_margin_x, Math.roundf (title_y));
++            title_actor.set_size (int.max (40, card_width - title_margin_x * 2), title_h);
++            update_title_theme ();
++            add_child (title_actor);
++
++            // 5. Soft drop shadow underneath protruding 52px app icon (cast over card + desktop)
++            float icon_x = Math.roundf ((card_width - icon_px) * 0.5f);
++            float icon_y = (float) (card_height - overlap_px);
++
++            icon_shadow_actor = new IconShadowCanvas (icon_px, icon_shadow_pad, this.ui_scale) {
++                reactive = false
++            };
++            icon_shadow_actor.set_position (icon_x - icon_shadow_pad, icon_y - icon_shadow_pad);
++            icon_shadow_actor.set_size (icon_px + icon_shadow_pad * 2, icon_px + icon_shadow_pad * 2);
++            add_child (icon_shadow_actor);
++
++            // 6. Protruding bottom 52px app icon
++            icon_actor = new Gala.Icon (ICON_SIZE_LOGICAL, this.ui_scale) {
++                reactive = false
++            };
++            icon_actor.gicon = resolved_icon;
++            if (icon_actor.content == null) {
++                icon_actor.gicon = new GLib.ThemedIcon ("application-x-executable");
++            }
++            icon_actor.set_position (icon_x, icon_y);
++            add_child (icon_actor);
++
++            // Sync blur_actor opacity with container so BackgroundBlurEffect ramps radius cleanly
++            notify["opacity"].connect (() => {
++                if (blur_actor != null) {
++                    blur_actor.opacity = opacity;
++                    blur_actor.visible = opacity > 0U;
++                }
++            });
++
++            unowned var style_manager = Drawing.StyleManager.get_instance ();
++            style_scheme_handler_id = style_manager.notify["prefers-color-scheme"].connect (() => {
++                update_title_theme ();
++                card_shadow_actor.content.invalidate ();
++                card_chrome_actor.content.invalidate ();
++                icon_shadow_actor.content.invalidate ();
++            });
++        }
++
++        public override bool has_overlaps () {
++            // Prevent Clutter from redirecting this actor into an offscreen FBO during
++            // opacity fades so BackgroundBlurEffect always samples the live stage framebuffer.
++            return false;
++        }
++
++        public override void destroy () {
++            destroyed_flag = true;
++            if (style_scheme_handler_id != 0) {
++                unowned var style_manager = Drawing.StyleManager.get_instance ();
++                if (SignalHandler.is_connected (style_manager, style_scheme_handler_id)) {
++                    SignalHandler.disconnect (style_manager, style_scheme_handler_id);
++                }
++                style_scheme_handler_id = 0;
++            }
++
++            base.destroy ();
++        }
++
++        private void update_title_theme () {
++            var is_dark = Drawing.StyleManager.get_instance ().prefers_color_scheme == Drawing.StyleManager.ColorScheme.DARK;
++#if HAS_MUTTER47
++            if (is_dark) {
++                title_actor.color = { 255, 255, 255, 224 };
++                title_actor.shadow_color = { 0, 0, 0, 128 };
++            } else {
++                title_actor.color = { 32, 34, 40, 220 };
++                title_actor.shadow_color = { 255, 255, 255, 110 };
++            }
++#else
++            if (is_dark) {
++                title_actor.color = { 255, 255, 255, 224 };
++                title_actor.shadow_color = { 0, 0, 0, 128 };
++            } else {
++                title_actor.color = { 32, 34, 40, 220 };
++                title_actor.shadow_color = { 255, 255, 255, 110 };
++            }
++#endif
++        }
++
++        private static string humanize_app_id (string app_id) {
++            string clean = app_id.strip ();
++            if (clean.ascii_down ().has_suffix (".desktop")) {
++                clean = clean.slice (0, clean.length - 8);
++            }
++
++            int last_dot = clean.last_index_of_char ('.');
++            if (last_dot >= 0 && last_dot + 1 < clean.length) {
++                clean = clean.substring (last_dot + 1);
++            }
++
++            return clean;
++        }
++
++        private static void resolve_app_visuals (
++            string app_id,
++            Meta.Window? target_window,
++            out GLib.Icon icon,
++            out string display_name
++        ) {
++            icon = new GLib.ThemedIcon ("application-x-executable");
++            display_name = "";
++
++            if (app_id != "") {
++                unowned var app_system = Gala.AppSystem.get_default ();
++                unowned var app = app_system.lookup_app (app_id);
++                if (app == null && !app_id.ascii_down ().has_suffix (".desktop")) {
++                    app = app_system.lookup_app (app_id + ".desktop");
++                }
++
++                if (app != null) {
++                    if (app.icon != null) {
++                        icon = app.icon;
++                    }
++                    if (app.name != null && app.name != "") {
++                        display_name = app.name;
++                    }
++                }
++
++                if (display_name == "") {
++                    var desktop_id = app_id.ascii_down ().has_suffix (".desktop") ? app_id : app_id + ".desktop";
++                    var desktop_info = new GLib.DesktopAppInfo (desktop_id);
++                    if (desktop_info != null) {
++                        var desktop_icon = desktop_info.get_icon ();
++                        if (desktop_icon != null) {
++                            icon = desktop_icon;
++                        }
++                        var desktop_name = desktop_info.get_display_name ();
++                        if (desktop_name != null && desktop_name != "") {
++                            display_name = desktop_name;
++                        }
++                    }
++                }
++            }
++
++            if (target_window != null) {
++                if (display_name == "") {
++                    unowned string? win_title = target_window.get_title ();
++                    if (win_title != null && win_title != "") {
++                        display_name = win_title;
++                    } else {
++                        unowned string? wm_class = target_window.get_wm_class ();
++                        if (wm_class != null && wm_class != "") {
++                            display_name = wm_class;
++                        }
++                    }
++                }
++
++                if (app_id == "") {
++                    var win_icon = Utils.get_icon_for_window (target_window);
++                    if (win_icon != null) {
++                        icon = win_icon;
++                    }
++                }
++            }
++
++            if (display_name == "" && app_id != "") {
++                display_name = humanize_app_id (app_id);
++            }
++        }
++
++        public void update_cursor_position (float cursor_x, float cursor_y) {
++            if (dismissing) {
++                return;
++            }
++
++            // Anchor so the protruding bottom 52px app icon stays centered under the cursor
++            x = Math.roundf (cursor_x - (float) card_width * 0.5f);
++            y = Math.roundf (cursor_y - (float) card_height + 6.0f * ui_scale);
++        }
++
++        public Mtk.Rectangle get_card_rect () {
++            // Compute the current on-screen bounding box of the frosted card accounting
++            // for any in-progress bloom scale around pivot_point (0.5, 0.85).
++            float px, py;
++            get_pivot_point (out px, out py);
++
++            double sx = scale_x > 0.01 ? scale_x : 1.0;
++            double sy = scale_y > 0.01 ? scale_y : 1.0;
++
++            double anchor_x = (double) x + (double) width * (double) px;
++            double anchor_y = (double) y + (double) height * (double) py;
++
++            double vis_x = anchor_x + (0.0 - (double) width * (double) px) * sx;
++            double vis_y = anchor_y + (0.0 - (double) height * (double) py) * sy;
++            double vis_w = (double) card_width * sx;
++            double vis_h = (double) card_height * sy;
++
++            return {
++                (int) Math.round (vis_x),
++                (int) Math.round (vis_y),
++                int.max (48, (int) Math.round (vis_w)),
++                int.max (32, (int) Math.round (vis_h))
++            };
++        }
++
++        public void play_bloom () {
++            dismissing = false;
++            bloom_opacity_done = false;
++            in_cancel_hint = false;
++
++            remove_all_transitions ();
++            set_pivot_point (0.5f, 0.85f);
++
++            if (!Meta.Prefs.get_gnome_animations ()) {
++                set_scale (1.0, 1.0);
++                opacity = 255U;
++                bloom_opacity_done = true;
++                return;
++            }
++
++            set_scale (MIN_BLOOM_SCALE, MIN_BLOOM_SCALE);
++            opacity = 0U;
++
++            var scale_group = new Clutter.TransitionGroup () {
++                duration = BLOOM_SCALE_DURATION_MS,
++                remove_on_complete = true
++            };
++
++            var sx_trans = new Clutter.PropertyTransition ("scale-x") {
++                duration = BLOOM_SCALE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_EXPO,
++                interval = new Clutter.Interval.with_values (typeof (double), MIN_BLOOM_SCALE, 1.0)
++            };
++            var sy_trans = new Clutter.PropertyTransition ("scale-y") {
++                duration = BLOOM_SCALE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_EXPO,
++                interval = new Clutter.Interval.with_values (typeof (double), MIN_BLOOM_SCALE, 1.0)
++            };
++            scale_group.add_transition (sx_trans);
++            scale_group.add_transition (sy_trans);
++            add_transition ("dock-pull-bloom-scale", scale_group);
++
++            var op_trans = new Clutter.PropertyTransition ("opacity") {
++                duration = BLOOM_OPACITY_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
++                remove_on_complete = true,
++                interval = new Clutter.Interval.with_values (typeof (uint), 0U, 255U)
++            };
++            op_trans.stopped.connect ((is_finished) => {
++                if (is_finished && !dismissing) {
++                    bloom_opacity_done = true;
++                    if (in_cancel_hint) {
++                        apply_cancel_hint_opacity (true);
++                    }
++                }
++            });
++            add_transition ("dock-pull-bloom-opacity", op_trans);
++        }
++
++        public void set_cancel_zone_hint (bool in_cancel_zone) {
++            if (dismissing || in_cancel_hint == in_cancel_zone) {
++                return;
++            }
++
++            in_cancel_hint = in_cancel_zone;
++            if (!bloom_opacity_done) {
++                return;
++            }
++
++            apply_cancel_hint_opacity (in_cancel_zone);
++        }
++
++        private void apply_cancel_hint_opacity (bool dimmed) {
++            uint target_opacity = dimmed ? 175U : 255U;
++            remove_transition ("dock-pull-cancel-hint");
++
++            if (!Meta.Prefs.get_gnome_animations ()) {
++                opacity = target_opacity;
++                return;
++            }
++
++            var op_trans = new Clutter.PropertyTransition ("opacity") {
++                duration = 100,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
++                remove_on_complete = true,
++                interval = new Clutter.Interval.with_values (typeof (uint), (uint) opacity, target_opacity)
++            };
++            add_transition ("dock-pull-cancel-hint", op_trans);
++        }
++
++        private void finish_destroy () {
++            if (destroyed_flag) {
++                return;
++            }
++
++            unowned var parent = get_parent ();
++            if (parent != null) {
++                parent.remove_child (this);
++            }
++            destroy ();
++        }
++
++        public void play_cancel_collapse () {
++            if (dismissing || destroyed_flag) {
++                return;
++            }
++            dismissing = true;
++
++            remove_all_transitions ();
++            if (!Meta.Prefs.get_gnome_animations ()) {
++                finish_destroy ();
++                return;
++            }
++
++            var group = new Clutter.TransitionGroup () {
++                duration = CANCEL_COLLAPSE_DURATION_MS,
++                remove_on_complete = true
++            };
++            group.add_transition (new Clutter.PropertyTransition ("scale-x") {
++                duration = CANCEL_COLLAPSE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_IN_CUBIC,
++                interval = new Clutter.Interval.with_values (typeof (double), scale_x, MIN_BLOOM_SCALE)
++            });
++            group.add_transition (new Clutter.PropertyTransition ("scale-y") {
++                duration = CANCEL_COLLAPSE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_IN_CUBIC,
++                interval = new Clutter.Interval.with_values (typeof (double), scale_y, MIN_BLOOM_SCALE)
++            });
++            group.add_transition (new Clutter.PropertyTransition ("opacity") {
++                duration = CANCEL_COLLAPSE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_IN_CUBIC,
++                interval = new Clutter.Interval.with_values (typeof (uint), (uint) opacity, 0U)
++            });
++            group.stopped.connect (() => {
++                finish_destroy ();
++            });
++            add_transition ("dock-pull-cancel-collapse", group);
++        }
++
++        public void play_morph_fade_out () {
++            if (dismissing || destroyed_flag) {
++                return;
++            }
++            dismissing = true;
++
++            remove_all_transitions ();
++            if (!Meta.Prefs.get_gnome_animations ()) {
++                finish_destroy ();
++                return;
++            }
++
++            double target_sx = double.max (scale_x * 1.12, 1.08);
++            double target_sy = double.max (scale_y * 1.12, 1.08);
++
++            var group = new Clutter.TransitionGroup () {
++                duration = MORPH_FADE_DURATION_MS,
++                remove_on_complete = true
++            };
++            group.add_transition (new Clutter.PropertyTransition ("scale-x") {
++                duration = MORPH_FADE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
++                interval = new Clutter.Interval.with_values (typeof (double), scale_x, target_sx)
++            });
++            group.add_transition (new Clutter.PropertyTransition ("scale-y") {
++                duration = MORPH_FADE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
++                interval = new Clutter.Interval.with_values (typeof (double), scale_y, target_sy)
++            });
++            group.add_transition (new Clutter.PropertyTransition ("opacity") {
++                duration = MORPH_FADE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
++                interval = new Clutter.Interval.with_values (typeof (uint), (uint) opacity, 0U)
++            });
++            group.stopped.connect (() => {
++                finish_destroy ();
++            });
++            add_transition ("dock-pull-morph-fade", group);
++        }
++    }
++}
+diff --git a/src/WindowManager.vala b/src/WindowManager.vala
+index 13fb5e52..295cbb08 100644
+--- a/src/WindowManager.vala
++++ b/src/WindowManager.vala
+@@ -108,6 +108,48 @@ namespace Gala {
+         private Gee.HashMap<Meta.WindowActor, SizeChangeInfo> pending_size_change = new Gee.HashMap<Meta.WindowActor, SizeChangeInfo> ();
+         private Gee.HashSet<Meta.WindowActor> changing_size = new Gee.HashSet<Meta.WindowActor> ();
+ 
++        private class EmergeRequest : Object {
++            public Graphene.Point origin;
++            public bool continue_drag = false;
++            public bool has_rect = false;
++            public Mtk.Rectangle preview_rect = {};
++            public Mtk.Rectangle target_rect = {};
++            public DockPullPreviewActor? preview_actor = null;
++        }
++
++        private class PendingEmergeMatch : Object {
++            public Graphene.Point origin;
++            public bool continue_drag = false;
++            public bool has_rect = false;
++            public Mtk.Rectangle preview_rect = {};
++            public Mtk.Rectangle target_rect = {};
++            public DockPullPreviewActor? preview_actor = null;
++            public int64 created_us = 0;
 +        }
 +
 +        private Gee.HashSet<Meta.WindowActor> emerging = new Gee.HashSet<Meta.WindowActor> ();
-+        private GLib.HashTable<Meta.Window, EmergeRequest?> emerge_origins =
-+            new GLib.HashTable<Meta.Window, EmergeRequest?> (direct_hash, direct_equal);
++        private Gee.HashSet<Meta.Window> emerge_suppress_size_change = new Gee.HashSet<Meta.Window> ();
++        private GLib.HashTable<Meta.Window, EmergeRequest> emerge_origins =
++            new GLib.HashTable<Meta.Window, EmergeRequest> (direct_hash, direct_equal);
 +        private const int64 PENDING_EMERGE_TTL_US = 5 * 1000 * 1000;
++        private const uint PENDING_EMERGE_PREVIEW_TTL_MS = 3500;
 +        private const int64 PENDING_EMERGE_DRAG_TTL_US = 1500 * 1000;
 +        private const int64 DRAG_HANDOFF_MAX_WAIT_US = 180 * 1000;
 +        private const uint DRAG_HANDOFF_POLL_MS = 12;
 +        private string? pending_emerge_app_id = null;
 +        private Graphene.Point pending_emerge_point = {};
++        private bool pending_emerge_has_rect = false;
++        private Mtk.Rectangle pending_emerge_preview_rect = {};
++        private Mtk.Rectangle pending_emerge_target_rect = {};
++        private DockPullPreviewActor? pending_emerge_preview_actor = null;
++        private uint pending_emerge_timeout_id = 0;
 +        private int64 pending_emerge_created_us = 0;
 +        private int64 pending_emerge_deadline_us = 0;
 +        private bool pending_emerge_continue_drag = false;
 +        private uint drag_handoff_timeout_id = 0;
 +        private unowned Meta.Window? drag_handoff_window = null;
 +        private bool has_active_wm_grab = false;
- 
++
          private GLib.Settings behavior_settings;
  
-@@ -297,6 +323,12 @@ namespace Gala {
+         private Gee.Map<Meta.Window, WindowGroup> overridden_window_group = new Gee.HashMap<Meta.Window, WindowGroup> ();
+@@ -297,6 +339,12 @@ namespace Gala {
              display.window_created.connect ((window) =>
                  InternalUtils.wait_for_window_actor_visible (window, check_window_group)
              );
@@ -332,16 +1316,30 @@ index c3c184de..34369932 100644
  
              stage.show ();
  
-@@ -1010,6 +1042,8 @@ namespace Gala {
+@@ -899,7 +947,12 @@ namespace Gala {
+         // must wait for size_changed to get updated frame_rect
+         // as which_change is not passed to size_changed, save it as instance variable
+         public override void size_change (Meta.WindowActor actor, Meta.SizeChange which_change, Mtk.Rectangle old_frame_rect, Mtk.Rectangle old_buffer_rect) {
+-            if (actor.meta_window.window_type != NORMAL || !Meta.Prefs.get_gnome_animations ()) {
++            if (actor.meta_window.window_type != NORMAL ||
++                !Meta.Prefs.get_gnome_animations () ||
++                actor in emerging ||
++                emerge_origins.contains (actor.meta_window) ||
++                emerge_suppress_size_change.contains (actor.meta_window)
++            ) {
+                 size_change_completed (actor);
+                 return;
+             }
+@@ -1010,6 +1063,8 @@ namespace Gala {
          }
  
          private async void animate_minimize (Meta.WindowActor actor) {
-+            emerge_origins.remove (actor.meta_window);
++            discard_emerge_origin (actor.meta_window);
 +
              if (actor.get_meta_window ().window_type != NORMAL) {
                  minimize_completed (actor);
                  return;
-@@ -1052,6 +1086,350 @@ namespace Gala {
+@@ -1052,6 +1107,542 @@ namespace Gala {
              minimize_completed (actor);
          }
  
@@ -425,6 +1423,19 @@ index c3c184de..34369932 100644
 +#endif
 +        }
 +
++        private static void apply_drop_target_rect (Meta.Window window, Mtk.Rectangle target_rect) {
++            if (window.allows_resize () && window.allows_move ()) {
++                window.move_resize_frame (false, target_rect.x, target_rect.y, target_rect.width, target_rect.height);
++            } else if (window.allows_move ()) {
++                var frame = window.get_frame_rect ();
++                int w = frame.width > 0 ? frame.width : target_rect.width;
++                int h = frame.height > 0 ? frame.height : target_rect.height;
++                int cx = target_rect.x + (target_rect.width - w) / 2;
++                int cy = target_rect.y + (target_rect.height - h) / 2;
++                window.move_frame (false, cx, cy);
++            }
++        }
++
 +        private static void position_window_under_cursor (Meta.Window window, float cursor_x, float cursor_y) {
 +            if (!window.allows_move ()) {
 +                return;
@@ -438,6 +1449,40 @@ index c3c184de..34369932 100644
 +            int grab_off_x = frame.width / 2;
 +            int grab_off_y = int.min (24, frame.height / 4);
 +            window.move_frame (false, (int) Math.round (cursor_x) - grab_off_x, (int) Math.round (cursor_y) - grab_off_y);
++        }
++
++        private void discard_emerge_origin (Meta.Window window) {
++            var req = emerge_origins[window];
++            if (req != null) {
++                if (req.preview_actor != null) {
++                    var preview = req.preview_actor;
++                    req.preview_actor = null;
++                    preview.play_morph_fade_out ();
++                }
++                emerge_origins.remove (window);
++            }
++            emerge_suppress_size_change.remove (window);
++        }
++
++        private void clear_pending_emerge (bool dismiss_preview = true) {
++            if (pending_emerge_timeout_id != 0) {
++                Source.remove (pending_emerge_timeout_id);
++                pending_emerge_timeout_id = 0;
++            }
++
++            if (dismiss_preview && pending_emerge_preview_actor != null) {
++                var preview = pending_emerge_preview_actor;
++                pending_emerge_preview_actor = null;
++                preview.play_cancel_collapse ();
++            } else {
++                pending_emerge_preview_actor = null;
++            }
++
++            pending_emerge_app_id = null;
++            pending_emerge_created_us = 0;
++            pending_emerge_deadline_us = 0;
++            pending_emerge_continue_drag = false;
++            pending_emerge_has_rect = false;
 +        }
 +
 +        private void cancel_drag_grab_handoff (Meta.Window? only_for_window = null) {
@@ -485,7 +1530,6 @@ index c3c184de..34369932 100644
 +                cursor_tracker.get_pointer (out cur_pos, out mods);
 +
 +                if ((mods & Clutter.ModifierType.BUTTON1_MASK) == 0) {
-+                    // User released the mouse button (quick flick up): let emerge finish cleanly.
 +                    drag_handoff_timeout_id = 0;
 +                    drag_handoff_window = null;
 +                    return Source.REMOVE;
@@ -529,10 +1573,7 @@ index c3c184de..34369932 100644
 +            }
 +
 +            if (GLib.get_monotonic_time () > pending_emerge_deadline_us) {
-+                pending_emerge_app_id = null;
-+                pending_emerge_created_us = 0;
-+                pending_emerge_deadline_us = 0;
-+                pending_emerge_continue_drag = false;
++                clear_pending_emerge (true);
 +                return null;
 +            }
 +
@@ -540,15 +1581,16 @@ index c3c184de..34369932 100644
 +                return null;
 +            }
 +
-+            var match = PendingEmergeMatch () {
++            var match = new PendingEmergeMatch () {
 +                origin = pending_emerge_point,
 +                continue_drag = pending_emerge_continue_drag,
++                has_rect = pending_emerge_has_rect,
++                preview_rect = pending_emerge_preview_rect,
++                target_rect = pending_emerge_target_rect,
++                preview_actor = pending_emerge_preview_actor,
 +                created_us = pending_emerge_created_us
 +            };
-+            pending_emerge_app_id = null;
-+            pending_emerge_created_us = 0;
-+            pending_emerge_deadline_us = 0;
-+            pending_emerge_continue_drag = false;
++            clear_pending_emerge (false);
 +            return match;
 +        }
 +
@@ -591,6 +1633,61 @@ index c3c184de..34369932 100644
 +            reset_emerge_actor_properties (actor);
 +        }
 +
++        private async void animate_emerge_from_rect (
++            Meta.WindowActor actor,
++            Mtk.Rectangle preview_rect,
++            Mtk.Rectangle target_rect
++        ) {
++            actor.remove_all_transitions ();
++            actor.show ();
++            actor.set_pivot_point (0.5f, 0.5f);
++
++            unowned var window = actor.meta_window;
++            var frame = window.get_frame_rect ();
++
++            int dst_x = target_rect.x;
++            int dst_y = target_rect.y;
++            int dst_w = target_rect.width;
++            int dst_h = target_rect.height;
++
++            if (!window.allows_resize () && frame.width > 0 && frame.height > 0) {
++                dst_w = frame.width;
++                dst_h = frame.height;
++                if (!window.allows_move ()) {
++                    dst_x = frame.x;
++                    dst_y = frame.y;
++                } else {
++                    dst_x = target_rect.x + (target_rect.width - dst_w) / 2;
++                    dst_y = target_rect.y + (target_rect.height - dst_h) / 2;
++                }
++            }
++
++            float preview_cx = (float) preview_rect.x + (float) preview_rect.width * 0.5f;
++            float preview_cy = (float) preview_rect.y + (float) preview_rect.height * 0.5f;
++            float dst_cx = (float) dst_x + (float) dst_w * 0.5f;
++            float dst_cy = (float) dst_y + (float) dst_h * 0.5f;
++
++            float dx = preview_cx - dst_cx;
++            float dy = preview_cy - dst_cy;
++            double start_sx = ((double) preview_rect.width / (double) int.max (dst_w, 1)).clamp (0.12, 1.0);
++            double start_sy = ((double) preview_rect.height / (double) int.max (dst_h, 1)).clamp (0.12, 1.0);
++
++            emerging.add (actor);
++
++            var builder = new TransitionBuilder (actor, 340, Clutter.AnimationMode.EASE_OUT_EXPO);
++            builder.add_property_with_from ("scale-x", start_sx, 1.0);
++            builder.add_property_with_from ("scale-y", start_sy, 1.0);
++            builder.add_property_with_from ("translation-x", dx, 0.0f);
++            builder.add_property_with_from ("translation-y", dy, 0.0f);
++            builder.add_property_with_from ("opacity", 80U, 255U);
++
++            yield builder.run ();
++
++            emerging.remove (actor);
++            emerge_suppress_size_change.remove (window);
++            reset_emerge_actor_properties (actor);
++        }
++
 +        private async void animate_emerge_drag (Meta.WindowActor actor) {
 +            actor.remove_all_transitions ();
 +            actor.show ();
@@ -623,17 +1720,27 @@ index c3c184de..34369932 100644
 +            }
 +        }
 +
++        private async void animate_emerge_from_rect_visible (
++            Meta.WindowActor actor,
++            Mtk.Rectangle preview_rect,
++            Mtk.Rectangle target_rect
++        ) {
++            if (actor in emerging) {
++                end_animation (ref emerging, actor);
++            }
++
++            yield animate_emerge_from_rect (actor, preview_rect, target_rect);
++        }
++
 +        public void register_pending_emerge (
 +            string app_id,
 +            float origin_x,
 +            float origin_y,
 +            bool continue_drag = false
 +        ) {
++            clear_pending_emerge (true);
++
 +            if (app_id == "") {
-+                pending_emerge_app_id = null;
-+                pending_emerge_created_us = 0;
-+                pending_emerge_deadline_us = 0;
-+                pending_emerge_continue_drag = false;
 +                return;
 +            }
 +
@@ -643,9 +1750,90 @@ index c3c184de..34369932 100644
 +                x = origin_x,
 +                y = origin_y
 +            };
++            pending_emerge_has_rect = false;
 +            pending_emerge_created_us = now_us;
 +            pending_emerge_deadline_us = now_us + PENDING_EMERGE_TTL_US;
 +            pending_emerge_continue_drag = continue_drag;
++        }
++
++        public void register_pending_emerge_rect (
++            string app_id,
++            Mtk.Rectangle preview_rect,
++            Mtk.Rectangle target_rect,
++            DockPullPreviewActor? preview_actor = null
++        ) {
++            clear_pending_emerge (true);
++
++            if (app_id == "") {
++                if (preview_actor != null) {
++                    preview_actor.play_cancel_collapse ();
++                }
++                return;
++            }
++
++            var now_us = GLib.get_monotonic_time ();
++            pending_emerge_app_id = app_id;
++            pending_emerge_point = Graphene.Point () {
++                x = (float) preview_rect.x + (float) preview_rect.width * 0.5f,
++                y = (float) preview_rect.y + (float) preview_rect.height * 0.5f
++            };
++            pending_emerge_has_rect = true;
++            pending_emerge_preview_rect = preview_rect;
++            pending_emerge_target_rect = target_rect;
++            pending_emerge_preview_actor = preview_actor;
++            pending_emerge_created_us = now_us;
++            pending_emerge_deadline_us = now_us + (int64) PENDING_EMERGE_PREVIEW_TTL_MS * 1000;
++            pending_emerge_continue_drag = false;
++
++            pending_emerge_timeout_id = Timeout.add (PENDING_EMERGE_PREVIEW_TTL_MS, () => {
++                pending_emerge_timeout_id = 0;
++                clear_pending_emerge (true);
++                return Source.REMOVE;
++            });
++        }
++
++        public void emerge_window_from_rect (
++            Meta.Window window,
++            Mtk.Rectangle preview_rect,
++            Mtk.Rectangle target_rect,
++            DockPullPreviewActor? preview_actor = null
++        ) {
++            var time = get_display ().get_current_time ();
++
++            emerge_suppress_size_change.add (window);
++            unmaximize_window_for_drag (window);
++            apply_drop_target_rect (window, target_rect);
++
++            if (window.minimized) {
++                discard_emerge_origin (window);
++                emerge_suppress_size_change.add (window);
++                emerge_origins[window] = new EmergeRequest () {
++                    origin = Graphene.Point () {
++                        x = (float) preview_rect.x + (float) preview_rect.width * 0.5f,
++                        y = (float) preview_rect.y + (float) preview_rect.height * 0.5f
++                    },
++                    continue_drag = false,
++                    has_rect = true,
++                    preview_rect = preview_rect,
++                    target_rect = target_rect,
++                    preview_actor = preview_actor
++                };
++                window.unminimize ();
++                window.activate (time);
++                return;
++            }
++
++            window.activate (time);
++            if (preview_actor != null) {
++                preview_actor.play_morph_fade_out ();
++            }
++
++            unowned var actor = window.get_compositor_private () as Meta.WindowActor;
++            if (actor != null) {
++                animate_emerge_from_rect_visible.begin (actor, preview_rect, target_rect);
++            } else {
++                emerge_suppress_size_change.remove (window);
++            }
 +        }
 +
 +        public void emerge_window_from_point (
@@ -666,9 +1854,11 @@ index c3c184de..34369932 100644
 +            }
 +
 +            if (window.minimized) {
-+                emerge_origins[window] = EmergeRequest () {
++                discard_emerge_origin (window);
++                emerge_origins[window] = new EmergeRequest () {
 +                    origin = origin,
-+                    continue_drag = continue_drag
++                    continue_drag = continue_drag,
++                    has_rect = false
 +                };
 +                window.unminimize ();
 +                window.activate (time);
@@ -692,7 +1882,7 @@ index c3c184de..34369932 100644
          public override void unminimize (Meta.WindowActor actor) {
              animate_unminimize.begin (actor);
          }
-@@ -1059,7 +1437,26 @@ namespace Gala {
+@@ -1059,7 +1650,34 @@ namespace Gala {
          private async void animate_unminimize (Meta.WindowActor actor) {
              actor.show ();
  
@@ -706,7 +1896,15 @@ index c3c184de..34369932 100644
 +
 +            if (emerge_req != null) {
 +                unminimizing.add (actor);
-+                if (emerge_req.continue_drag) {
++                if (emerge_req.has_rect) {
++                    apply_drop_target_rect (window, emerge_req.target_rect);
++                    if (emerge_req.preview_actor != null) {
++                        var preview = emerge_req.preview_actor;
++                        emerge_req.preview_actor = null;
++                        preview.play_morph_fade_out ();
++                    }
++                    yield animate_emerge_from_rect (actor, emerge_req.preview_rect, emerge_req.target_rect);
++                } else if (emerge_req.continue_drag) {
 +                    yield animate_emerge_drag (actor);
 +                } else {
 +                    yield animate_emerge (actor, emerge_req.origin);
@@ -720,12 +1918,37 @@ index c3c184de..34369932 100644
                  unminimize_completed (actor);
                  return;
              }
-@@ -1119,6 +1516,45 @@ namespace Gala {
+@@ -1119,6 +1737,70 @@ namespace Gala {
  
              mapping.add (actor);
  
 +            PendingEmergeMatch? pending_emerge = consume_pending_emerge_for_window (window);
 +            if (pending_emerge != null) {
++                if (pending_emerge.has_rect) {
++                    if (multitasking_view != null && multitasking_view.opened) {
++                        multitasking_view.close ();
++                    }
++
++                    emerge_suppress_size_change.add (window);
++                    unmaximize_window_for_drag (window);
++                    apply_drop_target_rect (window, pending_emerge.target_rect);
++
++                    if (window.window_type == Meta.WindowType.MODAL_DIALOG || window.window_type == Meta.WindowType.DIALOG) {
++                        dim_parent_window (window);
++                    }
++
++                    if (pending_emerge.preview_actor != null) {
++                        var preview = pending_emerge.preview_actor;
++                        pending_emerge.preview_actor = null;
++                        preview.play_morph_fade_out ();
++                    }
++
++                    yield animate_emerge_from_rect (actor, pending_emerge.preview_rect, pending_emerge.target_rect);
++                    mapping.remove (actor);
++                    map_completed (actor);
++                    return;
++                }
++
 +                bool handoff_drag = false;
 +                if (pending_emerge.continue_drag &&
 +                    GLib.get_monotonic_time () - pending_emerge.created_us <= PENDING_EMERGE_DRAG_TTL_US
@@ -766,25 +1989,24 @@ index c3c184de..34369932 100644
              switch (window.window_type) {
                  case Meta.WindowType.NORMAL:
                      if (window.maximized_vertically || window.maximized_horizontally) {
-@@ -1163,6 +1599,8 @@ namespace Gala {
+@@ -1172,6 +1854,8 @@ namespace Gala {
          }
  
          public override void destroy (Meta.WindowActor actor) {
 +            cancel_drag_grab_handoff (actor.meta_window);
-+            emerge_origins.remove (actor.meta_window);
++            discard_emerge_origin (actor.meta_window);
              actor.remove_all_transitions ();
  
              animate_destroy.begin (actor);
-@@ -1239,6 +1677,8 @@ namespace Gala {
+@@ -1255,6 +1939,7 @@ namespace Gala {
              actor.remove_all_transitions ();
              actor.opacity = 255U;
              actor.set_scale (1.0, 1.0);
 +            actor.translation_x = 0.0f;
-+            actor.translation_y = 0.0f;
+             actor.translation_y = 0.0f;
              actor.rotation_angle_x = 0.0;
              actor.set_pivot_point (0.0f, 0.0f);
- 
-@@ -1250,6 +1690,7 @@ namespace Gala {
+@@ -1267,6 +1952,7 @@ namespace Gala {
                  size_change_completed (actor);
              }
  
@@ -792,3 +2014,15 @@ index c3c184de..34369932 100644
              end_animation (ref unminimizing, actor);
              end_animation (ref minimizing, actor);
              end_animation (ref mapping, actor);
+diff --git a/src/meson.build b/src/meson.build
+index 5f6bf410..22fc2151 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -63,6 +63,7 @@ gala_bin_sources = files(
+     'ShellClients/PositionedWindow.vala',
+     'ShellClients/ShellClientsManager.vala',
+     'ShellClients/ShellWindow.vala',
++    'Widgets/DockPullPreviewActor.vala',
+     'Widgets/DwellClickTimer.vala',
+     'Widgets/LockScreen.vala',
+     'Widgets/MultitaskingView/MonitorClone.vala',

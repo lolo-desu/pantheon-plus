@@ -46,6 +46,8 @@ namespace PantheonLauncher {
 
         private Config config;
         private LauncherService service;
+        private PopShellFallbackBridge? fallback_bridge = null;
+        private DockOrderTracker dock_order;
         private bool keep_open;
         private bool is_dark = false;
 
@@ -100,7 +102,8 @@ namespace PantheonLauncher {
             Config config,
             LauncherService service,
             bool keep_open,
-            bool prefer_dark
+            bool prefer_dark,
+            PopShellFallbackBridge? fallback_bridge = null
         ) {
             Object (
                 application: app,
@@ -115,7 +118,14 @@ namespace PantheonLauncher {
 
             this.config = config;
             this.service = service;
+            this.fallback_bridge = fallback_bridge;
             this.keep_open = keep_open;
+            this.dock_order = new DockOrderTracker ();
+            this.dock_order.changed.connect (() => {
+                if (visible && !hiding && search_entry.text.strip ().length == 0) {
+                    service.search ("");
+                }
+            });
 
             set_size_request (WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
             add_css_class ("launcher-window");
@@ -133,6 +143,9 @@ namespace PantheonLauncher {
             });
             ((Gtk.Widget) this).unrealize.connect (() => {
                 connected_surface = null;
+            });
+            ((Gtk.Widget) this).destroy.connect (() => {
+                dock_order.cleanup ();
             });
 
             if (!keep_open) {
@@ -762,6 +775,174 @@ namespace PantheonLauncher {
             return false;
         }
 
+        private class WindowSortEntry : GLib.Object {
+            public SearchItem item;
+            public int dock_index;
+            public string app_key;
+            public uint64 entity_key;
+            public uint64 app_first_key;
+            public int orig_index;
+        }
+
+        private HashTable<uint64?, string> fetch_window_desktop_entries () {
+            var map = new HashTable<uint64?, string> (uint64_hash, uint64_equal);
+            if (fallback_bridge != null && fallback_bridge.active) {
+                return map;
+            }
+            var conn = get_session_bus ();
+            if (conn == null) {
+                return map;
+            }
+            try {
+                var reply = conn.call_sync (
+                    POPSHELL_BUS_NAME,
+                    POPSHELL_OBJECT_PATH,
+                    POPSHELL_IFACE_NAME,
+                    "WindowList",
+                    null,
+                    new VariantType ("(a((uu)sss))"),
+                    DBusCallFlags.NO_AUTO_START,
+                    250,
+                    null
+                );
+                if (reply != null && reply.n_children () >= 1) {
+                    var arr = reply.get_child_value (0);
+                    size_t n = arr.n_children ();
+                    for (size_t i = 0; i < n; i++) {
+                        var row = arr.get_child_value (i);
+                        if (row.n_children () < 4) {
+                            continue;
+                        }
+                        var ent = row.get_child_value (0);
+                        uint32 gen = ent.get_child_value (0).get_uint32 ();
+                        uint32 wid = ent.get_child_value (1).get_uint32 ();
+                        string desktop_entry = row.get_child_value (3).get_string ();
+                        if (desktop_entry.length > 0) {
+                            uint64 key = ((uint64) gen << 32) | (uint64) wid;
+                            map.insert (key, desktop_entry);
+                        }
+                    }
+                }
+            } catch (Error e) {
+                // Fall back cleanly to icon/description matching below
+            }
+            return map;
+        }
+
+        private void sort_empty_query_windows (GenericArray<SearchItem> items) {
+            int[] slot_indices = {};
+            for (int i = 0; i < (int) items.length; i++) {
+                var it = items[i];
+                if (it.is_window && !it.is_notice) {
+                    slot_indices += i;
+                }
+            }
+            if (slot_indices.length < 2) {
+                return;
+            }
+
+            var entity_to_desktop = fetch_window_desktop_entries ();
+            var win_entries = new GenericArray<WindowSortEntry> ();
+            var min_key_by_app = new HashTable<string, uint64?> (str_hash, str_equal);
+
+            for (int i = 0; i < slot_indices.length; i++) {
+                int slot = slot_indices[i];
+                var it = items[slot];
+                uint64 ekey = ((uint64) it.window_gen << 32) | (uint64) it.window_id;
+
+                string? desktop_entry = null;
+                if (fallback_bridge != null && fallback_bridge.active) {
+                    desktop_entry = fallback_bridge.lookup_cached_desktop_entry (ekey);
+                } else {
+                    desktop_entry = entity_to_desktop.lookup (ekey);
+                }
+
+                string? icon_name = (it.icon != null && it.icon.kind == IconKind.NAME)
+                    ? it.icon.value
+                    : null;
+
+                string desc_app = it.description;
+                int sep_idx = desc_app.index_of (" · ");
+                if (sep_idx > 0) {
+                    desc_app = desc_app.substring (0, sep_idx);
+                }
+
+                string?[] candidates = { desktop_entry, icon_name, desc_app };
+                int dock_idx;
+                string app_key = dock_order.resolve_app_key (
+                    candidates,
+                    "win:%llu".printf (ekey),
+                    out dock_idx
+                );
+
+                var entry = new WindowSortEntry ();
+                entry.item = it;
+                entry.dock_index = dock_idx;
+                entry.app_key = app_key;
+                entry.entity_key = ekey;
+                entry.app_first_key = ekey;
+                entry.orig_index = i;
+                win_entries.add (entry);
+
+                uint64? cur_min = min_key_by_app.lookup (app_key);
+                if (cur_min == null || ekey < (!) cur_min) {
+                    min_key_by_app.insert (app_key, ekey);
+                }
+            }
+
+            for (uint i = 0; i < win_entries.length; i++) {
+                var e = win_entries[i];
+                uint64? min_key = min_key_by_app.lookup (e.app_key);
+                if (min_key != null) {
+                    e.app_first_key = (!) min_key;
+                }
+            }
+
+            // Preserve SearchItem.id verbatim while enforcing fixed left-to-right Dock order
+            win_entries.sort ((a, b) => {
+                if (a.dock_index != b.dock_index) {
+                    return (a.dock_index < b.dock_index) ? -1 : 1;
+                }
+                if (a.dock_index == int.MAX) {
+                    if (a.app_first_key != b.app_first_key) {
+                        return (a.app_first_key < b.app_first_key) ? -1 : 1;
+                    }
+                    int key_cmp = strcmp (a.app_key, b.app_key);
+                    if (key_cmp != 0) {
+                        return key_cmp;
+                    }
+                }
+                if (a.entity_key != b.entity_key) {
+                    return (a.entity_key < b.entity_key) ? -1 : 1;
+                }
+                if (a.orig_index != b.orig_index) {
+                    return (a.orig_index < b.orig_index) ? -1 : 1;
+                }
+                return 0;
+            });
+
+            for (int i = 0; i < slot_indices.length; i++) {
+                items[slot_indices[i]] = win_entries[i].item;
+            }
+        }
+
+        private static uint uint64_hash (uint64? key) {
+            if (key == null) {
+                return 0;
+            }
+            uint64 v = (!) key;
+            return (uint) (v ^ (v >> 32));
+        }
+
+        private static bool uint64_equal (uint64? a, uint64? b) {
+            if (a == null || b == null) {
+                return a == b;
+            }
+            uint64 va = (!) a;
+            uint64 vb = (!) b;
+            return va == vb;
+        }
+
         private void on_results_updated (GenericArray<SearchItem> items) {
             if (!visible || hiding) {
                 return;
@@ -773,6 +954,10 @@ namespace PantheonLauncher {
 
             for (uint i = 0; i < items.length; i++) {
                 current_items.add (items[i]);
+            }
+
+            if (search_entry.text.strip ().length == 0) {
+                sort_empty_query_windows (current_items);
             }
 
             if (current_items.length == 0) {
