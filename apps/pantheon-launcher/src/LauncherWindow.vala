@@ -7,24 +7,26 @@ namespace PantheonLauncher {
 
     public class LauncherWindow : Gtk.ApplicationWindow, PantheonWayland.ExtendedBehavior {
         // Fixed transparent outer canvas guarantees 0px vertical search-bar jump on Wayland:
-        // Gala's make_centered() anchors this constant 688x620 surface at y=(H-620)/2 (~24% from top
-        // on 2048x1152), while .launcher-card (valign=START) grows strictly downward inside it.
+        // Gala's make_centered() anchors this constant 672x500 surface at the upper-quarter
+        // pivot, while .launcher-card (valign=START) grows strictly downward inside it.
         private const int CARD_WIDTH = 640;
-        private const int SHADOW_X = 24;
-        private const int SHADOW_TOP = 18;
-        private const int SHADOW_BOTTOM = 36;
-        private const int WINDOW_WIDTH = CARD_WIDTH + SHADOW_X * 2; // 688px
-        private const int WINDOW_HEIGHT = 620;
+        private const int SHADOW_X = 16;
+        private const int SHADOW_TOP = 14;
+        private const int SHADOW_BOTTOM = 26;
+        private const int WINDOW_WIDTH = CARD_WIDTH + SHADOW_X * 2; // 672px
+        private const int WINDOW_HEIGHT = 500;
 
         // Exact 8-row fit (matching pop-launcher --max-search 8 / --max-open 8);
         // smooth scrolling kicks in cleanly for >8 items (e.g. ~/ or find).
         private const int MAX_VISIBLE_ROWS = 8;
-        private const int MAX_LIST_HEIGHT_SCROLL = 381; // 6px top pad + 8*46px rows + 7*1px sep
-        private const int MAX_LIST_HEIGHT_FIT = 450;    // Full natural height + bottom padding when <= 8 rows
+        private const int MAX_LIST_HEIGHT_SCROLL = 391; // 8*48px rows + 7*1px separators
+        private const int MAX_LIST_HEIGHT_FIT = 398;    // Full natural height for <= 8 rows inside 500px canvas
 
-        private const uint FOCUS_ARM_MS = 400;
-        private const uint FOCUS_DISMISS_VERIFY_MS = 180;
-        private const int64 TOGGLE_DEBOUNCE_US = 350000; // 350ms
+        private const uint FOCUS_ARM_MS = 180;
+        private const uint FOCUS_DISMISS_VERIFY_MS = 80;
+        private const int64 TOGGLE_DEBOUNCE_US = 200000; // 200ms
+        private const uint DEFERRED_CLEAR_MS = 220;
+        private const uint DEFERRED_CLOSE_SESSION_MS = 150;
 
         private Config config;
         private LauncherService service;
@@ -34,10 +36,9 @@ namespace PantheonLauncher {
         // UI widgets
         private Gtk.Box canvas;
         private Gtk.Box card;
+        private Gtk.Box card_clip;
         private Gtk.Box search_area;
-        private Gtk.Box input_bar;
-        private Gtk.Entry search_entry;
-        private Gtk.Button clear_btn;
+        private Gtk.SearchEntry search_entry;
         private Gtk.Button help_btn;
         private Gtk.Separator top_sep;
         private Gtk.ScrolledWindow scrolled;
@@ -52,6 +53,7 @@ namespace PantheonLauncher {
         private uint pending_context_item_id = 0;
         private int pending_context_row_index = -1;
         private bool suppress_entry_changed = false;
+        private bool results_dirty = false;
 
         // Pointer movement guard (stationary cursor never steals row 0)
         private bool has_open_pointer_pos = false;
@@ -59,10 +61,13 @@ namespace PantheonLauncher {
         private double open_pointer_y = 0.0;
         private bool pointer_moved_since_open = false;
 
-        // Focus-loss auto-dismiss state machine
+        // Focus-loss auto-dismiss & deferred teardown state machine
         private bool auto_dismiss_armed = false;
+        private bool activated_recently = false;
         private uint arm_source_id = 0;
         private uint dismiss_source_id = 0;
+        private uint deferred_clear_source_id = 0;
+        private uint deferred_close_source_id = 0;
         private int64 opened_monotonic_us = 0;
         private bool hiding = false;
         private Gdk.Surface? connected_surface = null;
@@ -126,10 +131,18 @@ namespace PantheonLauncher {
 
         public void open_launcher (string? initial_query = null) {
             hiding = false;
+            activated_recently = false;
             dismiss_context_popover ();
             cancel_focus_timers ();
+            cancel_deferred_clear ();
+            cancel_deferred_close ();
             auto_dismiss_armed = false;
             reset_pointer_guard ();
+
+            if (results_dirty || current_items.length > 0) {
+                clear_results ();
+                results_dirty = false;
+            }
 
             opened_monotonic_us = get_monotonic_time ();
 
@@ -138,12 +151,11 @@ namespace PantheonLauncher {
             search_entry.text = query;
             search_entry.set_position (-1);
             suppress_entry_changed = false;
-            update_search_bar_buttons (query);
+
+            present ();
 
             service.start ();
             service.search (query);
-
-            present ();
 
             Idle.add (() => {
                 if (visible) {
@@ -154,7 +166,7 @@ namespace PantheonLauncher {
             });
         }
 
-        public void hide_launcher () {
+        public void hide_launcher (bool send_close_to_service = true) {
             if (hiding) {
                 return;
             }
@@ -162,15 +174,52 @@ namespace PantheonLauncher {
                 return;
             }
             hiding = true;
-            dismiss_context_popover ();
             cancel_focus_timers ();
             auto_dismiss_armed = false;
 
-            service.close_session ();
-            clear_results ();
-
+            // Unmap FIRST before any widget mutation so Gala never snapshots a collapsing
+            // empty box and GTK 4.24 does not emit GDK_FRAME_PREPARING warnings.
             set_visible (false);
+            dismiss_context_popover ();
+
+            if (send_close_to_service) {
+                cancel_deferred_close ();
+                service.close_session ();
+            }
+
+            results_dirty = true;
+            cancel_deferred_clear ();
+            deferred_clear_source_id = Timeout.add (DEFERRED_CLEAR_MS, () => {
+                deferred_clear_source_id = 0;
+                if (!visible) {
+                    clear_results ();
+                    reset_search_entry ();
+                    results_dirty = false;
+                }
+                return Source.REMOVE;
+            });
+
             hiding = false;
+        }
+
+        private void reset_search_entry () {
+            suppress_entry_changed = true;
+            search_entry.text = "";
+            suppress_entry_changed = false;
+        }
+
+        private void cancel_deferred_clear () {
+            if (deferred_clear_source_id != 0) {
+                Source.remove (deferred_clear_source_id);
+                deferred_clear_source_id = 0;
+            }
+        }
+
+        private void cancel_deferred_close () {
+            if (deferred_close_source_id != 0) {
+                Source.remove (deferred_close_source_id);
+                deferred_close_source_id = 0;
+            }
         }
 
         private static bool is_wayland_display (Gdk.Display? display) {
@@ -201,7 +250,7 @@ namespace PantheonLauncher {
         }
 
         private void build_ui () {
-            // 1. Constant-size transparent canvas filling the fixed 688x620 window
+            // 1. Constant-size transparent canvas filling the fixed 672x500 window
             canvas = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
             canvas.add_css_class ("launcher-canvas");
             canvas.halign = Gtk.Align.FILL;
@@ -211,7 +260,7 @@ namespace PantheonLauncher {
             canvas.set_size_request (WINDOW_WIDTH, WINDOW_HEIGHT);
             set_child (canvas);
 
-            // 2. Top-anchored launcher card (grows strictly downward from fixed top Y)
+            // 2. Top-anchored elementary card (grows strictly downward from fixed top Y)
             card = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
             card.add_css_class ("launcher-card");
             card.halign = Gtk.Align.CENTER;
@@ -224,72 +273,54 @@ namespace PantheonLauncher {
             card.margin_bottom = SHADOW_BOTTOM;
             canvas.append (card);
 
-            // 3. Uncluttered Pop!_OS search bar at top of card
-            search_area = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            // Inner clip container clips full-bleed rows cleanly to the 10px card radius
+            // without ever clipping card's outer drop shadow.
+            card_clip = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+            card_clip.add_css_class ("launcher-card-clip");
+            card_clip.overflow = Gtk.Overflow.HIDDEN;
+            card_clip.hexpand = true;
+            card.append (card_clip);
+
+            // 3. Native elementary Gtk.SearchEntry + subtle flat help icon button
+            search_area = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
             search_area.add_css_class ("launcher-search-area");
             search_area.hexpand = true;
-            card.append (search_area);
+            card_clip.append (search_area);
 
-            input_bar = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
-            input_bar.add_css_class ("launcher-input-bar");
-            input_bar.hexpand = true;
-            input_bar.valign = Gtk.Align.CENTER;
-            search_area.append (input_bar);
-
-            var search_icon = new Gtk.Image.from_icon_name ("system-search-symbolic");
-            search_icon.pixel_size = 16;
-            search_icon.add_css_class ("launcher-search-icon");
-            search_icon.valign = Gtk.Align.CENTER;
-            input_bar.append (search_icon);
-
-            search_entry = new Gtk.Entry ();
-            search_entry.add_css_class ("launcher-entry");
+            search_entry = new Gtk.SearchEntry ();
+            search_entry.add_css_class ("launcher-search-entry");
             search_entry.hexpand = true;
             search_entry.valign = Gtk.Align.CENTER;
             search_entry.placeholder_text = "搜索应用、窗口，或输入 ? 查看全部指令";
-            search_entry.changed.connect (on_entry_changed);
+            search_entry.set_search_delay (0);
+            ((Gtk.Editable) search_entry).changed.connect (on_entry_changed);
             search_entry.activate.connect (on_entry_activate);
-            search_entry.notify["has-focus"].connect (() => {
-                if (search_entry.has_focus) {
-                    input_bar.add_css_class ("focused");
-                } else {
-                    input_bar.remove_css_class ("focused");
-                }
-            });
-            input_bar.append (search_entry);
+            search_entry.stop_search.connect (on_stop_search);
+            search_area.append (search_entry);
 
-            clear_btn = new Gtk.Button.from_icon_name ("edit-clear-symbolic");
-            clear_btn.add_css_class ("flat");
-            clear_btn.add_css_class ("image-button");
-            clear_btn.add_css_class ("launcher-bar-btn");
-            clear_btn.focusable = false;
-            clear_btn.valign = Gtk.Align.CENTER;
-            clear_btn.visible = false;
-            clear_btn.tooltip_text = "清空输入";
-            clear_btn.clicked.connect (() => {
-                search_entry.text = "";
-                search_entry.grab_focus ();
-            });
-            input_bar.append (clear_btn);
-
-            help_btn = new Gtk.Button.with_label ("?");
+            help_btn = new Gtk.Button.from_icon_name ("dialog-question-symbolic");
             help_btn.add_css_class ("flat");
+            help_btn.add_css_class ("image-button");
             help_btn.add_css_class ("launcher-help-btn");
             help_btn.focusable = false;
             help_btn.valign = Gtk.Align.CENTER;
             help_btn.tooltip_text = "查看全部快捷指令 (?)";
             help_btn.clicked.connect (() => {
-                search_entry.text = "?";
+                if (search_entry.text.strip () == "?") {
+                    search_entry.text = "";
+                } else {
+                    search_entry.text = "?";
+                }
                 search_entry.set_position (-1);
                 search_entry.grab_focus ();
             });
-            input_bar.append (help_btn);
+            search_area.append (help_btn);
 
-            // 4. Crisp hairline + downward-expanding results list
+            // 4. Native elementary embossed hairline + downward-expanding full-bleed results list
             top_sep = new Gtk.Separator (Gtk.Orientation.HORIZONTAL);
             top_sep.add_css_class ("launcher-top-sep");
             top_sep.visible = false;
-            card.append (top_sep);
+            card_clip.append (top_sep);
 
             scrolled = new Gtk.ScrolledWindow ();
             scrolled.add_css_class ("launcher-scroll");
@@ -303,7 +334,7 @@ namespace PantheonLauncher {
             list_box.add_css_class ("launcher-list");
             scrolled.set_child (list_box);
 
-            card.append (scrolled);
+            card_clip.append (scrolled);
         }
 
         private void setup_controllers () {
@@ -365,6 +396,7 @@ namespace PantheonLauncher {
                 hide_launcher ();
             });
             service.fill_requested.connect ((text) => {
+                activated_recently = false;
                 suppress_entry_changed = false;
                 search_entry.text = text;
                 search_entry.grab_focus ();
@@ -382,18 +414,19 @@ namespace PantheonLauncher {
             pointer_moved_since_open = false;
         }
 
-        private void update_search_bar_buttons (string text) {
-            bool has_text = (text.length > 0);
-            clear_btn.visible = has_text;
-            help_btn.visible = !has_text;
+        private bool is_search_entry_focused () {
+            if (search_entry.has_focus) {
+                return true;
+            }
+            var focused = get_focus ();
+            return focused != null && focused.is_ancestor (search_entry);
         }
 
         private void on_entry_changed () {
-            string text = search_entry.text;
-            update_search_bar_buttons (text);
             if (suppress_entry_changed) {
                 return;
             }
+            string text = search_entry.text;
             dismiss_context_popover ();
             service.search (text);
         }
@@ -403,6 +436,16 @@ namespace PantheonLauncher {
                 return;
             }
             activate_selected ();
+        }
+
+        private void on_stop_search () {
+            if (is_context_popover_open ()) {
+                dismiss_context_popover ();
+            } else if (keep_open) {
+                close ();
+            } else {
+                hide_launcher ();
+            }
         }
 
         private bool on_key_capture (uint keyval, uint keycode, Gdk.ModifierType state) {
@@ -525,8 +568,11 @@ namespace PantheonLauncher {
             }
 
             if (keyval == Gdk.Key.Return || keyval == Gdk.Key.KP_Enter) {
-                activate_selected ();
-                return true;
+                if (!is_search_entry_focused ()) {
+                    activate_selected ();
+                    return true;
+                }
+                return false;
             }
 
             return false;
@@ -542,29 +588,40 @@ namespace PantheonLauncher {
             return -1;
         }
 
+        private static bool item_supports_context (SearchItem item, string trimmed_query) {
+            if (item.is_notice) {
+                return false;
+            }
+            if (trimmed_query.has_prefix ("?") || trimmed_query.has_prefix ("=")) {
+                return false;
+            }
+            if (item.category_icon != null && item.category_icon.kind == IconKind.NAME) {
+                string cat = item.category_icon.value;
+                if (cat == "system-help-symbolic" || cat == "x-office-spreadsheet") {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         private void on_results_updated (GenericArray<SearchItem> items) {
+            if (!visible || hiding) {
+                return;
+            }
             dismiss_context_popover ();
             clear_results ();
 
-            bool has_any_cat_icon = false;
-            bool has_any_app_icon = false;
             for (uint i = 0; i < items.length; i++) {
-                var it = items[i];
-                current_items.add (it);
-                if (it.category_icon != null) {
-                    has_any_cat_icon = true;
-                }
-                if (it.icon != null) {
-                    has_any_app_icon = true;
-                }
+                current_items.add (items[i]);
             }
 
             if (current_items.length == 0) {
-                search_area.remove_css_class ("has-results");
                 top_sep.visible = false;
                 scrolled.visible = false;
                 return;
             }
+
+            string trimmed_query = search_entry.text.strip ();
 
             for (int i = 0; i < (int) current_items.length; i++) {
                 if (i > 0) {
@@ -574,7 +631,8 @@ namespace PantheonLauncher {
                     list_box.append (sep);
                 }
 
-                var row = new ResultRow (current_items[i], i, has_any_cat_icon, has_any_app_icon);
+                bool show_ctx = item_supports_context (current_items[i], trimmed_query);
+                var row = new ResultRow (current_items[i], i, show_ctx);
                 row.activated.connect ((idx) => {
                     activate_index (idx);
                 });
@@ -596,7 +654,6 @@ namespace PantheonLauncher {
                 ? MAX_LIST_HEIGHT_FIT
                 : MAX_LIST_HEIGHT_SCROLL;
 
-            search_area.add_css_class ("has-results");
             top_sep.visible = true;
             scrolled.visible = true;
 
@@ -626,7 +683,6 @@ namespace PantheonLauncher {
                 child = next;
             }
 
-            search_area.remove_css_class ("has-results");
             top_sep.visible = false;
             scrolled.visible = false;
         }
@@ -705,11 +761,11 @@ namespace PantheonLauncher {
             double page_size = vadj.page_size;
             double page_bottom = page_top + page_size;
 
-            if (top < page_top + 6.0) {
-                vadj.set_value (Math.fmax (0.0, top - 6.0));
-            } else if (bottom > page_bottom - 6.0) {
+            if (top < page_top) {
+                vadj.set_value (Math.fmax (0.0, top));
+            } else if (bottom > page_bottom) {
                 double max_val = Math.fmax (0.0, vadj.upper - page_size);
-                vadj.set_value (Math.fmin (max_val, bottom - page_size + 6.0));
+                vadj.set_value (Math.fmin (max_val, bottom - page_size));
             }
         }
 
@@ -720,6 +776,9 @@ namespace PantheonLauncher {
         }
 
         private void activate_index (int index) {
+            if (hiding || !visible) {
+                return;
+            }
             if (index < 0 || index >= (int) current_items.length) {
                 return;
             }
@@ -727,7 +786,25 @@ namespace PantheonLauncher {
             if (item.is_notice) {
                 return;
             }
+
+            activated_recently = true;
             service.activate (item.id);
+
+            // pop_shell NEVER emits "Close" on Activate for open windows.
+            // Unmap immediately without sending "Close" yet so our keep_above
+            // surface never fights Gala's FocusWindow, then close the session
+            // cleanly 150ms later if the launcher is still hidden.
+            if (item.is_window) {
+                hide_launcher (false);
+                cancel_deferred_close ();
+                deferred_close_source_id = Timeout.add (DEFERRED_CLOSE_SESSION_MS, () => {
+                    deferred_close_source_id = 0;
+                    if (!visible) {
+                        service.close_session ();
+                    }
+                    return Source.REMOVE;
+                });
+            }
         }
 
         private void request_context_for_row (int index) {
@@ -735,7 +812,7 @@ namespace PantheonLauncher {
                 return;
             }
             var item = current_items[index];
-            if (item.is_notice) {
+            if (!item_supports_context (item, search_entry.text.strip ())) {
                 return;
             }
             pending_context_item_id = item.id;
@@ -789,6 +866,7 @@ namespace PantheonLauncher {
                     lbl.xalign = 0.0f;
                 }
                 btn.clicked.connect (() => {
+                    activated_recently = true;
                     dismiss_context_popover ();
                     service.activate_context (item_id, opt_id);
                 });
@@ -909,7 +987,14 @@ namespace PantheonLauncher {
                 return;
             }
 
-            // Before stably active for 400ms (e.g., Super-key release bounce), cancel arming and wait
+            // If focus dropped right after an item activation (even < 180ms after open),
+            // hide immediately without waiting for arming or verification timers.
+            if (activated_recently) {
+                hide_launcher ();
+                return;
+            }
+
+            // Before stably active for FOCUS_ARM_MS (e.g., Super-key release bounce), cancel arming and wait
             if (!auto_dismiss_armed) {
                 if (arm_source_id != 0) {
                     Source.remove (arm_source_id);
@@ -918,7 +1003,7 @@ namespace PantheonLauncher {
                 return;
             }
 
-            // Require focus to remain lost for 180ms before hiding
+            // Require focus to remain lost for FOCUS_DISMISS_VERIFY_MS before hiding
             if (dismiss_source_id == 0) {
                 dismiss_source_id = Timeout.add (FOCUS_DISMISS_VERIFY_MS, check_focus_dismiss);
             }

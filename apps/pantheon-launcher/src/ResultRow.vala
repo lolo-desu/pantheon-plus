@@ -17,8 +17,7 @@ namespace PantheonLauncher {
         public ResultRow (
             SearchItem item,
             int index,
-            bool reserve_cat_slot = false,
-            bool reserve_app_slot = false
+            bool show_context_btn = true
         ) {
             Object (orientation: Gtk.Orientation.HORIZONTAL, spacing: 0);
             this.item = item;
@@ -30,54 +29,39 @@ namespace PantheonLauncher {
             }
             hexpand = true;
 
-            // 1. Fixed-width leading category icon column (18px box, 16px symbolic)
-            //    Ensures vertical alignment across mixed rows (windows, apps, files, etc.)
-            if (reserve_cat_slot || item.category_icon != null) {
-                var cat_slot = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
-                cat_slot.width_request = 18;
-                cat_slot.hexpand = false;
-                cat_slot.halign = Gtk.Align.START;
-                cat_slot.valign = Gtk.Align.CENTER;
-                cat_slot.margin_end = 10;
+            // 1. Single unified 32px icon slot: primary item icon at 32px,
+            //    or centered 20px symbolic category icon when item.icon is absent.
+            var icon_slot = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            icon_slot.width_request = 32;
+            icon_slot.height_request = 32;
+            icon_slot.hexpand = false;
+            icon_slot.halign = Gtk.Align.START;
+            icon_slot.valign = Gtk.Align.CENTER;
+            icon_slot.margin_end = 12;
 
-                if (item.category_icon != null) {
-                    var cat_img = build_icon_widget (item.category_icon, 16, false);
-                    if (cat_img != null) {
-                        cat_img.add_css_class ("launcher-cat-icon");
-                        cat_img.hexpand = false;
-                        cat_img.halign = Gtk.Align.CENTER;
-                        cat_img.valign = Gtk.Align.CENTER;
-                        cat_img.width_request = 18;
-                        cat_slot.append (cat_img);
-                    }
+            Gtk.Image? primary_img = null;
+            if (item.icon != null) {
+                primary_img = build_icon_widget (item.icon, 32, true);
+                if (primary_img != null) {
+                    primary_img.add_css_class ("launcher-app-icon");
                 }
-                append (cat_slot);
             }
-
-            // 2. Fixed-width primary app/item icon column (32px)
-            if (reserve_app_slot || item.icon != null) {
-                var app_slot = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
-                app_slot.width_request = 32;
-                app_slot.hexpand = false;
-                app_slot.halign = Gtk.Align.START;
-                app_slot.valign = Gtk.Align.CENTER;
-                app_slot.margin_end = 10;
-
-                if (item.icon != null) {
-                    var app_img = build_icon_widget (item.icon, 32, true);
-                    if (app_img != null) {
-                        app_img.add_css_class ("launcher-app-icon");
-                        app_img.hexpand = false;
-                        app_img.halign = Gtk.Align.CENTER;
-                        app_img.valign = Gtk.Align.CENTER;
-                        app_img.width_request = 32;
-                        app_slot.append (app_img);
-                    }
+            if (primary_img == null && item.category_icon != null) {
+                primary_img = build_icon_widget (item.category_icon, 20, false);
+                if (primary_img != null) {
+                    primary_img.add_css_class ("launcher-cat-icon");
                 }
-                append (app_slot);
             }
+            if (primary_img != null) {
+                primary_img.hexpand = false;
+                primary_img.halign = Gtk.Align.CENTER;
+                primary_img.valign = Gtk.Align.CENTER;
+                primary_img.width_request = 32;
+                icon_slot.append (primary_img);
+            }
+            append (icon_slot);
 
-            // 3. Title + optional single-line subtitle (omitted when empty for clean vertical centering)
+            // 2. Title + clean single-line .dim-label subtitle
             var info_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 1);
             info_box.hexpand = true;
             info_box.valign = Gtk.Align.CENTER;
@@ -90,9 +74,10 @@ namespace PantheonLauncher {
             title_lbl.ellipsize = Pango.EllipsizeMode.END;
             info_box.append (title_lbl);
 
-            string desc = normalize_single_line (item.description);
+            string desc = format_subtitle (item);
             if (desc.length > 0) {
                 var desc_lbl = new Gtk.Label (desc);
+                desc_lbl.add_css_class ("dim-label");
                 desc_lbl.add_css_class ("launcher-row-desc");
                 desc_lbl.xalign = 0.0f;
                 desc_lbl.single_line_mode = true;
@@ -100,28 +85,31 @@ namespace PantheonLauncher {
                 info_box.append (desc_lbl);
             }
 
-            // 4. Trailing subtle context button (hover/selected only) + Pop!_OS shortcut label
+            // 3. Optional subtle context button (hidden on ? help and = calc rows)
+            //    + uniform neutral elementary keycap shortcut label
             if (!item.is_notice) {
-                var btn = new Gtk.Button.from_icon_name ("view-more-symbolic");
-                btn.add_css_class ("flat");
-                btn.add_css_class ("image-button");
-                btn.add_css_class ("launcher-ctx-btn");
-                btn.focusable = false;
-                btn.valign = Gtk.Align.CENTER;
-                btn.margin_start = 6;
-                btn.tooltip_text = "更多操作 (Ctrl+Enter)";
-                btn.clicked.connect (() => {
-                    context_requested (row_index);
-                });
-                context_btn = btn;
-                append (btn);
+                if (show_context_btn) {
+                    var btn = new Gtk.Button.from_icon_name ("view-more-symbolic");
+                    btn.add_css_class ("flat");
+                    btn.add_css_class ("image-button");
+                    btn.add_css_class ("launcher-ctx-btn");
+                    btn.focusable = false;
+                    btn.valign = Gtk.Align.CENTER;
+                    btn.margin_start = 6;
+                    btn.tooltip_text = "更多操作 (Ctrl+Enter)";
+                    btn.clicked.connect (() => {
+                        context_requested (row_index);
+                    });
+                    context_btn = btn;
+                    append (btn);
+                }
 
                 if (index >= 0 && index < 9) {
                     var shortcut = new Gtk.Label ("Ctrl + %d".printf (index + 1));
                     shortcut.add_css_class ("launcher-shortcut-label");
                     shortcut.xalign = 1.0f;
                     shortcut.valign = Gtk.Align.CENTER;
-                    shortcut.margin_start = 6;
+                    shortcut.margin_start = 8;
                     append (shortcut);
                 }
 
@@ -136,14 +124,16 @@ namespace PantheonLauncher {
                 });
                 add_controller (left_click);
 
-                // Right-click opens context menu
-                var right_click = new Gtk.GestureClick ();
-                right_click.button = Gdk.BUTTON_SECONDARY;
-                right_click.propagation_phase = Gtk.PropagationPhase.BUBBLE;
-                right_click.pressed.connect ((n_press, x, y) => {
-                    context_requested (row_index);
-                });
-                add_controller (right_click);
+                // Right-click opens context menu (only when context actions apply)
+                if (show_context_btn) {
+                    var right_click = new Gtk.GestureClick ();
+                    right_click.button = Gdk.BUTTON_SECONDARY;
+                    right_click.propagation_phase = Gtk.PropagationPhase.BUBBLE;
+                    right_click.pressed.connect ((n_press, x, y) => {
+                        context_requested (row_index);
+                    });
+                    add_controller (right_click);
+                }
 
                 // Hover tracking (gated in LauncherWindow by pointer movement > 2px)
                 var motion = new Gtk.EventControllerMotion ();
@@ -163,6 +153,20 @@ namespace PantheonLauncher {
             } else {
                 remove_css_class ("selected");
             }
+        }
+
+        private static string format_subtitle (SearchItem item) {
+            string desc = normalize_single_line (item.description);
+            if (!item.is_window) {
+                return desc;
+            }
+            if (desc.length == 0) {
+                return "已打开";
+            }
+            if (desc.contains ("工作区") || desc.contains ("已打开")) {
+                return desc;
+            }
+            return "%s · 已打开".printf (desc);
         }
 
         private static string normalize_single_line (string raw) {

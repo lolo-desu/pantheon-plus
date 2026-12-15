@@ -22,6 +22,9 @@ set -euo pipefail
 #      top-edge barrier push / popover / focus) + root-level HideTracker modal & grab-op suppression
 #      (removes edge barriers and ignores hover/triggers during Gala modals such as Win+Shift+S
 #      libpantheon-snip.so and during window drags)
+#   8. Fast popup map/destroy animations for pantheon-launcher (io.elementary.pantheon.launcher)
+#      and pantheon-clip (io.elementary.pantheon.clip): 75ms EASE_OUT_QUAD open (pivot 0.5/0.2,
+#      scale 0.985->1.0, opacity 0->255) and 55ms EASE_OUT_QUAD fade-out close (no scale/bounce)
 #
 # Installs a user-level systemd drop-in for io.elementary.gala@wayland.service so it survives
 # package upgrades and does NOT touch system /usr/lib*/libgala.so.0 or interrupt live Wayland.
@@ -37,6 +40,7 @@ PATCH_WINDOW_SWITCHER="${SCRIPT_DIR}/gala-windowswitcher-clean-concentric-xfce-p
 PATCH_ICON_THEME="${SCRIPT_DIR}/gala-icon-respect-user-theme.patch"
 PATCH_DOCK_MULTITASKING_BARRIER="${SCRIPT_DIR}/gala-multitaskingview-dock-activate-and-barrier-fix.patch"
 PATCH_WINGPANEL_OVERLAP_MODAL="${SCRIPT_DIR}/gala-wingpanel-overlap-autohide-and-modal-barrier.patch"
+PATCH_FAST_LAUNCHER_ANIM="${SCRIPT_DIR}/gala-fast-launcher-animation.patch"
 DROPIN_SRC="${SCRIPT_DIR}/fix-overview-switch.conf"
 
 TAG="${UPSTREAM_TAG:-${GALA_TAG:-}}"
@@ -104,6 +108,7 @@ git -C "$WORKDIR/src" apply "$PATCH_WINDOW_SWITCHER"
 git -C "$WORKDIR/src" apply "$PATCH_ICON_THEME"
 git -C "$WORKDIR/src" apply "$PATCH_DOCK_MULTITASKING_BARRIER"
 git -C "$WORKDIR/src" apply "$PATCH_WINGPANEL_OVERLAP_MODAL"
+git -C "$WORKDIR/src" apply "$PATCH_FAST_LAUNCHER_ANIM"
 
 # Configure with --prefix=/usr and distro libdir so PLUGINDIR and LOCALEDIR match system Gala,
 # then stage via --destdir so Meson strips build-tree RPATH and sets install_rpath.

@@ -36,185 +36,59 @@ window.launcher-window > decoration {
     box-shadow: none;
 }
 
-/* Elevated Pantheon 8 elementary card matching Pop!_OS Launcher geometry */
+/* Authentic elementary OS 8 popover/CSD card surface using @ semantic tokens */
 .launcher-card {
-    background-color: #fafafa;
-    color: #333333;
+    background-color: @bg_color;
+    background-clip: padding-box;
+    color: @fg_color;
     border-radius: 10px;
-    border: 1px solid rgba(0, 0, 0, 0.14);
+    border: 1px solid @borders;
     box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.85),
-        0 10px 28px rgba(0, 0, 0, 0.16),
-        0 2px 6px rgba(0, 0, 0, 0.08);
+        inset 0 -1px 0 0 alpha(@highlight_color, 0.2),
+        inset 0 1px 0 0 alpha(@highlight_color, 0.3),
+        inset 1px 0 0 0 alpha(@highlight_color, 0.07),
+        inset -1px 0 0 0 alpha(@highlight_color, 0.07),
+        0 2px 4px 2px rgba(0, 0, 0, 0.10),
+        0 10px 14px -4px rgba(0, 0, 0, 0.32),
+        0 4px 8px 1px rgba(0, 0, 0, 0.14);
 }
 
-window.launcher-window.launcher-dark .launcher-card {
-    background-color: #2d2d2d;
-    color: #f2f2f2;
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.06),
-        0 12px 32px rgba(0, 0, 0, 0.48),
-        0 2px 6px rgba(0, 0, 0, 0.32);
+.launcher-card-clip {
+    background-color: transparent;
+    border-radius: 9px;
 }
 
-/* Search area padding: symmetrical when empty, tighter bottom when results expand below */
+/* Header area holding native elementary Gtk.SearchEntry + flat help button */
 .launcher-search-area {
-    padding: 12px 14px 12px 14px;
-}
-
-.launcher-search-area.has-results {
-    padding: 12px 14px 10px 14px;
-}
-
-/* Crisp recessed elementary search box with Pop!_OS-style Blueberry focus ring */
-.launcher-input-bar {
-    min-height: 44px;
-    background-color: #ffffff;
-    border: 1.5px solid rgba(0, 0, 0, 0.14);
-    border-radius: 6px;
-    padding: 0 12px;
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
-    transition: border-color 110ms ease, box-shadow 110ms ease;
-}
-
-window.launcher-window.launcher-dark .launcher-input-bar {
-    background-color: #222222;
-    border: 1.5px solid rgba(255, 255, 255, 0.10);
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
-}
-
-.launcher-input-bar:focus-within,
-.launcher-input-bar.focused {
-    border-color: #3689e6;
-    box-shadow:
-        inset 0 1px 2px rgba(0, 0, 0, 0.03),
-        0 0 0 1px rgba(54, 137, 230, 0.22);
-}
-
-window.launcher-window.launcher-dark .launcher-input-bar:focus-within,
-window.launcher-window.launcher-dark .launcher-input-bar.focused {
-    border-color: #64baff;
-    box-shadow:
-        inset 0 1px 2px rgba(0, 0, 0, 0.24),
-        0 0 0 1px rgba(100, 186, 255, 0.22);
-}
-
-.launcher-search-icon {
-    color: rgba(51, 51, 51, 0.48);
-}
-
-window.launcher-window.launcher-dark .launcher-search-icon {
-    color: rgba(255, 255, 255, 0.48);
-}
-
-entry.launcher-entry {
-    background: transparent;
+    padding: 12px 12px 10px 12px;
     background-color: transparent;
-    background-image: none;
-    border: none;
-    box-shadow: none;
-    outline: none;
-    padding: 0 2px;
-    min-height: 36px;
-    font-family: "IBM Plex Sans", sans-serif;
-    font-size: 16px;
-    font-weight: 400;
-    color: #333333;
-    caret-color: #333333;
 }
 
-entry.launcher-entry > text {
-    color: #333333;
-    caret-color: #333333;
+entry.launcher-search-entry {
+    font-size: 1.15em;
+    min-height: 38px;
 }
 
-entry.launcher-entry:focus-within {
-    border: none;
-    box-shadow: none;
-    outline: none;
-}
-
-window.launcher-window.launcher-dark entry.launcher-entry,
-window.launcher-window.launcher-dark entry.launcher-entry > text {
-    color: #f2f2f2;
-    caret-color: #f2f2f2;
-}
-
-entry.launcher-entry > text > placeholder,
-entry.launcher-entry placeholder {
-    color: rgba(51, 51, 51, 0.42);
-}
-
-window.launcher-window.launcher-dark entry.launcher-entry > text > placeholder,
-window.launcher-window.launcher-dark entry.launcher-entry placeholder {
-    color: rgba(255, 255, 255, 0.38);
-}
-
-/* Minimal borderless trailing buttons (only one shown at a time) */
-button.launcher-bar-btn,
-button.launcher-help-btn {
-    min-width: 22px;
-    min-height: 22px;
+button.flat.image-button.launcher-help-btn {
+    min-width: 30px;
+    min-height: 30px;
     padding: 0;
-    border: none;
-    background: transparent;
-    background-color: transparent;
-    box-shadow: none;
-    border-radius: 4px;
-    transition: background-color 100ms ease, color 100ms ease;
+    color: alpha(@fg_color, 0.56);
 }
 
-button.launcher-bar-btn {
-    color: rgba(51, 51, 51, 0.44);
-    -gtk-icon-size: 14px;
+button.flat.image-button.launcher-help-btn:hover {
+    color: @fg_color;
+    background-color: alpha(@fg_color, 0.08);
 }
 
-button.launcher-bar-btn:hover {
-    background-color: rgba(0, 0, 0, 0.06);
-    color: #333333;
-}
-
-window.launcher-window.launcher-dark button.launcher-bar-btn {
-    color: rgba(255, 255, 255, 0.44);
-}
-
-window.launcher-window.launcher-dark button.launcher-bar-btn:hover {
-    background-color: rgba(255, 255, 255, 0.09);
-    color: #ffffff;
-}
-
-button.launcher-help-btn {
-    font-family: "IBM Plex Sans", sans-serif;
-    font-size: 13px;
-    font-weight: 500;
-    color: rgba(51, 51, 51, 0.34);
-}
-
-button.launcher-help-btn:hover {
-    background-color: rgba(54, 137, 230, 0.10);
-    color: #3689e6;
-}
-
-window.launcher-window.launcher-dark button.launcher-help-btn {
-    color: rgba(255, 255, 255, 0.32);
-}
-
-window.launcher-window.launcher-dark button.launcher-help-btn:hover {
-    background-color: rgba(100, 186, 255, 0.14);
-    color: #64baff;
-}
-
-/* Hairline divider between search bar and result rows */
+/* Authentic elementary embossed hairline between search bar and list */
 separator.launcher-top-sep {
-    min-height: 1px;
+    min-height: 0;
     margin: 0;
-    border: none;
-    background-color: rgba(0, 0, 0, 0.08);
-}
-
-window.launcher-window.launcher-dark separator.launcher-top-sep {
-    background-color: rgba(255, 255, 255, 0.08);
+    padding: 0;
+    background: none;
+    border-top: 1px solid @menu_separator;
+    border-bottom: 1px solid @menu_separator_shadow;
 }
 
 scrolledwindow.launcher-scroll {
@@ -222,107 +96,80 @@ scrolledwindow.launcher-scroll {
 }
 
 .launcher-list {
-    padding: 6px 8px 8px 8px;
+    padding: 0;
     background-color: transparent;
 }
 
 separator.launcher-row-sep {
     min-height: 1px;
-    margin: 0 12px;
+    margin: 0;
+    padding: 0;
     border: none;
-    background-color: rgba(0, 0, 0, 0.06);
-    transition: opacity 75ms ease;
-}
-
-window.launcher-window.launcher-dark separator.launcher-row-sep {
-    background-color: rgba(255, 255, 255, 0.06);
+    background-color: alpha(@fg_color, 0.06);
 }
 
 separator.launcher-row-sep.hidden-sep {
     opacity: 0;
 }
 
-/* Crisp Pop!_OS result rows with Pantheon 8 Blueberry selection */
+/* Full-bleed edge-to-edge elementary rows with instant (0ms) feedback */
 .launcher-row {
-    min-height: 36px;
-    padding: 5px 10px;
-    border-radius: 6px;
+    min-height: 34px;
+    padding: 7px 14px;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
     background-color: transparent;
-    transition: background-color 75ms ease, box-shadow 75ms ease;
+    color: @fg_color;
 }
 
 .launcher-row:hover:not(.selected):not(.launcher-notice-row) {
-    background-color: rgba(0, 0, 0, 0.04);
-}
-
-window.launcher-window.launcher-dark .launcher-row:hover:not(.selected):not(.launcher-notice-row) {
-    background-color: rgba(255, 255, 255, 0.05);
+    background-color: alpha(@fg_color, 0.05);
 }
 
 .launcher-row.selected {
-    background-color: rgba(54, 137, 230, 0.15);
-    box-shadow: inset 0 0 0 1px rgba(54, 137, 230, 0.24);
+    background-color: alpha(@accent_color, 0.16);
+    color: @fg_color;
+    border: none;
+    box-shadow: none;
 }
 
 window.launcher-window.launcher-dark .launcher-row.selected {
-    background-color: rgba(54, 137, 230, 0.27);
-    box-shadow: inset 0 0 0 1px rgba(100, 186, 255, 0.24);
+    background-color: alpha(@accent_color, 0.28);
+    color: @fg_color;
+    border: none;
+    box-shadow: none;
 }
 
 .launcher-cat-icon {
-    color: rgba(51, 51, 51, 0.50);
-}
-
-window.launcher-window.launcher-dark .launcher-cat-icon {
-    color: rgba(255, 255, 255, 0.50);
-}
-
-.launcher-row.selected .launcher-cat-icon {
-    color: #3689e6;
-}
-
-window.launcher-window.launcher-dark .launcher-row.selected .launcher-cat-icon {
-    color: #64baff;
+    color: alpha(@fg_color, 0.72);
 }
 
 .launcher-row-title {
-    font-family: "IBM Plex Sans", sans-serif;
-    font-size: 13.5px;
+    font-size: 1em;
     font-weight: 500;
-    color: #333333;
-}
-
-window.launcher-window.launcher-dark .launcher-row-title {
-    color: #f2f2f2;
+    color: @fg_color;
 }
 
 .launcher-row-desc {
-    font-family: "IBM Plex Sans", sans-serif;
-    font-size: 11.5px;
+    font-size: 0.85em;
     font-weight: 400;
-    color: rgba(51, 51, 51, 0.60);
+    color: @fg_color;
+    opacity: 0.68;
 }
 
-window.launcher-window.launcher-dark .launcher-row-desc {
-    color: rgba(255, 255, 255, 0.60);
-}
-
-/* Hover/selection-only context menu trigger (zero clutter on unselected rows) */
+/* Subtle hover/selected-only context trigger (omitted on ? and = rows) */
 button.flat.image-button.launcher-ctx-btn {
-    min-width: 24px;
-    min-height: 24px;
+    min-width: 26px;
+    min-height: 26px;
     padding: 0;
-    border-radius: 5px;
+    border-radius: 4px;
     border: none;
     background: transparent;
-    -gtk-icon-size: 14px;
+    -gtk-icon-size: 16px;
     opacity: 0;
-    color: rgba(51, 51, 51, 0.58);
-    transition: opacity 85ms ease, background-color 85ms ease;
-}
-
-window.launcher-window.launcher-dark button.flat.image-button.launcher-ctx-btn {
-    color: rgba(255, 255, 255, 0.62);
+    color: alpha(@fg_color, 0.62);
 }
 
 .launcher-row:hover button.flat.image-button.launcher-ctx-btn,
@@ -332,48 +179,25 @@ window.launcher-window.launcher-dark button.flat.image-button.launcher-ctx-btn {
 
 button.flat.image-button.launcher-ctx-btn:hover {
     opacity: 1.0;
-    background-color: rgba(0, 0, 0, 0.08);
-    color: #333333;
+    background-color: alpha(@fg_color, 0.08);
+    color: @fg_color;
 }
 
-window.launcher-window.launcher-dark button.flat.image-button.launcher-ctx-btn:hover {
-    opacity: 1.0;
-    background-color: rgba(255, 255, 255, 0.12);
-    color: #ffffff;
-}
-
-/* Pop!_OS-faithful lightweight right-aligned shortcut labels */
+/* Uniform quiet elementary tactile keycap shortcut labels */
 .launcher-shortcut-label {
-    font-family: "IBM Plex Sans", sans-serif;
-    font-size: 11.5px;
+    font-size: 0.8em;
     font-weight: 400;
     font-feature-settings: "tnum";
     padding: 2px 6px;
-    border-radius: 4px;
-    color: rgba(51, 51, 51, 0.45);
-    background-color: transparent;
+    border-radius: 3px;
+    color: alpha(@fg_color, 0.70);
+    background-color: alpha(@fg_color, 0.07);
+    box-shadow: inset 0 -1px 0 0 alpha(@fg_color, 0.14);
 }
 
-window.launcher-window.launcher-dark .launcher-shortcut-label {
-    color: rgba(255, 255, 255, 0.44);
-}
-
-.launcher-row.selected .launcher-shortcut-label {
-    font-weight: 500;
-    color: #0d52bf;
-    background-color: rgba(54, 137, 230, 0.12);
-}
-
-window.launcher-window.launcher-dark .launcher-row.selected .launcher-shortcut-label {
-    font-weight: 500;
-    color: #8cd5ff;
-    background-color: rgba(100, 186, 255, 0.15);
-}
-
-/* Context action popover */
+/* Context action popover styled natively by elementary stylesheet */
 popover.launcher-context-popover > contents {
     padding: 4px;
-    border-radius: 8px;
 }
 
 .launcher-context-box {
@@ -382,13 +206,16 @@ popover.launcher-context-popover > contents {
 
 button.launcher-context-item {
     padding: 6px 10px;
-    border-radius: 5px;
-    font-size: 12.5px;
+    border-radius: 4px;
     font-weight: 400;
 }
 
 button.launcher-context-item:hover {
-    background-color: rgba(54, 137, 230, 0.16);
+    background-color: alpha(@accent_color, 0.16);
+}
+
+window.launcher-window.launcher-dark button.launcher-context-item:hover {
+    background-color: alpha(@accent_color, 0.28);
 }
 """;
 
