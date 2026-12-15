@@ -147,7 +147,7 @@ window.launcher-window.launcher-dark .launcher-row.selected {
     opacity: 0.68;
 }
 
-/* Subtle hover/selected-only context trigger (omitted on ? and = rows) */
+/* Subtle hover/selected-only context trigger (revealed only when context options exist) */
 button.flat.image-button.launcher-ctx-btn {
     min-width: 26px;
     min-height: 26px;

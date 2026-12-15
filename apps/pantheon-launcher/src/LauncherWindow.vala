@@ -52,8 +52,10 @@ namespace PantheonLauncher {
         private GenericArray<ResultRow> current_rows = new GenericArray<ResultRow> ();
         private GenericArray<Gtk.Separator> row_seps = new GenericArray<Gtk.Separator> ();
         private int selected_index = -1;
-        private uint pending_context_item_id = 0;
-        private int pending_context_row_index = -1;
+        private uint64 results_generation = 0;
+        private int pending_open_context_id = -1;
+        private uint context_probe_source_id = 0;
+        private int64 last_context_probe_us = 0;
         private bool suppress_entry_changed = false;
         private bool results_dirty = false;
 
@@ -186,6 +188,8 @@ namespace PantheonLauncher {
             }
             hiding = true;
             cancel_focus_timers ();
+            cancel_context_probe ();
+            pending_open_context_id = -1;
             auto_dismiss_armed = false;
             send_clear_highlight ();
 
@@ -231,6 +235,13 @@ namespace PantheonLauncher {
             if (deferred_close_source_id != 0) {
                 Source.remove (deferred_close_source_id);
                 deferred_close_source_id = 0;
+            }
+        }
+
+        private void cancel_context_probe () {
+            if (context_probe_source_id != 0) {
+                Source.remove (context_probe_source_id);
+                context_probe_source_id = 0;
             }
         }
 
@@ -424,6 +435,8 @@ namespace PantheonLauncher {
                 return;
             }
             string text = search_entry.text;
+            pending_open_context_id = -1;
+            cancel_context_probe ();
             dismiss_context_popover ();
             service.search (text);
         }
@@ -585,20 +598,16 @@ namespace PantheonLauncher {
             return -1;
         }
 
-        private static bool item_supports_context (SearchItem item, string trimmed_query) {
-            if (item.is_notice) {
-                return false;
-            }
-            if (trimmed_query.has_prefix ("?") || trimmed_query.has_prefix ("=")) {
-                return false;
+        private static bool is_help_item (SearchItem item, string trimmed_query) {
+            if (trimmed_query.has_prefix ("?")) {
+                return true;
             }
             if (item.category_icon != null && item.category_icon.kind == IconKind.NAME) {
-                string cat = item.category_icon.value;
-                if (cat == "system-help-symbolic" || cat == "x-office-spreadsheet") {
-                    return false;
+                if (item.category_icon.value == "system-help-symbolic") {
+                    return true;
                 }
             }
-            return true;
+            return false;
         }
 
         private void on_results_updated (GenericArray<SearchItem> items) {
@@ -607,6 +616,8 @@ namespace PantheonLauncher {
             }
             dismiss_context_popover ();
             clear_results ();
+            results_generation++;
+            pending_open_context_id = -1;
 
             for (uint i = 0; i < items.length; i++) {
                 current_items.add (items[i]);
@@ -619,8 +630,6 @@ namespace PantheonLauncher {
                 return;
             }
 
-            string trimmed_query = search_entry.text.strip ();
-
             for (int i = 0; i < (int) current_items.length; i++) {
                 if (i > 0) {
                     var sep = new Gtk.Separator (Gtk.Orientation.HORIZONTAL);
@@ -629,8 +638,7 @@ namespace PantheonLauncher {
                     list_box.append (sep);
                 }
 
-                bool show_ctx = item_supports_context (current_items[i], trimmed_query);
-                var row = new ResultRow (current_items[i], i, show_ctx);
+                var row = new ResultRow (current_items[i], i);
                 row.activated.connect ((idx) => {
                     activate_index (idx);
                 });
@@ -667,9 +675,46 @@ namespace PantheonLauncher {
                 selected_index = -1;
                 send_clear_highlight ();
             }
+
+            schedule_visible_context_probe ();
+        }
+
+        private void schedule_visible_context_probe () {
+            cancel_context_probe ();
+            uint64 probe_gen = results_generation;
+            string trimmed_query = search_entry.text.strip ();
+            context_probe_source_id = Idle.add (() => {
+                context_probe_source_id = 0;
+                if (probe_gen != results_generation || !visible || hiding) {
+                    return Source.REMOVE;
+                }
+                int limit = int.min ((int) current_rows.length, MAX_VISIBLE_ROWS);
+                uint[] probe_ids = {};
+                for (int i = 0; i < limit; i++) {
+                    var row = current_rows[i];
+                    if (row.context_probed) {
+                        continue;
+                    }
+                    row.context_probed = true;
+                    if (row.item.is_notice || is_help_item (row.item, trimmed_query)) {
+                        continue;
+                    }
+                    probe_ids += row.item.id;
+                }
+                if (probe_ids.length > 0) {
+                    last_context_probe_us = get_monotonic_time ();
+                    service.request_contexts (probe_ids);
+                }
+                return Source.REMOVE;
+            });
         }
 
         private void clear_results () {
+            results_generation++;
+            pending_open_context_id = -1;
+            cancel_context_probe ();
+            last_context_probe_us = 0;
+
             current_items.remove_range (0, current_items.length);
             current_rows.remove_range (0, current_rows.length);
             row_seps.remove_range (0, row_seps.length);
@@ -723,8 +768,21 @@ namespace PantheonLauncher {
             if (selected_index >= 0 && selected_index < count) {
                 current_rows[selected_index].set_selected (false);
             }
+            if (selected_index != index) {
+                pending_open_context_id = -1;
+            }
             selected_index = index;
             current_rows[selected_index].set_selected (true);
+
+            // Silently probe scrolled rows beyond the initial visible window when selected
+            if (selected_index >= MAX_VISIBLE_ROWS && !current_rows[selected_index].context_probed) {
+                var row = current_rows[selected_index];
+                row.context_probed = true;
+                if (!row.item.is_notice && !is_help_item (row.item, search_entry.text.strip ())) {
+                    last_context_probe_us = get_monotonic_time ();
+                    service.request_context (row.item.id);
+                }
+            }
 
             update_separator_visibility ();
             sync_window_highlight ();
@@ -904,36 +962,74 @@ namespace PantheonLauncher {
         }
 
         private void request_context_for_row (int index) {
-            if (index < 0 || index >= (int) current_items.length) {
+            if (index < 0 || index >= (int) current_rows.length) {
                 return;
             }
-            var item = current_items[index];
-            if (!item_supports_context (item, search_entry.text.strip ())) {
+            var row = current_rows[index];
+            if (row.item.is_notice) {
                 return;
             }
-            pending_context_item_id = item.id;
-            pending_context_row_index = index;
-            service.request_context (item.id);
+
+            // Open immediately from cached context options (0ms latency)
+            if (row.context_options != null && row.context_options.length > 0) {
+                pending_open_context_id = -1;
+                open_context_popover (row);
+                return;
+            }
+
+            // Scrolled row (> MAX_VISIBLE_ROWS) or triggered before idle probe ran: probe on demand
+            if (!row.context_probed) {
+                row.context_probed = true;
+                if (is_help_item (row.item, search_entry.text.strip ())) {
+                    return;
+                }
+                pending_open_context_id = (int) row.item.id;
+                last_context_probe_us = get_monotonic_time ();
+                service.request_context (row.item.id);
+                return;
+            }
+
+            // Already probed and currently empty: only arm pending open if a probe reply
+            // could still be in flight (<100ms); otherwise do nothing (no dead empty popover).
+            int64 since_probe = get_monotonic_time () - last_context_probe_us;
+            if (last_context_probe_us > 0 && since_probe >= 0 && since_probe < 100000) {
+                pending_open_context_id = (int) row.item.id;
+            }
         }
 
         private void on_context_received (uint item_id, GenericArray<ContextOption> options) {
+            if (!visible || hiding) {
+                return;
+            }
+
             ResultRow? target_row = null;
-            if (pending_context_row_index >= 0 &&
-                pending_context_row_index < (int) current_rows.length &&
-                current_rows[pending_context_row_index].item.id == item_id) {
-                target_row = current_rows[pending_context_row_index];
-            } else {
-                for (int i = 0; i < (int) current_rows.length; i++) {
-                    if (current_rows[i].item.id == item_id) {
-                        target_row = current_rows[i];
-                        break;
-                    }
+            for (int i = 0; i < (int) current_rows.length; i++) {
+                if (current_rows[i].item.id == item_id) {
+                    target_row = current_rows[i];
+                    break;
                 }
             }
 
-            if (target_row == null) {
+            if (target_row == null || target_row.item.is_notice) {
                 return;
             }
+
+            target_row.set_context_options (options);
+
+            if (pending_open_context_id == (int) item_id) {
+                pending_open_context_id = -1;
+                if (target_row.context_options != null && target_row.context_options.length > 0) {
+                    open_context_popover (target_row);
+                }
+            }
+        }
+
+        private void open_context_popover (ResultRow target_row) {
+            var options = target_row.context_options;
+            if (options == null || options.length == 0) {
+                return;
+            }
+            uint item_id = target_row.item.id;
 
             dismiss_context_popover ();
 
@@ -947,41 +1043,32 @@ namespace PantheonLauncher {
             menu_box.add_css_class ("launcher-context-box");
 
             Gtk.Button? first_btn = null;
-            if (options.length == 0) {
-                var empty_lbl = new Gtk.Label (I18n.tr ("No additional actions", "暂无更多操作"));
-                empty_lbl.add_css_class ("dim-label");
-                empty_lbl.xalign = 0.0f;
-                empty_lbl.margin_start = 10;
-                empty_lbl.margin_end = 10;
-                empty_lbl.margin_top = 6;
-                empty_lbl.margin_bottom = 6;
-                menu_box.append (empty_lbl);
-            } else {
-                for (uint i = 0; i < options.length; i++) {
-                    var opt = options[i];
-                    uint opt_id = opt.id;
-                    var btn = new Gtk.Button.with_label (opt.name);
-                    btn.add_css_class ("flat");
-                    btn.add_css_class ("launcher-context-item");
-                    var lbl = btn.get_child () as Gtk.Label;
-                    if (lbl != null) {
-                        lbl.xalign = 0.0f;
-                    }
-                    btn.clicked.connect (() => {
-                        activated_recently = true;
-                        dismiss_context_popover ();
-                        service.activate_context (item_id, opt_id);
-                    });
-                    if (first_btn == null) {
-                        first_btn = btn;
-                    }
-                    menu_box.append (btn);
+            for (uint i = 0; i < options.length; i++) {
+                var opt = options[i];
+                uint opt_id = opt.id;
+                var btn = new Gtk.Button.with_label (opt.name);
+                btn.add_css_class ("flat");
+                btn.add_css_class ("launcher-context-item");
+                var lbl = btn.get_child () as Gtk.Label;
+                if (lbl != null) {
+                    lbl.xalign = 0.0f;
                 }
+                btn.clicked.connect (() => {
+                    activated_recently = true;
+                    dismiss_context_popover ();
+                    service.activate_context (item_id, opt_id);
+                });
+                if (first_btn == null) {
+                    first_btn = btn;
+                }
+                menu_box.append (btn);
             }
 
             pop.set_child (menu_box);
 
-            Gtk.Widget anchor = (target_row.context_btn != null) ? (Gtk.Widget) target_row.context_btn : (Gtk.Widget) target_row;
+            Gtk.Widget anchor = (target_row.context_btn != null && target_row.context_btn.visible)
+                ? (Gtk.Widget) target_row.context_btn
+                : (Gtk.Widget) target_row;
             pop.set_parent (anchor);
             pop.closed.connect (() => {
                 if (context_popover == pop) {

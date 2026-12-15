@@ -9,6 +9,11 @@ namespace PantheonLauncher {
         public SearchItem item { get; private set; }
         public int row_index { get; private set; }
         public Gtk.Button? context_btn { get; private set; default = null; }
+        private GenericArray<ContextOption>? _context_options = null;
+        public GenericArray<ContextOption>? context_options {
+            get { return _context_options; }
+        }
+        public bool context_probed { get; set; default = false; }
 
         public signal void activated (int index);
         public signal void context_requested (int index);
@@ -16,8 +21,7 @@ namespace PantheonLauncher {
 
         public ResultRow (
             SearchItem item,
-            int index,
-            bool show_context_btn = true
+            int index
         ) {
             Object (orientation: Gtk.Orientation.HORIZONTAL, spacing: 0);
             this.item = item;
@@ -85,24 +89,24 @@ namespace PantheonLauncher {
                 info_box.append (desc_lbl);
             }
 
-            // 3. Optional subtle context button (hidden on ? help and = calc rows)
+            // 3. Context button (strictly hidden by default; revealed only when
+            //    pop-launcher returns >= 1 context options so zero blank space is wasted)
             //    + uniform neutral elementary keycap shortcut label
             if (!item.is_notice) {
-                if (show_context_btn) {
-                    var btn = new Gtk.Button.from_icon_name ("view-more-symbolic");
-                    btn.add_css_class ("flat");
-                    btn.add_css_class ("image-button");
-                    btn.add_css_class ("launcher-ctx-btn");
-                    btn.focusable = false;
-                    btn.valign = Gtk.Align.CENTER;
-                    btn.margin_start = 6;
-                    btn.tooltip_text = I18n.tr ("More actions (Ctrl+Enter)", "更多操作 (Ctrl+Enter)");
-                    btn.clicked.connect (() => {
-                        context_requested (row_index);
-                    });
-                    context_btn = btn;
-                    append (btn);
-                }
+                var btn = new Gtk.Button.from_icon_name ("view-more-symbolic");
+                btn.add_css_class ("flat");
+                btn.add_css_class ("image-button");
+                btn.add_css_class ("launcher-ctx-btn");
+                btn.focusable = false;
+                btn.visible = false;
+                btn.valign = Gtk.Align.CENTER;
+                btn.margin_start = 6;
+                btn.tooltip_text = I18n.tr ("More actions (Ctrl+Enter)", "更多操作 (Ctrl+Enter)");
+                btn.clicked.connect (() => {
+                    context_requested (row_index);
+                });
+                context_btn = btn;
+                append (btn);
 
                 if (index >= 0 && index < 9) {
                     var shortcut = new Gtk.Label ("Ctrl + %d".printf (index + 1));
@@ -124,16 +128,14 @@ namespace PantheonLauncher {
                 });
                 add_controller (left_click);
 
-                // Right-click opens context menu (only when context actions apply)
-                if (show_context_btn) {
-                    var right_click = new Gtk.GestureClick ();
-                    right_click.button = Gdk.BUTTON_SECONDARY;
-                    right_click.propagation_phase = Gtk.PropagationPhase.BUBBLE;
-                    right_click.pressed.connect ((n_press, x, y) => {
-                        context_requested (row_index);
-                    });
-                    add_controller (right_click);
-                }
+                // Right-click opens context menu when this row actually has context options
+                var right_click = new Gtk.GestureClick ();
+                right_click.button = Gdk.BUTTON_SECONDARY;
+                right_click.propagation_phase = Gtk.PropagationPhase.BUBBLE;
+                right_click.pressed.connect ((n_press, x, y) => {
+                    context_requested (row_index);
+                });
+                add_controller (right_click);
 
                 // Hover tracking (gated in LauncherWindow by pointer movement > 2px)
                 var motion = new Gtk.EventControllerMotion ();
@@ -144,6 +146,13 @@ namespace PantheonLauncher {
                     pointer_entered (row_index);
                 });
                 add_controller (motion);
+            }
+        }
+
+        public void set_context_options (GenericArray<ContextOption>? opts) {
+            _context_options = (opts != null && opts.length > 0) ? opts : null;
+            if (context_btn != null) {
+                context_btn.visible = (_context_options != null);
             }
         }
 

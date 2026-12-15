@@ -106,6 +106,17 @@ namespace PantheonLauncher {
             send_raw ("{\"Context\":%u}".printf (id));
         }
 
+        public void request_contexts (uint[] ids) {
+            if (ids.length == 0 || stdin_stream == null) {
+                return;
+            }
+            var sb = new StringBuilder ();
+            for (int i = 0; i < ids.length; i++) {
+                sb.append_printf ("{\"Context\":%u}\n", ids[i]);
+            }
+            send_raw_block (sb.str);
+        }
+
         public void quit_item (uint id) {
             send_raw ("{\"Quit\":%u}".printf (id));
         }
@@ -318,14 +329,20 @@ namespace PantheonLauncher {
             if (stdin_stream == null) {
                 return;
             }
-            string payload = line + "\n";
+            if (debug_mode) {
+                debug ("pop-launcher >> %s", line);
+            }
+            send_raw_block (line + "\n");
+        }
+
+        private void send_raw_block (string payload) {
+            if (stdin_stream == null) {
+                return;
+            }
             try {
                 size_t written;
                 stdin_stream.write_all (payload.data, out written, null);
                 stdin_stream.flush (null);
-                if (debug_mode) {
-                    debug ("pop-launcher >> %s", line);
-                }
             } catch (Error e) {
                 if (debug_mode) {
                     warning ("pop-launcher write error: %s", e.message);
