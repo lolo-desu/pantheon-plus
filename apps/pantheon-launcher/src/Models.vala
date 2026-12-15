@@ -33,6 +33,8 @@ namespace PantheonLauncher {
         public IconSource? icon { get; set; default = null; }
         public IconSource? category_icon { get; set; default = null; }
         public bool is_window { get; set; default = false; }
+        public uint32 window_gen { get; set; default = 0; }
+        public uint32 window_id { get; set; default = 0; }
         public bool is_notice { get; set; default = false; }
     }
 

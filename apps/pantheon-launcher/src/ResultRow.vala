@@ -96,7 +96,7 @@ namespace PantheonLauncher {
                     btn.focusable = false;
                     btn.valign = Gtk.Align.CENTER;
                     btn.margin_start = 6;
-                    btn.tooltip_text = "更多操作 (Ctrl+Enter)";
+                    btn.tooltip_text = I18n.tr ("More actions (Ctrl+Enter)", "更多操作 (Ctrl+Enter)");
                     btn.clicked.connect (() => {
                         context_requested (row_index);
                     });
@@ -156,17 +156,7 @@ namespace PantheonLauncher {
         }
 
         private static string format_subtitle (SearchItem item) {
-            string desc = normalize_single_line (item.description);
-            if (!item.is_window) {
-                return desc;
-            }
-            if (desc.length == 0) {
-                return "已打开";
-            }
-            if (desc.contains ("工作区") || desc.contains ("已打开")) {
-                return desc;
-            }
-            return "%s · 已打开".printf (desc);
+            return normalize_single_line (item.description);
         }
 
         private static string normalize_single_line (string raw) {

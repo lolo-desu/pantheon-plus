@@ -27,6 +27,9 @@ namespace PantheonLauncher {
         private const int64 TOGGLE_DEBOUNCE_US = 200000; // 200ms
         private const uint DEFERRED_CLEAR_MS = 220;
         private const uint DEFERRED_CLOSE_SESSION_MS = 150;
+        private const string POPSHELL_BUS_NAME = "com.System76.PopShell";
+        private const string POPSHELL_OBJECT_PATH = "/com/System76/PopShell";
+        private const string POPSHELL_IFACE_NAME = "com.System76.PopShell";
 
         private Config config;
         private LauncherService service;
@@ -39,7 +42,6 @@ namespace PantheonLauncher {
         private Gtk.Box card_clip;
         private Gtk.Box search_area;
         private Gtk.SearchEntry search_entry;
-        private Gtk.Button help_btn;
         private Gtk.Separator top_sep;
         private Gtk.ScrolledWindow scrolled;
         private Gtk.Box list_box;
@@ -72,6 +74,12 @@ namespace PantheonLauncher {
         private bool hiding = false;
         private Gdk.Surface? connected_surface = null;
 
+        // Alt+Tab-style live window highlight state (com.System76.PopShell)
+        private DBusConnection? session_bus = null;
+        private bool highlight_active = false;
+        private uint32 last_highlight_gen = 0;
+        private uint32 last_highlight_id = 0;
+
         public LauncherWindow (
             Gtk.Application app,
             Config config,
@@ -81,7 +89,7 @@ namespace PantheonLauncher {
         ) {
             Object (
                 application: app,
-                title: "Launcher",
+                title: I18n.tr ("Launcher", "应用启动器"),
                 decorated: false,
                 resizable: false,
                 modal: false,
@@ -103,6 +111,9 @@ namespace PantheonLauncher {
             connect_service ();
 
             this.map.connect_after (on_window_map);
+            this.unmap.connect (() => {
+                send_clear_highlight ();
+            });
             ((Gtk.Widget) this).unrealize.connect (() => {
                 connected_surface = null;
             });
@@ -176,6 +187,7 @@ namespace PantheonLauncher {
             hiding = true;
             cancel_focus_timers ();
             auto_dismiss_armed = false;
+            send_clear_highlight ();
 
             // Unmap FIRST before any widget mutation so Gala never snapshots a collapsing
             // empty box and GTK 4.24 does not emit GDK_FRAME_PREPARING warnings.
@@ -281,8 +293,8 @@ namespace PantheonLauncher {
             card_clip.hexpand = true;
             card.append (card_clip);
 
-            // 3. Native elementary Gtk.SearchEntry + subtle flat help icon button
-            search_area = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+            // 3. Native elementary Gtk.SearchEntry
+            search_area = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
             search_area.add_css_class ("launcher-search-area");
             search_area.hexpand = true;
             card_clip.append (search_area);
@@ -291,30 +303,15 @@ namespace PantheonLauncher {
             search_entry.add_css_class ("launcher-search-entry");
             search_entry.hexpand = true;
             search_entry.valign = Gtk.Align.CENTER;
-            search_entry.placeholder_text = "搜索应用、窗口，或输入 ? 查看全部指令";
+            search_entry.placeholder_text = I18n.tr (
+                "Search apps, windows, or type ? for commands",
+                "搜索应用、窗口，或输入 ? 查看全部指令"
+            );
             search_entry.set_search_delay (0);
             ((Gtk.Editable) search_entry).changed.connect (on_entry_changed);
             search_entry.activate.connect (on_entry_activate);
             search_entry.stop_search.connect (on_stop_search);
             search_area.append (search_entry);
-
-            help_btn = new Gtk.Button.from_icon_name ("dialog-question-symbolic");
-            help_btn.add_css_class ("flat");
-            help_btn.add_css_class ("image-button");
-            help_btn.add_css_class ("launcher-help-btn");
-            help_btn.focusable = false;
-            help_btn.valign = Gtk.Align.CENTER;
-            help_btn.tooltip_text = "查看全部快捷指令 (?)";
-            help_btn.clicked.connect (() => {
-                if (search_entry.text.strip () == "?") {
-                    search_entry.text = "";
-                } else {
-                    search_entry.text = "?";
-                }
-                search_entry.set_position (-1);
-                search_entry.grab_focus ();
-            });
-            search_area.append (help_btn);
 
             // 4. Native elementary embossed hairline + downward-expanding full-bleed results list
             top_sep = new Gtk.Separator (Gtk.Orientation.HORIZONTAL);
@@ -618,6 +615,7 @@ namespace PantheonLauncher {
             if (current_items.length == 0) {
                 top_sep.visible = false;
                 scrolled.visible = false;
+                send_clear_highlight ();
                 return;
             }
 
@@ -667,6 +665,7 @@ namespace PantheonLauncher {
                 select_index (0, false);
             } else {
                 selected_index = -1;
+                send_clear_highlight ();
             }
         }
 
@@ -728,10 +727,107 @@ namespace PantheonLauncher {
             current_rows[selected_index].set_selected (true);
 
             update_separator_visibility ();
+            sync_window_highlight ();
 
             if (scroll_into_view) {
                 scroll_row_into_view (current_rows[selected_index]);
             }
+        }
+
+        private DBusConnection? get_session_bus () {
+            if (session_bus != null && !session_bus.closed) {
+                return session_bus;
+            }
+            if (application != null) {
+                var app_conn = application.get_dbus_connection ();
+                if (app_conn != null && !app_conn.closed) {
+                    session_bus = app_conn;
+                    return session_bus;
+                }
+            }
+            try {
+                session_bus = Bus.get_sync (BusType.SESSION, null);
+                return session_bus;
+            } catch (Error e) {
+                return null;
+            }
+        }
+
+        private void sync_window_highlight () {
+            if (!visible || hiding) {
+                send_clear_highlight ();
+                return;
+            }
+            if (selected_index >= 0 && selected_index < (int) current_items.length) {
+                var item = current_items[selected_index];
+                if (item.is_window && !item.is_notice) {
+                    send_window_highlight (item.window_gen, item.window_id);
+                    return;
+                }
+            }
+            send_clear_highlight ();
+        }
+
+        private void send_window_highlight (uint32 gen, uint32 id) {
+            if (highlight_active && last_highlight_gen == gen && last_highlight_id == id) {
+                return;
+            }
+            var conn = get_session_bus ();
+            if (conn == null) {
+                return;
+            }
+            highlight_active = true;
+            last_highlight_gen = gen;
+            last_highlight_id = id;
+            conn.call.begin (
+                POPSHELL_BUS_NAME,
+                POPSHELL_OBJECT_PATH,
+                POPSHELL_IFACE_NAME,
+                "WindowHighlight",
+                new Variant ("((uu))", gen, id),
+                null,
+                DBusCallFlags.NO_AUTO_START,
+                500,
+                null,
+                (obj, res) => {
+                    try {
+                        conn.call.end (res);
+                    } catch (Error e) {
+                        // Silently ignore when Gala plugin is absent or older
+                    }
+                }
+            );
+        }
+
+        private void send_clear_highlight () {
+            if (!highlight_active) {
+                return;
+            }
+            highlight_active = false;
+            last_highlight_gen = 0;
+            last_highlight_id = 0;
+            var conn = get_session_bus ();
+            if (conn == null) {
+                return;
+            }
+            conn.call.begin (
+                POPSHELL_BUS_NAME,
+                POPSHELL_OBJECT_PATH,
+                POPSHELL_IFACE_NAME,
+                "ClearHighlight",
+                null,
+                null,
+                DBusCallFlags.NO_AUTO_START,
+                500,
+                null,
+                (obj, res) => {
+                    try {
+                        conn.call.end (res);
+                    } catch (Error e) {
+                        // Silently ignore when Gala plugin is absent or older
+                    }
+                }
+            );
         }
 
         private void update_separator_visibility () {
@@ -821,10 +917,6 @@ namespace PantheonLauncher {
         }
 
         private void on_context_received (uint item_id, GenericArray<ContextOption> options) {
-            if (options.length == 0) {
-                return;
-            }
-
             ResultRow? target_row = null;
             if (pending_context_row_index >= 0 &&
                 pending_context_row_index < (int) current_rows.length &&
@@ -855,25 +947,36 @@ namespace PantheonLauncher {
             menu_box.add_css_class ("launcher-context-box");
 
             Gtk.Button? first_btn = null;
-            for (uint i = 0; i < options.length; i++) {
-                var opt = options[i];
-                uint opt_id = opt.id;
-                var btn = new Gtk.Button.with_label (opt.name);
-                btn.add_css_class ("flat");
-                btn.add_css_class ("launcher-context-item");
-                var lbl = btn.get_child () as Gtk.Label;
-                if (lbl != null) {
-                    lbl.xalign = 0.0f;
+            if (options.length == 0) {
+                var empty_lbl = new Gtk.Label (I18n.tr ("No additional actions", "暂无更多操作"));
+                empty_lbl.add_css_class ("dim-label");
+                empty_lbl.xalign = 0.0f;
+                empty_lbl.margin_start = 10;
+                empty_lbl.margin_end = 10;
+                empty_lbl.margin_top = 6;
+                empty_lbl.margin_bottom = 6;
+                menu_box.append (empty_lbl);
+            } else {
+                for (uint i = 0; i < options.length; i++) {
+                    var opt = options[i];
+                    uint opt_id = opt.id;
+                    var btn = new Gtk.Button.with_label (opt.name);
+                    btn.add_css_class ("flat");
+                    btn.add_css_class ("launcher-context-item");
+                    var lbl = btn.get_child () as Gtk.Label;
+                    if (lbl != null) {
+                        lbl.xalign = 0.0f;
+                    }
+                    btn.clicked.connect (() => {
+                        activated_recently = true;
+                        dismiss_context_popover ();
+                        service.activate_context (item_id, opt_id);
+                    });
+                    if (first_btn == null) {
+                        first_btn = btn;
+                    }
+                    menu_box.append (btn);
                 }
-                btn.clicked.connect (() => {
-                    activated_recently = true;
-                    dismiss_context_popover ();
-                    service.activate_context (item_id, opt_id);
-                });
-                if (first_btn == null) {
-                    first_btn = btn;
-                }
-                menu_box.append (btn);
             }
 
             pop.set_child (menu_box);

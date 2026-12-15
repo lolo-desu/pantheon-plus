@@ -228,7 +228,10 @@ namespace PantheonLauncher {
             string? bin = resolve_binary ();
             if (bin == null) {
                 available = false;
-                last_error = "未检测到 pop-launcher（/usr/bin/pop-launcher）";
+                last_error = I18n.tr (
+                    "pop-launcher was not found (/usr/bin/pop-launcher)",
+                    "未检测到 pop-launcher（/usr/bin/pop-launcher）"
+                );
                 availability_changed (false, last_error);
                 emit_unavailable_hint ();
                 return;
@@ -270,7 +273,10 @@ namespace PantheonLauncher {
                 stdin_stream = null;
                 stdout_stream = null;
                 available = false;
-                last_error = "启动 pop-launcher 失败：%s".printf (e.message);
+                last_error = I18n.tr (
+                    "Failed to start pop-launcher: %s",
+                    "启动 pop-launcher 失败：%s"
+                ).printf (e.message);
                 warning ("%s", last_error);
                 availability_changed (false, last_error);
                 emit_unavailable_hint ();
@@ -376,7 +382,10 @@ namespace PantheonLauncher {
                 return;
             }
             available = false;
-            last_error = "pop-launcher 后台进程已退出，正在重新启动…";
+            last_error = I18n.tr (
+                "pop-launcher background process exited, restarting…",
+                "pop-launcher 后台进程已退出，正在重新启动…"
+            );
             availability_changed (false, last_error);
             schedule_respawn ();
         }
@@ -407,8 +416,14 @@ namespace PantheonLauncher {
             var arr = new GenericArray<SearchItem> ();
             var hint = new SearchItem ();
             hint.id = 0;
-            hint.name = "搜索后端 pop-launcher 未就绪";
-            hint.description = last_error ?? "请确认已安装 /usr/bin/pop-launcher";
+            hint.name = I18n.tr (
+                "Search backend pop-launcher is not ready",
+                "搜索后端 pop-launcher 未就绪"
+            );
+            hint.description = last_error ?? I18n.tr (
+                "Please verify /usr/bin/pop-launcher is installed",
+                "请确认已安装 /usr/bin/pop-launcher"
+            );
             hint.category_icon = new IconSource.from_name ("dialog-warning-symbolic");
             hint.is_notice = true;
             arr.add (hint);
@@ -456,7 +471,9 @@ namespace PantheonLauncher {
                         if (elem.get_node_type () != Json.NodeType.OBJECT) {
                             continue;
                         }
-                        items.add (parse_search_item (elem.get_object ()));
+                        var parsed_item = parse_search_item (elem.get_object ());
+                        I18n.localize_search_item (parsed_item);
+                        items.add (parsed_item);
                     }
                 }
                 results_updated (items);
@@ -488,7 +505,7 @@ namespace PantheonLauncher {
                                 uint oid = (uint) o.get_int_member_with_default ("id", 0);
                                 string oname = o.get_string_member_with_default ("name", "");
                                 if (oname.length > 0) {
-                                    options.add (new ContextOption (oid, oname));
+                                    options.add (new ContextOption (oid, I18n.localize_context_option (oname)));
                                 }
                             }
                         }
@@ -530,6 +547,14 @@ namespace PantheonLauncher {
             }
             if (obj.has_member ("window") && !obj.get_null_member ("window")) {
                 item.is_window = true;
+                unowned Json.Node? win_node = obj.get_member ("window");
+                if (win_node != null && win_node.get_node_type () == Json.NodeType.ARRAY) {
+                    unowned Json.Array win_arr = win_node.get_array ();
+                    if (win_arr.get_length () >= 2) {
+                        item.window_gen = (uint32) win_arr.get_int_element (0);
+                        item.window_id = (uint32) win_arr.get_int_element (1);
+                    }
+                }
             }
             return item;
         }

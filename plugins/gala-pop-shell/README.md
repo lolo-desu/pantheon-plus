@@ -9,8 +9,10 @@ Native Gala 8.6+ (Mutter 51) plugin (`libpop-shell.so`) exposing the `com.System
 - **Interface:** `com.System76.PopShell`
 - **Methods:**
   - `WindowList () -> a((uu)sss)` — Returns MRU normal windows as `((generation, id), title, description, desktop_entry)`. Non-active workspaces are annotated in `description` (`App · 工作区 N`) when multiple workspaces exist.
-  - `WindowFocus ((uu) entity)` — Unminimizes if needed, switches to the window's workspace (or activates directly when sticky), and focuses the window.
-  - `WindowQuit ((uu) entity)` — Requests graceful close (`Meta.Window.delete`).
+  - `WindowFocus ((uu) entity)` — Unminimizes if needed, switches to the window's workspace (or activates directly when sticky), and focuses the window (clearing any active highlight).
+  - `WindowQuit ((uu) entity)` — Requests graceful close (`Meta.Window.delete`) and clears any active highlight.
+  - `WindowHighlight ((uu) entity)` — Draws the Alt+Tab-matched pure-line hollow wireframe preview around the target window (only when visible on the active workspace; clears highlight otherwise).
+  - `ClearHighlight ()` — Immediately clears the active wireframe window highlight.
 
 ## Build & Install
 

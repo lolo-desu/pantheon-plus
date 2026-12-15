@@ -58,7 +58,7 @@ window.launcher-window > decoration {
     border-radius: 9px;
 }
 
-/* Header area holding native elementary Gtk.SearchEntry + flat help button */
+/* Header area holding native elementary Gtk.SearchEntry */
 .launcher-search-area {
     padding: 12px 12px 10px 12px;
     background-color: transparent;
@@ -67,18 +67,6 @@ window.launcher-window > decoration {
 entry.launcher-search-entry {
     font-size: 1.15em;
     min-height: 38px;
-}
-
-button.flat.image-button.launcher-help-btn {
-    min-width: 30px;
-    min-height: 30px;
-    padding: 0;
-    color: alpha(@fg_color, 0.56);
-}
-
-button.flat.image-button.launcher-help-btn:hover {
-    color: @fg_color;
-    background-color: alpha(@fg_color, 0.08);
 }
 
 /* Authentic elementary embossed hairline between search bar and list */

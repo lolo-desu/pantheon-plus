@@ -113,12 +113,12 @@ namespace PantheonLauncher {
 
                 string title = raw_title.strip ();
                 if (title.length == 0) {
-                    title = (app_name.length > 0) ? app_name : "Window";
+                    title = (app_name.length > 0) ? app_name : I18n.tr ("Window", "窗口");
                 }
 
                 string description = app_name;
                 if (n_ws > 1 && !on_all_ws && ws_idx >= 0 && ws_idx != active_ws) {
-                    string ws_label = "工作区 %d".printf (ws_idx + 1);
+                    string ws_label = I18n.tr ("Workspace %d", "工作区 %d").printf (ws_idx + 1);
                     description = (app_name.length > 0)
                         ? "%s · %s".printf (app_name, ws_label)
                         : ws_label;
@@ -191,6 +191,16 @@ namespace PantheonLauncher {
             // Gala's DesktopIntegration does not expose window close; native libpop-shell.so
             // takes over com.System76.PopShell automatically once Gala reloads.
             debug ("PopShellFallback: WindowQuit(%u, %u) no-op in fallback mode", entity.gen, entity.id);
+        }
+
+        public void window_highlight (FallbackWindowEntity entity) throws DBusError, IOError {
+            // Live Alt+Tab-style window preview is provided by native libpop-shell.so in Gala;
+            // no-op cleanly in fallback mode so launcher calls never raise D-Bus errors.
+            debug ("PopShellFallback: WindowHighlight(%u, %u) no-op in fallback mode", entity.gen, entity.id);
+        }
+
+        public void clear_highlight () throws DBusError, IOError {
+            debug ("PopShellFallback: ClearHighlight() no-op in fallback mode");
         }
 
         private int query_gala_int (string method, int fallback) {

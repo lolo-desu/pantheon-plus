@@ -5,10 +5,13 @@
  * Session D-Bus service implementing com.System76.PopShell at /com/System76/PopShell
  * for pop-launcher's pop_shell window switcher plugin.
  *
- * Protocol (verified against pop-launcher 1.12.0 plugins/src/pop_shell/mod.rs):
- *   - WindowList ()              -> a((uu)sss)  // ((gen, id), title, description, desktop_entry)
- *   - WindowFocus ((uu) entity)  -> ()
- *   - WindowQuit  ((uu) entity)  -> ()
+ * Protocol (verified against pop-launcher 1.12.0 plugins/src/pop_shell/mod.rs
+ * plus Pantheon window-highlight preview extensions):
+ *   - WindowList ()                  -> a((uu)sss)  // ((gen, id), title, description, desktop_entry)
+ *   - WindowFocus ((uu) entity)      -> ()
+ *   - WindowQuit  ((uu) entity)      -> ()
+ *   - WindowHighlight ((uu) entity)  -> ()
+ *   - ClearHighlight ()              -> ()
  */
 
 namespace GalaPopShell {
@@ -31,6 +34,7 @@ namespace GalaPopShell {
         public const string OBJECT_PATH = "/com/System76/PopShell";
 
         private unowned Gala.WindowManager? wm;
+        private WindowHighlightOverlay? highlight_overlay = null;
         private uint32 generation = 1;
         private uint32 next_id = 1;
 
@@ -40,6 +44,7 @@ namespace GalaPopShell {
 
         public PopShellDBus (Gala.WindowManager wm) {
             this.wm = wm;
+            highlight_overlay = new WindowHighlightOverlay (wm);
             entity_to_window = new HashTable<uint64?, unowned Meta.Window> (uint64_hash, uint64_equal);
             window_to_entity = new HashTable<unowned Meta.Window, uint64?> (direct_hash, direct_equal);
             unmanaged_handlers = new HashTable<unowned Meta.Window, ulong> (direct_hash, direct_equal);
@@ -47,6 +52,12 @@ namespace GalaPopShell {
 
         [DBus (visible = false)]
         public void cleanup () {
+            if (highlight_overlay != null) {
+                highlight_overlay.clear ();
+                highlight_overlay.destroy ();
+                highlight_overlay = null;
+            }
+
             var iter = HashTableIter<unowned Meta.Window, ulong> (unmanaged_handlers);
             unowned Meta.Window w;
             ulong handler_id;
@@ -125,6 +136,10 @@ namespace GalaPopShell {
         }
 
         public void window_focus (WindowEntity entity) throws DBusError, IOError {
+            if (highlight_overlay != null) {
+                highlight_overlay.clear ();
+            }
+
             if (wm == null) {
                 return;
             }
@@ -155,6 +170,10 @@ namespace GalaPopShell {
         }
 
         public void window_quit (WindowEntity entity) throws DBusError, IOError {
+            if (highlight_overlay != null) {
+                highlight_overlay.clear ();
+            }
+
             if (wm == null) {
                 return;
             }
@@ -167,6 +186,32 @@ namespace GalaPopShell {
 
             uint32 timestamp = wm.get_display ().get_current_time_roundtrip ();
             w.@delete (timestamp);
+        }
+
+        public void window_highlight (WindowEntity entity) throws DBusError, IOError {
+            if (wm == null || highlight_overlay == null) {
+                return;
+            }
+
+            unowned Meta.Window? w = lookup_live_window (entity);
+            if (w == null || w.minimized || w.is_hidden ()) {
+                highlight_overlay.clear ();
+                return;
+            }
+
+            unowned Meta.Workspace? active_ws = wm.get_display ().get_workspace_manager ().get_active_workspace ();
+            if (active_ws != null && !w.located_on_workspace (active_ws)) {
+                highlight_overlay.clear ();
+                return;
+            }
+
+            highlight_overlay.show_window (w);
+        }
+
+        public void clear_highlight () throws DBusError, IOError {
+            if (highlight_overlay != null) {
+                highlight_overlay.clear ();
+            }
         }
 
         private WindowEntity ensure_tracked (Meta.Window w) {

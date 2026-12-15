@@ -23,8 +23,8 @@ set -euo pipefail
 #      (removes edge barriers and ignores hover/triggers during Gala modals such as Win+Shift+S
 #      libpantheon-snip.so and during window drags)
 #   8. Fast popup map/destroy animations for pantheon-launcher (io.elementary.pantheon.launcher)
-#      and pantheon-clip (io.elementary.pantheon.clip): 75ms EASE_OUT_QUAD open (pivot 0.5/0.2,
-#      scale 0.985->1.0, opacity 0->255) and 55ms EASE_OUT_QUAD fade-out close (no scale/bounce)
+#      and pantheon-clip (io.elementary.pantheon.clip): zero-displacement pure opacity fade —
+#      60ms EASE_OUT_QUAD open (opacity 0->255) and 45ms EASE_OUT_QUAD close (opacity 255->0)
 #
 # Installs a user-level systemd drop-in for io.elementary.gala@wayland.service so it survives
 # package upgrades and does NOT touch system /usr/lib*/libgala.so.0 or interrupt live Wayland.

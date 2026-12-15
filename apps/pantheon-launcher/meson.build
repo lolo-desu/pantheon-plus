@@ -19,6 +19,7 @@ executable(
   'pantheon-launcher',
   files(
     'src/Config.vala',
+    'src/I18n.vala',
     'src/Models.vala',
     'src/DesktopLauncher.vala',
     'src/LauncherService.vala',

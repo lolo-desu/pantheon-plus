@@ -5,6 +5,7 @@ project('gala-pop-shell', 'c', 'vala',
 )
 
 fs = import('fs')
+cc = meson.get_compiler('c')
 
 gala_dep = dependency('gala', version: '>= 8.0.0')
 
@@ -50,6 +51,8 @@ gobject_dep = dependency('gobject-2.0')
 gio_dep = dependency('gio-2.0')
 gio_unix_dep = dependency('gio-unix-2.0')
 gee_dep = dependency('gee-0.8')
+cairo_dep = dependency('cairo')
+m_dep = cc.find_library('m', required: false)
 
 c_flags = [
     '-DCLUTTER_ENABLE_COMPOSITOR_API',
@@ -75,6 +78,7 @@ else
 endif
 
 plugin_sources = files(
+    'src/WindowHighlightOverlay.vala',
     'src/PopShellDBus.vala',
     'src/Main.vala',
 )
@@ -102,6 +106,8 @@ shared_module('pop-shell',
         gio_dep,
         gio_unix_dep,
         gee_dep,
+        cairo_dep,
+        m_dep,
     ],
     vala_args: vala_flags,
     c_args: c_flags,
