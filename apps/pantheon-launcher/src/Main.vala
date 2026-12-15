@@ -9,69 +9,103 @@ namespace PantheonLauncher {
     private const string DBUS_PATH = "/org/pantheon/Launcher";
 
     private const string LAUNCHER_CSS = """
-window.launcher-window {
-    background-color: #fafafa;
-    color: #333333;
-    border-radius: 10px;
-}
-
-window.launcher-window.launcher-dark {
-    background-color: #333333;
-    color: #f5f5f5;
-}
-
-headerbar.launcher-header {
+/* Transparent fixed-size outer shell window — zero compositor frame, zero vertical jump */
+window.launcher-window,
+window.launcher-window.background,
+window.launcher-window.csd,
+window.launcher-window.solid-csd {
+    background: transparent;
     background-color: transparent;
     background-image: none;
     border: none;
     box-shadow: none;
-    padding: 12px 12px 10px 12px;
-    min-height: 0;
+    outline: none;
 }
 
-headerbar.launcher-header box.start,
-headerbar.launcher-header box.end {
-    margin: 0;
+window.launcher-window > decoration {
+    background: transparent;
+    border: none;
+    box-shadow: none;
 }
 
-.launcher-search-wrap {
-    margin: 0;
-    padding: 0;
+.launcher-canvas {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
 }
 
-.launcher-input-bar {
-    background-color: #ffffff;
+/* Elevated Pantheon 8 elementary card matching Pop!_OS Launcher geometry */
+.launcher-card {
+    background-color: #fafafa;
+    color: #333333;
+    border-radius: 10px;
     border: 1px solid rgba(0, 0, 0, 0.14);
-    border-radius: 7px;
-    padding: 6px 8px 6px 12px;
-    box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.04);
-    transition: border-color 120ms ease, box-shadow 120ms ease;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.85),
+        0 10px 28px rgba(0, 0, 0, 0.16),
+        0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+window.launcher-window.launcher-dark .launcher-card {
+    background-color: #2d2d2d;
+    color: #f2f2f2;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.06),
+        0 12px 32px rgba(0, 0, 0, 0.48),
+        0 2px 6px rgba(0, 0, 0, 0.32);
+}
+
+/* Search area padding: symmetrical when empty, tighter bottom when results expand below */
+.launcher-search-area {
+    padding: 12px 14px 12px 14px;
+}
+
+.launcher-search-area.has-results {
+    padding: 12px 14px 10px 14px;
+}
+
+/* Crisp recessed elementary search box with Pop!_OS-style Blueberry focus ring */
+.launcher-input-bar {
+    min-height: 44px;
+    background-color: #ffffff;
+    border: 1.5px solid rgba(0, 0, 0, 0.14);
+    border-radius: 6px;
+    padding: 0 12px;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
+    transition: border-color 110ms ease, box-shadow 110ms ease;
 }
 
 window.launcher-window.launcher-dark .launcher-input-bar {
-    background-color: #2b2b2b;
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+    background-color: #222222;
+    border: 1.5px solid rgba(255, 255, 255, 0.10);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
 .launcher-input-bar:focus-within,
 .launcher-input-bar.focused {
     border-color: #3689e6;
-    box-shadow: 0 0 0 2px rgba(54, 137, 230, 0.26);
+    box-shadow:
+        inset 0 1px 2px rgba(0, 0, 0, 0.03),
+        0 0 0 1px rgba(54, 137, 230, 0.22);
 }
 
 window.launcher-window.launcher-dark .launcher-input-bar:focus-within,
 window.launcher-window.launcher-dark .launcher-input-bar.focused {
     border-color: #64baff;
-    box-shadow: 0 0 0 2px rgba(100, 186, 255, 0.26);
+    box-shadow:
+        inset 0 1px 2px rgba(0, 0, 0, 0.24),
+        0 0 0 1px rgba(100, 186, 255, 0.22);
 }
 
 .launcher-search-icon {
-    color: rgba(51, 51, 51, 0.50);
+    color: rgba(51, 51, 51, 0.48);
 }
 
 window.launcher-window.launcher-dark .launcher-search-icon {
-    color: rgba(255, 255, 255, 0.50);
+    color: rgba(255, 255, 255, 0.48);
 }
 
 entry.launcher-entry {
@@ -81,8 +115,8 @@ entry.launcher-entry {
     border: none;
     box-shadow: none;
     outline: none;
-    padding: 2px 2px;
-    min-height: 28px;
+    padding: 0 2px;
+    min-height: 36px;
     font-family: "IBM Plex Sans", sans-serif;
     font-size: 16px;
     font-weight: 400;
@@ -103,27 +137,37 @@ entry.launcher-entry:focus-within {
 
 window.launcher-window.launcher-dark entry.launcher-entry,
 window.launcher-window.launcher-dark entry.launcher-entry > text {
-    color: #f5f5f5;
-    caret-color: #f5f5f5;
+    color: #f2f2f2;
+    caret-color: #f2f2f2;
 }
 
 entry.launcher-entry > text > placeholder,
 entry.launcher-entry placeholder {
-    color: rgba(51, 51, 51, 0.44);
+    color: rgba(51, 51, 51, 0.42);
 }
 
 window.launcher-window.launcher-dark entry.launcher-entry > text > placeholder,
 window.launcher-window.launcher-dark entry.launcher-entry placeholder {
-    color: rgba(255, 255, 255, 0.42);
+    color: rgba(255, 255, 255, 0.38);
+}
+
+/* Minimal borderless trailing buttons (only one shown at a time) */
+button.launcher-bar-btn,
+button.launcher-help-btn {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    background-color: transparent;
+    box-shadow: none;
+    border-radius: 4px;
+    transition: background-color 100ms ease, color 100ms ease;
 }
 
 button.launcher-bar-btn {
-    min-width: 24px;
-    min-height: 24px;
-    padding: 0;
-    border-radius: 5px;
-    color: rgba(51, 51, 51, 0.50);
-    -gtk-icon-size: 15px;
+    color: rgba(51, 51, 51, 0.44);
+    -gtk-icon-size: 14px;
 }
 
 button.launcher-bar-btn:hover {
@@ -132,7 +176,7 @@ button.launcher-bar-btn:hover {
 }
 
 window.launcher-window.launcher-dark button.launcher-bar-btn {
-    color: rgba(255, 255, 255, 0.50);
+    color: rgba(255, 255, 255, 0.44);
 }
 
 window.launcher-window.launcher-dark button.launcher-bar-btn:hover {
@@ -141,53 +185,32 @@ window.launcher-window.launcher-dark button.launcher-bar-btn:hover {
 }
 
 button.launcher-help-btn {
-    min-width: 24px;
-    min-height: 24px;
-    padding: 0;
-    border-radius: 5px;
     font-family: "IBM Plex Sans", sans-serif;
     font-size: 13px;
-    font-weight: 600;
-    color: rgba(51, 51, 51, 0.52);
-    border: 1px solid rgba(0, 0, 0, 0.10);
-    background-color: rgba(0, 0, 0, 0.03);
+    font-weight: 500;
+    color: rgba(51, 51, 51, 0.34);
 }
 
 button.launcher-help-btn:hover {
-    background-color: rgba(54, 137, 230, 0.12);
-    border-color: rgba(54, 137, 230, 0.35);
+    background-color: rgba(54, 137, 230, 0.10);
     color: #3689e6;
 }
 
-button.launcher-help-btn.active {
-    background-color: rgba(54, 137, 230, 0.18);
-    border-color: rgba(54, 137, 230, 0.48);
-    color: #0d52bf;
-}
-
 window.launcher-window.launcher-dark button.launcher-help-btn {
-    color: rgba(255, 255, 255, 0.56);
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    background-color: rgba(255, 255, 255, 0.04);
+    color: rgba(255, 255, 255, 0.32);
 }
 
 window.launcher-window.launcher-dark button.launcher-help-btn:hover {
-    background-color: rgba(100, 186, 255, 0.16);
-    border-color: rgba(100, 186, 255, 0.40);
+    background-color: rgba(100, 186, 255, 0.14);
     color: #64baff;
 }
 
-window.launcher-window.launcher-dark button.launcher-help-btn.active {
-    background-color: rgba(54, 137, 230, 0.30);
-    border-color: rgba(100, 186, 255, 0.55);
-    color: #8cd5ff;
-}
-
+/* Hairline divider between search bar and result rows */
 separator.launcher-top-sep {
     min-height: 1px;
     margin: 0;
     border: none;
-    background-color: rgba(0, 0, 0, 0.09);
+    background-color: rgba(0, 0, 0, 0.08);
 }
 
 window.launcher-window.launcher-dark separator.launcher-top-sep {
@@ -205,10 +228,10 @@ scrolledwindow.launcher-scroll {
 
 separator.launcher-row-sep {
     min-height: 1px;
-    margin: 0 10px;
+    margin: 0 12px;
     border: none;
     background-color: rgba(0, 0, 0, 0.06);
-    transition: opacity 80ms ease;
+    transition: opacity 75ms ease;
 }
 
 window.launcher-window.launcher-dark separator.launcher-row-sep {
@@ -219,11 +242,13 @@ separator.launcher-row-sep.hidden-sep {
     opacity: 0;
 }
 
+/* Crisp Pop!_OS result rows with Pantheon 8 Blueberry selection */
 .launcher-row {
-    padding: 7px 10px;
+    min-height: 36px;
+    padding: 5px 10px;
     border-radius: 6px;
     background-color: transparent;
-    transition: background-color 80ms ease;
+    transition: background-color 75ms ease, box-shadow 75ms ease;
 }
 
 .launcher-row:hover:not(.selected):not(.launcher-notice-row) {
@@ -235,19 +260,21 @@ window.launcher-window.launcher-dark .launcher-row:hover:not(.selected):not(.lau
 }
 
 .launcher-row.selected {
-    background-color: rgba(54, 137, 230, 0.16);
+    background-color: rgba(54, 137, 230, 0.15);
+    box-shadow: inset 0 0 0 1px rgba(54, 137, 230, 0.24);
 }
 
 window.launcher-window.launcher-dark .launcher-row.selected {
-    background-color: rgba(54, 137, 230, 0.30);
+    background-color: rgba(54, 137, 230, 0.27);
+    box-shadow: inset 0 0 0 1px rgba(100, 186, 255, 0.24);
 }
 
 .launcher-cat-icon {
-    color: rgba(51, 51, 51, 0.55);
+    color: rgba(51, 51, 51, 0.50);
 }
 
 window.launcher-window.launcher-dark .launcher-cat-icon {
-    color: rgba(255, 255, 255, 0.55);
+    color: rgba(255, 255, 255, 0.50);
 }
 
 .launcher-row.selected .launcher-cat-icon {
@@ -266,38 +293,41 @@ window.launcher-window.launcher-dark .launcher-row.selected .launcher-cat-icon {
 }
 
 window.launcher-window.launcher-dark .launcher-row-title {
-    color: #f5f5f5;
+    color: #f2f2f2;
 }
 
 .launcher-row-desc {
     font-family: "IBM Plex Sans", sans-serif;
     font-size: 11.5px;
     font-weight: 400;
-    color: rgba(51, 51, 51, 0.62);
+    color: rgba(51, 51, 51, 0.60);
 }
 
 window.launcher-window.launcher-dark .launcher-row-desc {
-    color: rgba(255, 255, 255, 0.62);
+    color: rgba(255, 255, 255, 0.60);
 }
 
+/* Hover/selection-only context menu trigger (zero clutter on unselected rows) */
 button.flat.image-button.launcher-ctx-btn {
     min-width: 24px;
     min-height: 24px;
     padding: 0;
     border-radius: 5px;
+    border: none;
+    background: transparent;
     -gtk-icon-size: 14px;
     opacity: 0;
-    color: rgba(51, 51, 51, 0.62);
-    transition: opacity 90ms ease, background-color 90ms ease;
+    color: rgba(51, 51, 51, 0.58);
+    transition: opacity 85ms ease, background-color 85ms ease;
 }
 
 window.launcher-window.launcher-dark button.flat.image-button.launcher-ctx-btn {
-    color: rgba(255, 255, 255, 0.65);
+    color: rgba(255, 255, 255, 0.62);
 }
 
 .launcher-row:hover button.flat.image-button.launcher-ctx-btn,
 .launcher-row.selected button.flat.image-button.launcher-ctx-btn {
-    opacity: 0.78;
+    opacity: 0.72;
 }
 
 button.flat.image-button.launcher-ctx-btn:hover {
@@ -312,35 +342,35 @@ window.launcher-window.launcher-dark button.flat.image-button.launcher-ctx-btn:h
     color: #ffffff;
 }
 
-.launcher-shortcut-pill {
+/* Pop!_OS-faithful lightweight right-aligned shortcut labels */
+.launcher-shortcut-label {
     font-family: "IBM Plex Sans", sans-serif;
-    font-size: 10.5px;
-    font-weight: 500;
+    font-size: 11.5px;
+    font-weight: 400;
+    font-feature-settings: "tnum";
     padding: 2px 6px;
     border-radius: 4px;
-    color: rgba(51, 51, 51, 0.56);
-    background-color: rgba(0, 0, 0, 0.045);
-    border: 1px solid rgba(0, 0, 0, 0.09);
+    color: rgba(51, 51, 51, 0.45);
+    background-color: transparent;
 }
 
-window.launcher-window.launcher-dark .launcher-shortcut-pill {
-    color: rgba(255, 255, 255, 0.56);
-    background-color: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+window.launcher-window.launcher-dark .launcher-shortcut-label {
+    color: rgba(255, 255, 255, 0.44);
 }
 
-.launcher-row.selected .launcher-shortcut-pill {
+.launcher-row.selected .launcher-shortcut-label {
+    font-weight: 500;
     color: #0d52bf;
-    background-color: rgba(54, 137, 230, 0.16);
-    border-color: rgba(54, 137, 230, 0.34);
+    background-color: rgba(54, 137, 230, 0.12);
 }
 
-window.launcher-window.launcher-dark .launcher-row.selected .launcher-shortcut-pill {
+window.launcher-window.launcher-dark .launcher-row.selected .launcher-shortcut-label {
+    font-weight: 500;
     color: #8cd5ff;
-    background-color: rgba(100, 186, 255, 0.18);
-    border-color: rgba(100, 186, 255, 0.38);
+    background-color: rgba(100, 186, 255, 0.15);
 }
 
+/* Context action popover */
 popover.launcher-context-popover > contents {
     padding: 4px;
     border-radius: 8px;
@@ -399,6 +429,8 @@ button.launcher-context-item:hover {
 
         private Config config;
         private LauncherService service;
+        private PopShellFallbackBridge? fallback_bridge = null;
+        private uint service_start_fallback_id = 0;
         private LauncherWindow? win = null;
         private bool css_loaded = false;
         private bool prefer_dark = false;
@@ -431,11 +463,31 @@ button.launcher-context-item:hover {
             base.startup ();
 
             load_theme_and_css ();
-            service.start ();
 
             if (daemon_mode) {
                 hold ();
                 register_dbus ();
+
+                // Claim com.System76.PopShell (ALLOW_REPLACEMENT, no REPLACE) before spawning
+                // pop-launcher so open windows work immediately via Gala DesktopIntegration
+                // even before Gala reloads libpop-shell.so.
+                fallback_bridge = new PopShellFallbackBridge ();
+                fallback_bridge.settled.connect ((acquired) => {
+                    if (service_start_fallback_id != 0) {
+                        Source.remove (service_start_fallback_id);
+                        service_start_fallback_id = 0;
+                    }
+                    service.start ();
+                });
+                fallback_bridge.start ();
+
+                service_start_fallback_id = Timeout.add (250, () => {
+                    service_start_fallback_id = 0;
+                    service.start ();
+                    return Source.REMOVE;
+                });
+            } else {
+                service.start ();
             }
         }
 
@@ -447,6 +499,14 @@ button.launcher-context-item:hover {
         }
 
         protected override void shutdown () {
+            if (service_start_fallback_id != 0) {
+                Source.remove (service_start_fallback_id);
+                service_start_fallback_id = 0;
+            }
+            if (fallback_bridge != null) {
+                fallback_bridge.stop ();
+                fallback_bridge = null;
+            }
             if (bus_owner_id != 0) {
                 Bus.unown_name (bus_owner_id);
                 bus_owner_id = 0;

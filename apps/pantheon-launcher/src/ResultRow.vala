@@ -14,7 +14,12 @@ namespace PantheonLauncher {
         public signal void context_requested (int index);
         public signal void pointer_entered (int index);
 
-        public ResultRow (SearchItem item, int index) {
+        public ResultRow (
+            SearchItem item,
+            int index,
+            bool reserve_cat_slot = false,
+            bool reserve_app_slot = false
+        ) {
             Object (orientation: Gtk.Orientation.HORIZONTAL, spacing: 0);
             this.item = item;
             this.row_index = index;
@@ -25,29 +30,54 @@ namespace PantheonLauncher {
             }
             hexpand = true;
 
-            // 1. Optional category icon (16px symbolic, muted)
-            if (item.category_icon != null) {
-                var cat_img = build_icon_widget (item.category_icon, 16, false);
-                if (cat_img != null) {
-                    cat_img.add_css_class ("launcher-cat-icon");
-                    cat_img.valign = Gtk.Align.CENTER;
-                    cat_img.margin_end = 10;
-                    append (cat_img);
+            // 1. Fixed-width leading category icon column (18px box, 16px symbolic)
+            //    Ensures vertical alignment across mixed rows (windows, apps, files, etc.)
+            if (reserve_cat_slot || item.category_icon != null) {
+                var cat_slot = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+                cat_slot.width_request = 18;
+                cat_slot.hexpand = false;
+                cat_slot.halign = Gtk.Align.START;
+                cat_slot.valign = Gtk.Align.CENTER;
+                cat_slot.margin_end = 10;
+
+                if (item.category_icon != null) {
+                    var cat_img = build_icon_widget (item.category_icon, 16, false);
+                    if (cat_img != null) {
+                        cat_img.add_css_class ("launcher-cat-icon");
+                        cat_img.hexpand = false;
+                        cat_img.halign = Gtk.Align.CENTER;
+                        cat_img.valign = Gtk.Align.CENTER;
+                        cat_img.width_request = 18;
+                        cat_slot.append (cat_img);
+                    }
                 }
+                append (cat_slot);
             }
 
-            // 2. Optional primary icon (32px)
-            if (item.icon != null) {
-                var app_img = build_icon_widget (item.icon, 32, true);
-                if (app_img != null) {
-                    app_img.add_css_class ("launcher-app-icon");
-                    app_img.valign = Gtk.Align.CENTER;
-                    app_img.margin_end = 10;
-                    append (app_img);
+            // 2. Fixed-width primary app/item icon column (32px)
+            if (reserve_app_slot || item.icon != null) {
+                var app_slot = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+                app_slot.width_request = 32;
+                app_slot.hexpand = false;
+                app_slot.halign = Gtk.Align.START;
+                app_slot.valign = Gtk.Align.CENTER;
+                app_slot.margin_end = 10;
+
+                if (item.icon != null) {
+                    var app_img = build_icon_widget (item.icon, 32, true);
+                    if (app_img != null) {
+                        app_img.add_css_class ("launcher-app-icon");
+                        app_img.hexpand = false;
+                        app_img.halign = Gtk.Align.CENTER;
+                        app_img.valign = Gtk.Align.CENTER;
+                        app_img.width_request = 32;
+                        app_slot.append (app_img);
+                    }
                 }
+                append (app_slot);
             }
 
-            // 3. Title + optional single-line description
+            // 3. Title + optional single-line subtitle (omitted when empty for clean vertical centering)
             var info_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 1);
             info_box.hexpand = true;
             info_box.valign = Gtk.Align.CENTER;
@@ -70,7 +100,7 @@ namespace PantheonLauncher {
                 info_box.append (desc_lbl);
             }
 
-            // 4. Subtle trailing context menu button
+            // 4. Trailing subtle context button (hover/selected only) + Pop!_OS shortcut label
             if (!item.is_notice) {
                 var btn = new Gtk.Button.from_icon_name ("view-more-symbolic");
                 btn.add_css_class ("flat");
@@ -86,13 +116,13 @@ namespace PantheonLauncher {
                 context_btn = btn;
                 append (btn);
 
-                // 5. Right-aligned Ctrl + 1 .. Ctrl + 9 keycap pill badge
                 if (index >= 0 && index < 9) {
-                    var pill = new Gtk.Label ("Ctrl + %d".printf (index + 1));
-                    pill.add_css_class ("launcher-shortcut-pill");
-                    pill.valign = Gtk.Align.CENTER;
-                    pill.margin_start = 8;
-                    append (pill);
+                    var shortcut = new Gtk.Label ("Ctrl + %d".printf (index + 1));
+                    shortcut.add_css_class ("launcher-shortcut-label");
+                    shortcut.xalign = 1.0f;
+                    shortcut.valign = Gtk.Align.CENTER;
+                    shortcut.margin_start = 6;
+                    append (shortcut);
                 }
 
                 // Single-click activates immediately (BUBBLE phase so ctx_btn claims its own clicks)
@@ -196,6 +226,23 @@ namespace PantheonLauncher {
                 var display = Gdk.Display.get_default ();
                 if (display != null) {
                     var theme = Gtk.IconTheme.get_for_display (display);
+
+                    // For category icons, prefer crisp monochrome symbolic variants first
+                    if (!allow_fallback) {
+                        if (!name.has_suffix ("-symbolic")) {
+                            string sym = name + "-symbolic";
+                            if (theme.has_icon (sym)) {
+                                img.set_from_icon_name (sym);
+                                return img;
+                            }
+                        }
+                        string? cat_alias = resolve_icon_alias (name);
+                        if (cat_alias != null && theme.has_icon (cat_alias)) {
+                            img.set_from_icon_name (cat_alias);
+                            return img;
+                        }
+                    }
+
                     if (theme.has_icon (name)) {
                         img.set_from_icon_name (name);
                         return img;
@@ -213,15 +260,6 @@ namespace PantheonLauncher {
                     if (stripped != name && theme.has_icon (stripped)) {
                         img.set_from_icon_name (stripped);
                         return img;
-                    }
-
-                    // Try symbolic variant for category icons
-                    if (!allow_fallback && !name.has_suffix ("-symbolic")) {
-                        string sym = name + "-symbolic";
-                        if (theme.has_icon (sym)) {
-                            img.set_from_icon_name (sym);
-                            return img;
-                        }
                     }
                 }
 
@@ -243,6 +281,10 @@ namespace PantheonLauncher {
                     return "view-grid-symbolic";
                 case "system-search":
                     return "system-search-symbolic";
+                case "accessories-calculator":
+                    return "accessories-calculator-symbolic";
+                case "system-file-manager":
+                    return "folder-symbolic";
                 default:
                     return null;
             }

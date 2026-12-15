@@ -59,7 +59,7 @@ debug=false
 exclude=com.example.App,another-wm-class
 ```
 
-Built-in exclusions: `gala`, `wingpanel`, `plank`, `io.elementary.dock`, `io.pantheon.snip`, `pantheon-snip`.
+Built-in exclusions: `gala`, `wingpanel`, `plank`, `io.elementary.dock`, `io.pantheon.snip`, `io.pantheon.snip.pin`, `pantheon-snip`, `io.elementary.pantheon.launcher`, `pantheon-launcher`.
 
 ## License
 

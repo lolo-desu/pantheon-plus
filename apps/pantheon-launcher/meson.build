@@ -22,6 +22,7 @@ executable(
     'src/Models.vala',
     'src/DesktopLauncher.vala',
     'src/LauncherService.vala',
+    'src/PopShellFallbackBridge.vala',
     'src/ResultRow.vala',
     'src/LauncherWindow.vala',
     'src/Main.vala',

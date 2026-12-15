@@ -45,7 +45,9 @@ namespace GalaRoundedCorners {
             "io.elementary.dock",
             "io.pantheon.snip",
             "io.pantheon.snip.pin",
-            "pantheon-snip"
+            "pantheon-snip",
+            "io.elementary.pantheon.launcher",
+            "pantheon-launcher"
         };
 
         public Config () {

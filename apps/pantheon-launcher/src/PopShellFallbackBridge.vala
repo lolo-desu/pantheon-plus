@@ -1,0 +1,381 @@
+/*
+ * Copyright (C) 2026 Milo / Pantheon Plus
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Lightweight fallback D-Bus bridge exposing com.System76.PopShell at
+ * /com/System76/PopShell by delegating to Gala's built-in
+ * org.pantheon.gala.DesktopIntegration interface.
+ *
+ * Claims com.System76.PopShell with ALLOW_REPLACEMENT (without REPLACE) so
+ * Gala's native libpop-shell.so plugin takes over seamlessly whenever loaded.
+ */
+
+namespace PantheonLauncher {
+
+    public struct FallbackWindowEntity {
+        public uint32 gen;
+        public uint32 id;
+    }
+
+    public struct FallbackWindowItem {
+        public FallbackWindowEntity entity;
+        public string name;
+        public string description;
+        public string desktop_entry;
+    }
+
+    [DBus (name = "com.System76.PopShell")]
+    public class PopShellFallbackService : GLib.Object {
+        private const string GALA_BUS = "org.pantheon.gala";
+        private const string GALA_PATH = "/org/pantheon/gala/DesktopInterface";
+        private const string GALA_IFACE = "org.pantheon.gala.DesktopIntegration";
+
+        private class WindowCandidate : GLib.Object {
+            public uint64 uid;
+            public string title;
+            public string description;
+            public string desktop_entry;
+            public bool has_focus;
+            public bool is_hidden;
+            public int64 appeared_time;
+        }
+
+        private unowned DBusConnection conn;
+
+        public PopShellFallbackService (DBusConnection conn) {
+            this.conn = conn;
+        }
+
+        public FallbackWindowItem[] window_list () throws DBusError, IOError {
+            Variant? win_reply = null;
+            try {
+                win_reply = conn.call_sync (
+                    GALA_BUS,
+                    GALA_PATH,
+                    GALA_IFACE,
+                    "GetWindows",
+                    null,
+                    new VariantType ("(a(ta{sv}))"),
+                    DBusCallFlags.NO_AUTO_START,
+                    1000,
+                    null
+                );
+            } catch (Error e) {
+                debug ("PopShellFallback: GetWindows failed: %s", e.message);
+                return new FallbackWindowItem[0];
+            }
+
+            if (win_reply == null || win_reply.n_children () < 1) {
+                return new FallbackWindowItem[0];
+            }
+
+            int active_ws = query_gala_int ("GetActiveWorkspace", 0);
+            int n_ws = query_gala_int ("GetNWorkspaces", 1);
+
+            var list_var = win_reply.get_child_value (0);
+            size_t count = list_var.n_children ();
+            var candidates = new GenericArray<WindowCandidate> ();
+
+            for (size_t i = 0; i < count; i++) {
+                var entry = list_var.get_child_value (i);
+                if (entry.n_children () < 2) {
+                    continue;
+                }
+
+                uint64 uid = entry.get_child_value (0).get_uint64 ();
+                var dict = new VariantDict (entry.get_child_value (1));
+
+                string raw_title = "";
+                string app_id = "";
+                string wm_class = "";
+                bool has_focus = false;
+                bool is_hidden = false;
+                int32 ws_idx = -1;
+                bool on_all_ws = false;
+                int64 appeared = 0;
+
+                dict.lookup ("title", "s", out raw_title);
+                dict.lookup ("app-id", "s", out app_id);
+                dict.lookup ("wm-class", "s", out wm_class);
+                dict.lookup ("has-focus", "b", out has_focus);
+                dict.lookup ("is-hidden", "b", out is_hidden);
+                dict.lookup ("workspace-index", "i", out ws_idx);
+                dict.lookup ("on-all-workspaces", "b", out on_all_ws);
+                dict.lookup ("time-appeared-on-workspace", "x", out appeared);
+
+                if (is_excluded_id (app_id) || is_excluded_id (wm_class)) {
+                    continue;
+                }
+
+                string app_name;
+                string desktop_entry;
+                resolve_app_metadata (app_id, wm_class, out app_name, out desktop_entry);
+
+                string title = raw_title.strip ();
+                if (title.length == 0) {
+                    title = (app_name.length > 0) ? app_name : "Window";
+                }
+
+                string description = app_name;
+                if (n_ws > 1 && !on_all_ws && ws_idx >= 0 && ws_idx != active_ws) {
+                    string ws_label = "工作区 %d".printf (ws_idx + 1);
+                    description = (app_name.length > 0)
+                        ? "%s · %s".printf (app_name, ws_label)
+                        : ws_label;
+                }
+
+                var cand = new WindowCandidate ();
+                cand.uid = uid;
+                cand.title = title;
+                cand.description = description;
+                cand.desktop_entry = desktop_entry;
+                cand.has_focus = has_focus;
+                cand.is_hidden = is_hidden;
+                cand.appeared_time = appeared;
+                candidates.add (cand);
+            }
+
+            // Sort: focused first, then visible before hidden/minimized, then most recent first
+            candidates.sort ((a, b) => {
+                if (a.has_focus != b.has_focus) {
+                    return a.has_focus ? -1 : 1;
+                }
+                if (a.is_hidden != b.is_hidden) {
+                    return a.is_hidden ? 1 : -1;
+                }
+                if (a.appeared_time != b.appeared_time) {
+                    return (a.appeared_time > b.appeared_time) ? -1 : 1;
+                }
+                return strcmp (a.title, b.title);
+            });
+
+            FallbackWindowItem[] result = new FallbackWindowItem[candidates.length];
+            for (uint i = 0; i < candidates.length; i++) {
+                var c = candidates[i];
+                result[i] = FallbackWindowItem () {
+                    entity = FallbackWindowEntity () {
+                        gen = (uint32) (c.uid >> 32),
+                        id = (uint32) (c.uid & 0xffffffffU)
+                    },
+                    name = c.title,
+                    description = c.description,
+                    desktop_entry = c.desktop_entry
+                };
+            }
+            return result;
+        }
+
+        public void window_focus (FallbackWindowEntity entity) throws DBusError, IOError {
+            uint64 uid = ((uint64) entity.gen << 32) | (uint64) entity.id;
+            conn.call.begin (
+                GALA_BUS,
+                GALA_PATH,
+                GALA_IFACE,
+                "FocusWindow",
+                new Variant ("(t)", uid),
+                null,
+                DBusCallFlags.NO_AUTO_START,
+                1000,
+                null,
+                (obj, res) => {
+                    try {
+                        conn.call.end (res);
+                    } catch (Error e) {
+                        debug ("PopShellFallback: FocusWindow(%llu) failed: %s", uid, e.message);
+                    }
+                }
+            );
+        }
+
+        public void window_quit (FallbackWindowEntity entity) throws DBusError, IOError {
+            // Gala's DesktopIntegration does not expose window close; native libpop-shell.so
+            // takes over com.System76.PopShell automatically once Gala reloads.
+            debug ("PopShellFallback: WindowQuit(%u, %u) no-op in fallback mode", entity.gen, entity.id);
+        }
+
+        private int query_gala_int (string method, int fallback) {
+            try {
+                var reply = conn.call_sync (
+                    GALA_BUS,
+                    GALA_PATH,
+                    GALA_IFACE,
+                    method,
+                    null,
+                    new VariantType ("(i)"),
+                    DBusCallFlags.NO_AUTO_START,
+                    500,
+                    null
+                );
+                if (reply != null && reply.n_children () >= 1) {
+                    return reply.get_child_value (0).get_int32 ();
+                }
+            } catch (Error e) {
+                // Ignore
+            }
+            return fallback;
+        }
+
+        private static bool is_excluded_id (string? raw) {
+            if (raw == null || raw.length == 0) {
+                return false;
+            }
+            string id = raw.strip ().down ();
+            if (id.has_suffix (".desktop")) {
+                id = id.substring (0, id.length - 8);
+            }
+            switch (id) {
+                case "io.elementary.pantheon.launcher":
+                case "pantheon-launcher":
+                case "io.elementary.wingpanel":
+                case "wingpanel":
+                case "io.elementary.dock":
+                case "plank":
+                case "io.elementary.notifications":
+                case "pantheon-snip":
+                case "io.pantheon.snip":
+                case "io.pantheon.snip.pin":
+                case "gala-snip":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static void resolve_app_metadata (
+            string app_id,
+            string wm_class,
+            out string app_name,
+            out string desktop_entry
+        ) {
+            app_name = "";
+            desktop_entry = "";
+
+            string[] candidates = { app_id, wm_class };
+            foreach (unowned string raw in candidates) {
+                string clean = raw.strip ();
+                if (clean.length == 0) {
+                    continue;
+                }
+                var info = try_load_desktop_info (clean);
+                if (info != null) {
+                    unowned string? id = info.get_id ();
+                    if (id != null && id.length > 0) {
+                        desktop_entry = id;
+                    }
+                    unowned string? name = info.get_display_name ();
+                    if (name != null && name.length > 0) {
+                        app_name = name;
+                    }
+                    break;
+                }
+            }
+
+            if (desktop_entry.length == 0 && app_id.strip ().has_suffix (".desktop")) {
+                desktop_entry = app_id.strip ();
+            }
+
+            if (app_name.length == 0) {
+                string clean_wm = wm_class.strip ();
+                string clean_app = app_id.strip ();
+                if (clean_wm.length > 0) {
+                    app_name = clean_wm;
+                } else if (clean_app.length > 0) {
+                    app_name = clean_app.has_suffix (".desktop")
+                        ? clean_app.substring (0, clean_app.length - 8)
+                        : clean_app;
+                }
+            }
+        }
+
+        private static DesktopAppInfo? try_load_desktop_info (string raw) {
+            string exact = raw.has_suffix (".desktop") ? raw : raw + ".desktop";
+            var info = new DesktopAppInfo (exact);
+            if (info != null) {
+                return info;
+            }
+            string lower = exact.down ();
+            if (lower != exact) {
+                info = new DesktopAppInfo (lower);
+                if (info != null) {
+                    return info;
+                }
+            }
+            return null;
+        }
+    }
+
+    public class PopShellFallbackBridge : GLib.Object {
+        private const string BUS_NAME = "com.System76.PopShell";
+        private const string OBJECT_PATH = "/com/System76/PopShell";
+
+        public signal void settled (bool acquired);
+
+        private uint bus_owner_id = 0;
+        private uint object_reg_id = 0;
+        private DBusConnection? bus_conn = null;
+        private PopShellFallbackService? service = null;
+        private bool did_settle = false;
+
+        public void start () {
+            if (bus_owner_id != 0) {
+                return;
+            }
+            did_settle = false;
+            bus_owner_id = Bus.own_name (
+                BusType.SESSION,
+                BUS_NAME,
+                BusNameOwnerFlags.ALLOW_REPLACEMENT,
+                on_bus_acquired,
+                on_name_acquired,
+                on_name_lost
+            );
+        }
+
+        public void stop () {
+            unregister_object ();
+            if (bus_owner_id != 0) {
+                Bus.unown_name (bus_owner_id);
+                bus_owner_id = 0;
+            }
+            bus_conn = null;
+        }
+
+        private void on_bus_acquired (DBusConnection conn) {
+            bus_conn = conn;
+            if (object_reg_id == 0) {
+                try {
+                    service = new PopShellFallbackService (conn);
+                    object_reg_id = conn.register_object (OBJECT_PATH, service);
+                } catch (IOError e) {
+                    warning ("PopShellFallback: failed to register %s: %s", OBJECT_PATH, e.message);
+                }
+            }
+        }
+
+        private void on_name_acquired (DBusConnection conn, string name) {
+            debug ("PopShellFallback: acquired %s (Gala DesktopIntegration fallback active)", name);
+            emit_settled (true);
+        }
+
+        private void on_name_lost (DBusConnection? conn, string name) {
+            debug ("PopShellFallback: %s owned by another service (yielding cleanly)", name);
+            unregister_object ();
+            emit_settled (false);
+        }
+
+        private void unregister_object () {
+            if (bus_conn != null && object_reg_id != 0) {
+                bus_conn.unregister_object (object_reg_id);
+                object_reg_id = 0;
+            }
+            service = null;
+        }
+
+        private void emit_settled (bool acquired) {
+            if (!did_settle) {
+                did_settle = true;
+                settled (acquired);
+            }
+        }
+    }
+}
