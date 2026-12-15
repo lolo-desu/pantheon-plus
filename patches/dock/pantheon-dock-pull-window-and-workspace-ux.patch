@@ -1,0 +1,1552 @@
+diff --git a/data/Application.css b/data/Application.css
+index bfd5c8a..d5f43b6 100644
+--- a/data/Application.css
++++ b/data/Application.css
+@@ -142,6 +142,20 @@ icongroup:drop(active) .icon-group-bin {
+         transform 300ms cubic-bezier(0.4, 3, 0.2, 1);
+ }
+ 
++icongroup.workspace-drop-target .icon-group-bin {
++    background: alpha(@accent_color, 0.22);
++    box-shadow:
++        inset 0 -1px 0 0 alpha(@highlight_color, 0.25),
++        inset 0 1px 0 0 alpha(@highlight_color, 0.35),
++        0 0 0 2px @accent_color,
++        0 2px 6px alpha(@accent_color, 0.25);
++    transform: scale(1.08);
++    transition:
++        background 150ms cubic-bezier(0.4, 0, 0.2, 1),
++        box-shadow 150ms cubic-bezier(0.4, 0, 0.2, 1),
++        transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
++}
++
+ .reduce-transparency icongroup bin {
+     background: @base_color;
+ }
+@@ -176,3 +190,72 @@ backgrounditem .close-button {
+ .running-indicator:disabled {
+     color: @fg_color;
+ }
++
++popover.workspace-grid-popover > contents {
++    padding: 0;
++}
++
++popover.workspace-grid-popover.dragging-out {
++    opacity: 0.45;
++}
++
++.workspace-grid-box {
++    padding: 10px 12px;
++    min-width: 204px;
++}
++
++.workspace-grid-header {
++    padding: 0 2px;
++}
++
++.workspace-grid-count {
++    font-size: 0.85em;
++}
++
++.workspace-grid-empty {
++    padding: 18px 16px;
++}
++
++.workspace-grid-hint {
++    font-size: 0.8em;
++    padding-top: 2px;
++}
++
++.workspace-window-tile {
++    min-width: 88px;
++    padding: 8px 6px;
++    border-radius: 6px;
++    transition:
++        background 120ms ease,
++        box-shadow 120ms ease;
++}
++
++.workspace-grid-flowbox flowboxchild {
++    padding: 0;
++    border-radius: 6px;
++}
++
++.workspace-window-tile:hover {
++    background: alpha(@fg_color, 0.08);
++}
++
++.workspace-window-tile:active {
++    background: alpha(@fg_color, 0.14);
++}
++
++.workspace-window-tile.focused {
++    background: alpha(@accent_color, 0.12);
++    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.35);
++}
++
++.workspace-window-tile.focused:hover {
++    background: alpha(@accent_color, 0.18);
++}
++
++.workspace-window-tile.hidden-window {
++    opacity: 0.65;
++}
++
++.workspace-window-label {
++    font-size: 0.85em;
++}
+diff --git a/src/AppSystem/Launcher.vala b/src/AppSystem/Launcher.vala
+index ac64b5f..d6c3b6a 100644
+--- a/src/AppSystem/Launcher.vala
++++ b/src/AppSystem/Launcher.vala
+@@ -61,6 +61,9 @@ public class Dock.Launcher : BaseItem {
+ 
+     private bool flagged_for_removal = false;
+     private bool shift_on_press = false;
++    private bool dragging_pull = false;
++    private bool pulled_to_window = false;
++    private ulong drag_pulled_handler_id = 0;
+ 
+     public Launcher (App app) {
+         Object (app: app, group: Group.LAUNCHER);
+@@ -312,17 +315,35 @@ public class Dock.Launcher : BaseItem {
+         add_controller (drop_controller_motion);
+         drop_controller_motion.enter.connect (queue_dnd_cycle);
+         drop_controller_motion.leave.connect (remove_dnd_cycle);
++
++        drag_pulled_handler_id = WindowSystem.get_default ().dock_icon_drag_pulled.connect (on_dock_icon_drag_pulled);
+     }
+ 
+     ~Launcher () {
+-        popover_menu.unparent ();
+-        popover_menu.dispose ();
++        disconnect_launcher_signals ();
++        if (popover_menu != null) {
++            var pm = popover_menu;
++            popover_menu = null;
++            pm.unparent ();
++            pm.dispose ();
++        }
++    }
++
++    private void disconnect_launcher_signals () {
++        if (drag_pulled_handler_id != 0) {
++            unowned var ws = WindowSystem.get_default ();
++            if (SignalHandler.is_connected (ws, drag_pulled_handler_id)) {
++                SignalHandler.disconnect (ws, drag_pulled_handler_id);
++            }
++            drag_pulled_handler_id = 0;
++        }
+     }
+ 
+     /**
+      * {@inheritDoc}
+      */
+     public override void cleanup () {
++        disconnect_launcher_signals ();
+         base.cleanup ();
+         bounce_down = null;
+         bounce_up = null;
+@@ -406,7 +427,74 @@ public class Dock.Launcher : BaseItem {
+         );
+     }
+ 
++    protected override void drag_started (Gtk.DragSource source, Gdk.Drag drag) {
++        pulled_to_window = false;
++        dragging_pull = false;
++
++        if (TrayBridge.get_default ().dock_pull_to_window) {
++            dragging_pull = true;
++            string app_id = app.app_info.get_id () ?? "";
++            uint64 preferred_uid = (app.windows.length > 0) ? app.windows[0].uid : 0;
++            WindowSystem.get_default ().begin_dock_icon_drag.begin (app_id, preferred_uid);
++        }
++    }
++
++    protected override void drag_ended () {
++        if (dragging_pull) {
++            dragging_pull = false;
++            WindowSystem.get_default ().end_dock_icon_drag.begin ();
++        }
++        pulled_to_window = false;
++    }
++
++    private void on_dock_icon_drag_pulled (string app_id, uint64 uid, int cursor_x, int cursor_y) {
++        if (!dragging_pull) {
++            return;
++        }
++
++        string my_app_id = app.app_info.get_id () ?? "";
++        if (app_id != my_app_id && (app_id + ".desktop") != my_app_id) {
++            return;
++        }
++
++        pulled_to_window = true;
++        dragging_pull = false;
++
++        if (drag_source != null) {
++            drag_source.cancel ();
++        }
++
++        if (uid == 0) {
++            var display = Gdk.Display.get_default ();
++            if (display != null) {
++                var context = display.get_app_launch_context ();
++                context.set_timestamp (Gdk.CURRENT_TIME);
++                app.launch (context);
++            }
++        }
++    }
++
+     protected override bool drag_cancelled (Gdk.Drag drag, Gdk.DragCancelReason reason) {
++        if (dragging_pull) {
++            dragging_pull = false;
++            WindowSystem.get_default ().end_dock_icon_drag.begin ();
++        }
++
++        if (TrayBridge.get_default ().dock_pull_to_window) {
++            if (pulled_to_window) {
++                pulled_to_window = false;
++                return true;
++            }
++
++            if (reason == NO_TARGET) {
++                // Never unpin or poof pinned apps when pull-to-window is active;
++                // intentional unpinning remains in the right-click menu ("Keep in Dock").
++                return true;
++            }
++
++            return base.drag_cancelled (drag, reason);
++        }
++
+         if (app.pinned && reason == NO_TARGET) {
+             var popover = new PoofPopover ();
+ 
+diff --git a/src/BaseItem.vala b/src/BaseItem.vala
+index 3973605..ad91dd7 100644
+--- a/src/BaseItem.vala
++++ b/src/BaseItem.vala
+@@ -58,6 +58,7 @@ public class Dock.BaseItem : Gtk.Box {
+ 
+     protected Gtk.Overlay overlay;
+     protected Gtk.GestureClick gesture_click;
++    protected Gtk.DragSource? drag_source = null;
+ 
+     private ZoomBin zoom_bin;
+     protected Granite.Bin bin { get; private set; }
+@@ -245,9 +246,11 @@ public class Dock.BaseItem : Gtk.Box {
+         };
+         add_controller (drop_target);
+         drop_target.enter.connect (on_drop_enter);
++        drop_target.motion.connect (on_drop_motion);
++        drop_target.leave.connect (on_drop_leave);
+         drop_target.drop.connect (on_drop);
+ 
+-        var drag_source = new Gtk.DragSource () {
++        drag_source = new Gtk.DragSource () {
+             actions = MOVE
+         };
+         add_controller (drag_source);
+@@ -280,6 +283,9 @@ public class Dock.BaseItem : Gtk.Box {
+ 
+     public void set_revealed (bool revealed) {
+         if (!revealed) {
++            if (popover_menu != null && popover_menu.visible) {
++                popover_menu.popdown ();
++            }
+             set_zoom_pressed (false);
+             ItemManager.get_default ().wake_zoom_animation ();
+         }
+@@ -356,13 +362,16 @@ public class Dock.BaseItem : Gtk.Box {
+         return new Gdk.ContentProvider.for_value (val);
+     }
+ 
+-    private void on_drag_begin (Gtk.DragSource drag_source, Gdk.Drag drag) {
++    private void on_drag_begin (Gtk.DragSource source, Gdk.Drag drag) {
+         var paintable = new Gtk.WidgetPaintable (overlay);
+-        drag_source.set_icon (paintable.get_current_image (), drag_offset_x, drag_offset_y);
++        source.set_icon (paintable.get_current_image (), drag_offset_x, drag_offset_y);
+ 
+         moving = true;
++        drag_started (source, drag);
+     }
+ 
++    protected virtual void drag_started (Gtk.DragSource source, Gdk.Drag drag) {}
++
+     private bool on_drag_cancel (Gdk.Drag drag, Gdk.DragCancelReason reason) {
+         moving = false;
+         return drag_cancelled (drag, reason);
+@@ -376,17 +385,60 @@ public class Dock.BaseItem : Gtk.Box {
+         if (moving) {
+             moving = false;
+         }
++        drag_ended ();
+     }
+ 
++    protected virtual void drag_ended () {}
++
+     private Gdk.DragAction on_drop_enter (Gtk.DropTarget drop_target, double x, double y) {
+         var val = drop_target.get_value ();
+-        if (val != null && is_allowed_drop (val)) {
+-            calculate_dnd_move ((BaseItem) val.get_object (), x, y);
++        if (val != null) {
++            if (is_allowed_drop (val)) {
++                calculate_dnd_move ((BaseItem) val.get_object (), x, y);
++                return MOVE;
++            }
++            var obj = val.get_object ();
++            if (obj != null) {
++                return on_foreign_drop_enter (obj, x, y);
++            }
++        }
++
++        return MOVE;
++    }
++
++    private Gdk.DragAction on_drop_motion (Gtk.DropTarget drop_target, double x, double y) {
++        var val = drop_target.get_value ();
++        if (val != null) {
++            if (is_allowed_drop (val)) {
++                return MOVE;
++            }
++            var obj = val.get_object ();
++            if (obj != null) {
++                return on_foreign_drop_motion (obj, x, y);
++            }
+         }
+ 
+         return MOVE;
+     }
+ 
++    private void on_drop_leave () {
++        on_foreign_drop_leave ();
++    }
++
++    protected virtual Gdk.DragAction on_foreign_drop_enter (Object obj, double x, double y) {
++        return 0;
++    }
++
++    protected virtual Gdk.DragAction on_foreign_drop_motion (Object obj, double x, double y) {
++        return 0;
++    }
++
++    protected virtual void on_foreign_drop_leave () {}
++
++    protected virtual bool on_foreign_drop (Object obj) {
++        return false;
++    }
++
+     /**
+      * Calculates which side of #this source should be moved to.
+      * Depends on the direction from which the mouse cursor entered
+@@ -406,6 +458,13 @@ public class Dock.BaseItem : Gtk.Box {
+             ((BaseItem) val.get_object ()).moving = false;
+             return true;
+         }
++        var obj = val.get_object ();
++        if (obj != null && on_foreign_drop (obj)) {
++            if (obj is BaseItem) {
++                ((BaseItem) obj).moving = false;
++            }
++            return true;
++        }
+         return false;
+     }
+ 
+diff --git a/src/ContainerItem.vala b/src/ContainerItem.vala
+index 4442ea7..87530d8 100644
+--- a/src/ContainerItem.vala
++++ b/src/ContainerItem.vala
+@@ -11,6 +11,7 @@ public abstract class Dock.ContainerItem : BaseItem {
+     public Gtk.Widget child { get { return container.child; } set { container.child = value; } }
+ 
+     private Granite.Bin container;
++    private ulong ws_dot_notify_id = 0;
+ 
+     construct {
+         container = new Granite.Bin ();
+@@ -20,12 +21,41 @@ public abstract class Dock.ContainerItem : BaseItem {
+ 
+         overlay.child = container;
+ 
+-        notify["state"].connect (() => {
+-            if ((state != HIDDEN) && !moving) {
+-                add_css_class ("running");
+-            } else if (has_css_class ("running")) {
+-                remove_css_class ("running");
++        notify["state"].connect (update_running_class);
++        notify["moving"].connect (update_running_class);
++
++        if (this is WorkspaceItem) {
++            ws_dot_notify_id = TrayBridge.get_default ().notify["dock-workspace-active-dot"].connect (update_running_class);
++        }
++
++        update_running_class ();
++    }
++
++    ~ContainerItem () {
++        disconnect_container_signals ();
++    }
++
++    public override void cleanup () {
++        disconnect_container_signals ();
++        base.cleanup ();
++    }
++
++    private void disconnect_container_signals () {
++        if (ws_dot_notify_id != 0) {
++            unowned var tb = TrayBridge.get_default ();
++            if (SignalHandler.is_connected (tb, ws_dot_notify_id)) {
++                SignalHandler.disconnect (tb, ws_dot_notify_id);
+             }
+-        });
++            ws_dot_notify_id = 0;
++        }
++    }
++
++    private void update_running_class () {
++        bool suppress_running_shadow = (this is WorkspaceItem) && TrayBridge.get_default ().dock_workspace_active_dot;
++        if (!suppress_running_shadow && (state != HIDDEN) && !moving) {
++            add_css_class ("running");
++        } else if (has_css_class ("running")) {
++            remove_css_class ("running");
++        }
+     }
+ }
+diff --git a/src/DBus/TrayBridge.vala b/src/DBus/TrayBridge.vala
+index 896513a..4663cca 100644
+--- a/src/DBus/TrayBridge.vala
++++ b/src/DBus/TrayBridge.vala
+@@ -24,6 +24,9 @@ public class Dock.TrayBridge : Object {
+     public bool dock_tray_wake { get; private set; default = true; }
+     public bool dock_tray_dot { get; private set; default = true; }
+     public bool dock_workspace_right_click_delete { get; private set; default = true; }
++    public bool dock_workspace_middle_click_delete { get; private set; default = true; }
++    public bool dock_workspace_active_dot { get; private set; default = true; }
++    public bool dock_pull_to_window { get; private set; default = true; }
+     public bool dock_hover_zoom { get; private set; default = true; }
+ 
+     private class TrayItem : Object {
+@@ -156,6 +159,10 @@ public class Dock.TrayBridge : Object {
+         bool new_wake = true;
+         bool new_dot = true;
+         bool new_ws_right_click_delete = true;
++        bool new_ws_middle_click_delete = true;
++        bool has_ws_middle_click_delete = false;
++        bool new_ws_active_dot = true;
++        bool new_pull_to_window = true;
+         bool new_hover_zoom = true;
+ 
+         try {
+@@ -180,6 +187,13 @@ public class Dock.TrayBridge : Object {
+                         new_dot = parsed;
+                     } else if (k == "dock_workspace_right_click_delete") {
+                         new_ws_right_click_delete = parsed;
++                    } else if (k == "dock_workspace_middle_click_delete") {
++                        new_ws_middle_click_delete = parsed;
++                        has_ws_middle_click_delete = true;
++                    } else if (k == "dock_workspace_active_dot") {
++                        new_ws_active_dot = parsed;
++                    } else if (k == "dock_pull_to_window") {
++                        new_pull_to_window = parsed;
+                     } else if (k == "dock_hover_zoom") {
+                         new_hover_zoom = parsed;
+                     }
+@@ -189,10 +203,23 @@ public class Dock.TrayBridge : Object {
+             debug ("TrayBridge: config read failed: %s", e.message);
+         }
+ 
++        if (!has_ws_middle_click_delete) {
++            new_ws_middle_click_delete = new_ws_right_click_delete;
++        }
++
+         bool changed = (new_wake != dock_tray_wake) || (new_dot != dock_tray_dot);
+         dock_tray_wake = new_wake;
+         dock_tray_dot = new_dot;
+         dock_workspace_right_click_delete = new_ws_right_click_delete;
++        if (new_ws_middle_click_delete != dock_workspace_middle_click_delete) {
++            dock_workspace_middle_click_delete = new_ws_middle_click_delete;
++        }
++        if (new_ws_active_dot != dock_workspace_active_dot) {
++            dock_workspace_active_dot = new_ws_active_dot;
++        }
++        if (new_pull_to_window != dock_pull_to_window) {
++            dock_pull_to_window = new_pull_to_window;
++        }
+         if (new_hover_zoom != dock_hover_zoom) {
+             dock_hover_zoom = new_hover_zoom;
+         }
+diff --git a/src/WindowSystem/DesktopIntegration.vala b/src/WindowSystem/DesktopIntegration.vala
+index a29cda8..a02002b 100644
+--- a/src/WindowSystem/DesktopIntegration.vala
++++ b/src/WindowSystem/DesktopIntegration.vala
+@@ -22,14 +22,19 @@ public interface Dock.DesktopIntegration : GLib.Object {
+     public signal void windows_changed ();
+     public signal void active_workspace_changed ();
+     public signal void workspace_removed (int index);
++    public signal void dock_icon_drag_pulled (string app_id, uint64 uid, int cursor_x, int cursor_y);
+ 
+     public abstract async RunningApplication[] get_running_applications () throws GLib.DBusError, GLib.IOError;
+     public abstract async Window[] get_windows () throws GLib.DBusError, GLib.IOError;
+     public abstract async void show_windows_for (string app_id) throws GLib.DBusError, GLib.IOError;
+     public abstract async void focus_window (uint64 uid) throws GLib.DBusError, GLib.IOError;
++    public abstract async void close_window (uint64 uid) throws GLib.DBusError, GLib.IOError;
+     public abstract async void move_window_to_workspace (uint64 window, int workspace) throws GLib.DBusError, GLib.IOError;
+     public abstract async void activate_workspace (int index) throws GLib.DBusError, GLib.IOError;
+     public abstract async int get_n_workspaces () throws GLib.DBusError, GLib.IOError;
+     public abstract async int get_active_workspace () throws GLib.DBusError, GLib.IOError;
+     public abstract async void reorder_workspace (int index, int new_index) throws GLib.DBusError, GLib.IOError;
++    public abstract async void begin_dock_icon_drag (string app_id, uint64 preferred_uid) throws GLib.DBusError, GLib.IOError;
++    public abstract async void end_dock_icon_drag () throws GLib.DBusError, GLib.IOError;
++    public abstract async void emerge_window_from_point (uint64 uid, int x, int y) throws GLib.DBusError, GLib.IOError;
+ }
+diff --git a/src/WindowSystem/Window.vala b/src/WindowSystem/Window.vala
+index 76dd315..1c0cc35 100644
+--- a/src/WindowSystem/Window.vala
++++ b/src/WindowSystem/Window.vala
+@@ -8,7 +8,10 @@ public class Dock.Window : GLib.Object {
+     public uint64 uid { get; construct set; }
+ 
+     public string app_id { get; private set; default = ""; }
++    public string app_name { get; private set; default = ""; }
++    public string title { get; private set; default = ""; }
+     public bool has_focus { get; private set; default = false; }
++    public bool is_hidden { get; private set; default = false; }
+     public int workspace_index { get; private set; default = 0; }
+     public int64 time_appeared_on_workspace { get; private set; default = 0; }
+ 
+@@ -19,28 +22,50 @@ public class Dock.Window : GLib.Object {
+     }
+ 
+     public void update_properties (GLib.HashTable<string, Variant> properties) {
+-        if ("app-id" in properties) {
++        if ("app-id" in properties && properties["app-id"].is_of_type (VariantType.STRING)) {
+             app_id = properties["app-id"].get_string ();
+         }
+ 
+-        if ("has-focus" in properties) {
++        if ("title" in properties && properties["title"].is_of_type (VariantType.STRING)) {
++            title = properties["title"].get_string ();
++        }
++
++        if ("has-focus" in properties && properties["has-focus"].is_of_type (VariantType.BOOLEAN)) {
+             has_focus = (bool) properties["has-focus"];
+         }
+ 
+-        if ("workspace-index" in properties) {
++        if ("is-hidden" in properties && properties["is-hidden"].is_of_type (VariantType.BOOLEAN)) {
++            is_hidden = (bool) properties["is-hidden"];
++        }
++
++        if ("workspace-index" in properties && properties["workspace-index"].is_of_type (VariantType.INT32)) {
+             workspace_index = (int) properties["workspace-index"];
+         }
+ 
+-        if ("time-appeared-on-workspace" in properties) {
++        if ("time-appeared-on-workspace" in properties && properties["time-appeared-on-workspace"].is_of_type (VariantType.INT64)) {
+             time_appeared_on_workspace = (int64) properties["time-appeared-on-workspace"];
+         }
+ 
+-        var app_info = new GLib.DesktopAppInfo (app_id);
+-        if (app_info != null) {
+-            var icon = app_info.get_icon ();
+-            if (icon != null && Gtk.IconTheme.get_for_display (Gdk.Display.get_default ()).has_gicon (icon)) {
+-                this.icon = icon;
++        string resolved_name = "";
++        if (app_id != "") {
++            var app_info = new GLib.DesktopAppInfo (app_id);
++            if (app_info != null) {
++                var icon = app_info.get_icon ();
++                if (icon != null && Gtk.IconTheme.get_for_display (Gdk.Display.get_default ()).has_gicon (icon)) {
++                    this.icon = icon;
++                }
++                resolved_name = app_info.get_display_name () ?? "";
+             }
+         }
++
++        if (resolved_name == "" && "wm-class" in properties && properties["wm-class"].is_of_type (VariantType.STRING)) {
++            resolved_name = properties["wm-class"].get_string ();
++        }
++
++        if (resolved_name == "") {
++            resolved_name = title;
++        }
++
++        app_name = resolved_name;
+     }
+ }
+diff --git a/src/WindowSystem/WindowSystem.vala b/src/WindowSystem/WindowSystem.vala
+index de3c9ff..f3c7166 100644
+--- a/src/WindowSystem/WindowSystem.vala
++++ b/src/WindowSystem/WindowSystem.vala
+@@ -10,6 +10,7 @@
+     }
+ 
+     public signal void workspace_removed (int index);
++    public signal void dock_icon_drag_pulled (string app_id, uint64 uid, int cursor_x, int cursor_y);
+ 
+     public DesktopIntegration? desktop_integration { get; private set; }
+     public GLib.GenericArray<Window> windows { get; private owned set; }
+@@ -36,6 +37,9 @@
+             desktop_integration.windows_changed.connect (sync_windows);
+             desktop_integration.active_workspace_changed.connect (sync_active_workspace);
+             desktop_integration.workspace_removed.connect ((index) => workspace_removed (index));
++            desktop_integration.dock_icon_drag_pulled.connect ((app_id, uid, cursor_x, cursor_y) => {
++                dock_icon_drag_pulled (app_id, uid, cursor_x, cursor_y);
++            });
+         } catch (Error e) {
+             critical ("Failed to get desktop integration: %s", e.message);
+         }
+@@ -90,4 +94,69 @@
+             critical ("Failed to move window to workspace: %s", e.message);
+         }
+     }
++
++    public async void focus_window (uint64 uid) {
++        if (desktop_integration == null) {
++            return;
++        }
++        try {
++            yield desktop_integration.focus_window (uid);
++        } catch (Error e) {
++            debug ("Failed to focus window %" + uint64.FORMAT + ": %s", uid, e.message);
++        }
++    }
++
++    public async void close_window (uint64 uid) {
++        if (desktop_integration == null) {
++            return;
++        }
++        try {
++            yield desktop_integration.close_window (uid);
++        } catch (DBusError.UNKNOWN_METHOD e) {
++            debug ("DesktopIntegration.CloseWindow not available on running Gala: %s", e.message);
++        } catch (Error e) {
++            debug ("Failed to close window %" + uint64.FORMAT + ": %s", uid, e.message);
++        }
++    }
++
++    public async void begin_dock_icon_drag (string app_id, uint64 preferred_uid) {
++        if (desktop_integration == null) {
++            return;
++        }
++        try {
++            yield desktop_integration.begin_dock_icon_drag (app_id, preferred_uid);
++        } catch (DBusError.UNKNOWN_METHOD e) {
++            debug ("DesktopIntegration.BeginDockIconDrag not available on running Gala: %s", e.message);
++        } catch (Error e) {
++            debug ("Failed to begin dock icon drag: %s", e.message);
++        }
++    }
++
++    public async void end_dock_icon_drag () {
++        if (desktop_integration == null) {
++            return;
++        }
++        try {
++            yield desktop_integration.end_dock_icon_drag ();
++        } catch (DBusError.UNKNOWN_METHOD e) {
++            debug ("DesktopIntegration.EndDockIconDrag not available on running Gala: %s", e.message);
++        } catch (Error e) {
++            debug ("Failed to end dock icon drag: %s", e.message);
++        }
++    }
++
++    public async void emerge_window_from_point (uint64 uid, int x, int y) {
++        if (desktop_integration == null) {
++            return;
++        }
++        try {
++            yield desktop_integration.emerge_window_from_point (uid, x, y);
++        } catch (DBusError.UNKNOWN_METHOD e) {
++            debug ("DesktopIntegration.EmergeWindowFromPoint not available on running Gala; falling back to FocusWindow");
++            yield focus_window (uid);
++        } catch (Error e) {
++            debug ("Failed to emerge window %" + uint64.FORMAT + ": %s", uid, e.message);
++            yield focus_window (uid);
++        }
++    }
+ }
+diff --git a/src/WorkspaceSystem/DynamicWorkspaceItem.vala b/src/WorkspaceSystem/DynamicWorkspaceItem.vala
+index 1e8f22a..04bd1a7 100644
+--- a/src/WorkspaceSystem/DynamicWorkspaceItem.vala
++++ b/src/WorkspaceSystem/DynamicWorkspaceItem.vala
+@@ -7,6 +7,8 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
+     public int workspace_index { get { return (int) WorkspaceSystem.get_default ().workspaces.get_n_items (); } }
+ 
+     private Gtk.Image image;
++    private Gtk.Revealer running_revealer;
++    private ulong dot_setting_id = 0;
+ 
+     public DynamicWorkspaceIcon () {
+         Object (group: Group.NONE);
+@@ -15,6 +17,23 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
+     construct {
+         var keybinding_settings = new GLib.Settings ("io.elementary.desktop.wm.keybindings");
+ 
++        var running_indicator = new Gtk.Image.from_icon_name ("pager-checked-symbolic");
++        running_indicator.add_css_class ("running-indicator");
++
++        var running_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0) {
++            halign = Gtk.Align.CENTER
++        };
++        running_box.append (running_indicator);
++
++        running_revealer = new Gtk.Revealer () {
++            can_target = false,
++            child = running_box,
++            overflow = Gtk.Overflow.VISIBLE,
++            transition_type = Gtk.RevealerTransitionType.CROSSFADE,
++            valign = Gtk.Align.END
++        };
++        insert_child_after (running_revealer, bin);
++
+         image = new Gtk.Image.from_icon_name ("list-add-symbolic") {
+             hexpand = true,
+             vexpand = true
+@@ -30,6 +49,13 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
+         WorkspaceSystem.get_default ().workspaces.items_changed.connect (update_active_state);
+         WindowSystem.get_default ().notify["active-workspace"].connect (update_active_state);
+ 
++        notify["state"].connect (update_active_dot);
++        notify["moving"].connect (update_active_dot);
++        dot_setting_id = TrayBridge.get_default ().notify["dock-workspace-active-dot"].connect (update_active_dot);
++
++        update_active_state ();
++        update_active_dot ();
++
+         dock_settings.bind_with_mapping (
+             "icon-size", image, "pixel_size", DEFAULT | GET,
+             (value, variant, user_data) => {
+@@ -46,11 +72,79 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
+         gesture_click.button = 0;
+         gesture_click.pressed.connect (on_click_pressed);
+         gesture_click.released.connect (on_click_released);
++
++        var dynamic_drop_target = new Gtk.DropTarget (GLib.Type.INVALID, Gdk.DragAction.MOVE) {
++            preload = true
++        };
++        dynamic_drop_target.set_gtypes ({ typeof (BaseItem), typeof (Dock.Window) });
++        dynamic_drop_target.enter.connect ((x, y) => {
++            var val = dynamic_drop_target.get_value ();
++            if (val != null) {
++                var obj = val.get_object ();
++                if (obj is Launcher || obj is Dock.Window) {
++                    add_css_class ("workspace-drop-target");
++                    return Gdk.DragAction.MOVE;
++                }
++                return 0;
++            }
++            return Gdk.DragAction.MOVE;
++        });
++        dynamic_drop_target.motion.connect ((x, y) => {
++            var val = dynamic_drop_target.get_value ();
++            if (val != null) {
++                var obj = val.get_object ();
++                if (obj is Launcher || obj is Dock.Window) {
++                    add_css_class ("workspace-drop-target");
++                    return Gdk.DragAction.MOVE;
++                }
++                return 0;
++            }
++            return Gdk.DragAction.MOVE;
++        });
++        dynamic_drop_target.leave.connect (() => {
++            remove_css_class ("workspace-drop-target");
++        });
++        dynamic_drop_target.drop.connect ((val, x, y) => {
++            remove_css_class ("workspace-drop-target");
++            var obj = val.get_object ();
++            if (obj is Launcher) {
++                var launcher = (Launcher) obj;
++                launcher.moving = false;
++                WorkspaceSystem.get_default ().move_launcher_to_workspace.begin (launcher, -1);
++                return true;
++            }
++            if (obj is Dock.Window) {
++                var win = (Dock.Window) obj;
++                WorkspaceSystem.get_default ().move_window_to_dynamic_workspace.begin (win.uid);
++                return true;
++            }
++            return false;
++        });
++        add_controller (dynamic_drop_target);
++    }
++
++    ~DynamicWorkspaceIcon () {
++        if (dot_setting_id != 0) {
++            unowned var tb = TrayBridge.get_default ();
++            if (SignalHandler.is_connected (tb, dot_setting_id)) {
++                SignalHandler.disconnect (tb, dot_setting_id);
++            }
++            dot_setting_id = 0;
++        }
++    }
++
++    private void update_active_dot () {
++        if (running_revealer == null) {
++            return;
++        }
++        bool show_dot = TrayBridge.get_default ().dock_workspace_active_dot && (state == State.ACTIVE) && !moving;
++        running_revealer.reveal_child = show_dot;
++        running_revealer.sensitive = true;
+     }
+ 
+     private void on_click_pressed (int n_press, double x, double y) {
+-        if (gesture_click.get_current_button () == Gdk.BUTTON_SECONDARY &&
+-            TrayBridge.get_default ().dock_workspace_right_click_delete) {
++        if (gesture_click.get_current_button () == Gdk.BUTTON_MIDDLE &&
++            TrayBridge.get_default ().dock_workspace_middle_click_delete) {
+             gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
+         }
+     }
+@@ -65,8 +159,8 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
+                 gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
+                 switch_to_new_workspace.begin ();
+                 break;
+-            case Gdk.BUTTON_SECONDARY:
+-                if (TrayBridge.get_default ().dock_workspace_right_click_delete) {
++            case Gdk.BUTTON_MIDDLE:
++                if (TrayBridge.get_default ().dock_workspace_middle_click_delete) {
+                     gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
+                     int last_populated = (int) WorkspaceSystem.get_default ().workspaces.get_n_items () - 1;
+                     if (last_populated >= 0) {
+diff --git a/src/WorkspaceSystem/IconGroup.vala b/src/WorkspaceSystem/IconGroup.vala
+index 57b7fc0..b584776 100644
+--- a/src/WorkspaceSystem/IconGroup.vala
++++ b/src/WorkspaceSystem/IconGroup.vala
+@@ -10,6 +10,10 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
+ 
+     public int workspace_index { get { return workspace.index; } }
+ 
++    private Gtk.Revealer running_revealer;
++    private WorkspaceGridPopover? grid_popover = null;
++    private ulong dot_setting_id = 0;
++
+     public WorkspaceIconGroup (Workspace workspace) {
+         var additional_icons = new GLib.ListStore (typeof (GLib.Icon));
+ 
+@@ -32,20 +36,153 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
+     }
+ 
+     construct {
++        var running_indicator = new Gtk.Image.from_icon_name ("pager-checked-symbolic");
++        running_indicator.add_css_class ("running-indicator");
++
++        var running_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0) {
++            halign = Gtk.Align.CENTER
++        };
++        running_box.append (running_indicator);
++
++        running_revealer = new Gtk.Revealer () {
++            can_target = false,
++            child = running_box,
++            overflow = Gtk.Overflow.VISIBLE,
++            transition_type = Gtk.RevealerTransitionType.CROSSFADE,
++            valign = Gtk.Align.END
++        };
++        insert_child_after (running_revealer, bin);
++
++        grid_popover = new WorkspaceGridPopover (workspace);
++        grid_popover.set_parent (this);
++        popover_menu = grid_popover;
++
+         workspace.bind_property ("is-active-workspace", this, "state", SYNC_CREATE, (binding, from_value, ref to_value) => {
+             var new_val = from_value.get_boolean () ? State.ACTIVE : State.HIDDEN;
+             to_value.set_enum (new_val);
+             return true;
+         });
+ 
++        notify["state"].connect (update_active_dot);
++        notify["moving"].connect (update_active_dot);
++        dot_setting_id = TrayBridge.get_default ().notify["dock-workspace-active-dot"].connect (update_active_dot);
++        update_active_dot ();
++
+         gesture_click.button = 0;
+         gesture_click.pressed.connect (on_click_pressed);
+         gesture_click.released.connect (on_click_released);
++
++        var window_drop_target = new Gtk.DropTarget (typeof (Dock.Window), Gdk.DragAction.MOVE) {
++            preload = true
++        };
++        window_drop_target.enter.connect ((x, y) => {
++            add_css_class ("workspace-drop-target");
++            return Gdk.DragAction.MOVE;
++        });
++        window_drop_target.motion.connect ((x, y) => {
++            add_css_class ("workspace-drop-target");
++            return Gdk.DragAction.MOVE;
++        });
++        window_drop_target.leave.connect (() => {
++            remove_css_class ("workspace-drop-target");
++        });
++        window_drop_target.drop.connect ((val, x, y) => {
++            remove_css_class ("workspace-drop-target");
++            var obj = val.get_object ();
++            if (obj is Dock.Window) {
++                var win = (Dock.Window) obj;
++                int target_ws = resolve_target_workspace_index ();
++                if (win.workspace_index != target_ws) {
++                    WindowSystem.get_default ().move_window_to_workspace.begin (win.uid, target_ws);
++                }
++                return true;
++            }
++            return false;
++        });
++        add_controller (window_drop_target);
++    }
++
++    ~WorkspaceIconGroup () {
++        teardown_workspace_item ();
++    }
++
++    public override void cleanup () {
++        teardown_workspace_item ();
++        base.cleanup ();
++    }
++
++    private void teardown_workspace_item () {
++        if (dot_setting_id != 0) {
++            unowned var tb = TrayBridge.get_default ();
++            if (SignalHandler.is_connected (tb, dot_setting_id)) {
++                SignalHandler.disconnect (tb, dot_setting_id);
++            }
++            dot_setting_id = 0;
++        }
++        if (grid_popover != null) {
++            var gp = grid_popover;
++            grid_popover = null;
++            popover_menu = null;
++            gp.cleanup ();
++            if (gp.parent != null) {
++                gp.unparent ();
++            }
++            gp.dispose ();
++        }
++    }
++
++    private void update_active_dot () {
++        if (running_revealer == null) {
++            return;
++        }
++        bool show_dot = TrayBridge.get_default ().dock_workspace_active_dot && (state == State.ACTIVE) && !moving;
++        running_revealer.reveal_child = show_dot;
++        running_revealer.sensitive = true;
++    }
++
++    private int resolve_target_workspace_index () {
++        uint pos;
++        if (WorkspaceSystem.get_default ().workspaces.find (workspace, out pos)) {
++            return (int) pos;
++        }
++        return workspace.index;
++    }
++
++    protected override Gdk.DragAction on_foreign_drop_enter (Object obj, double x, double y) {
++        if (obj is Launcher) {
++            add_css_class ("workspace-drop-target");
++            return Gdk.DragAction.MOVE;
++        }
++        return 0;
++    }
++
++    protected override Gdk.DragAction on_foreign_drop_motion (Object obj, double x, double y) {
++        if (obj is Launcher) {
++            add_css_class ("workspace-drop-target");
++            return Gdk.DragAction.MOVE;
++        }
++        return 0;
++    }
++
++    protected override void on_foreign_drop_leave () {
++        remove_css_class ("workspace-drop-target");
++    }
++
++    protected override bool on_foreign_drop (Object obj) {
++        remove_css_class ("workspace-drop-target");
++        if (obj is Launcher) {
++            int target_ws = resolve_target_workspace_index ();
++            WorkspaceSystem.get_default ().move_launcher_to_workspace.begin ((Launcher) obj, target_ws);
++            return true;
++        }
++        return false;
+     }
+ 
+     private void on_click_pressed (int n_press, double x, double y) {
+-        if (gesture_click.get_current_button () == Gdk.BUTTON_SECONDARY &&
+-            TrayBridge.get_default ().dock_workspace_right_click_delete) {
++        uint btn = gesture_click.get_current_button ();
++        if (btn == Gdk.BUTTON_MIDDLE && TrayBridge.get_default ().dock_workspace_middle_click_delete) {
++            gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
++        } else if (btn == Gdk.BUTTON_SECONDARY) {
+             gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
+         }
+     }
+@@ -63,14 +200,31 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
+         switch (gesture_click.get_current_button ()) {
+             case Gdk.BUTTON_PRIMARY:
+                 gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
++                if (grid_popover != null && grid_popover.visible) {
++                    grid_popover.popdown ();
++                }
+                 workspace.activate ();
+                 break;
+-            case Gdk.BUTTON_SECONDARY:
+-                if (TrayBridge.get_default ().dock_workspace_right_click_delete) {
++            case Gdk.BUTTON_MIDDLE:
++                if (TrayBridge.get_default ().dock_workspace_middle_click_delete) {
+                     gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
++                    if (grid_popover != null && grid_popover.visible) {
++                        grid_popover.popdown ();
++                    }
+                     WorkspaceSystem.get_default ().delete_workspace.begin ((int) pos);
+                 }
+                 break;
++            case Gdk.BUTTON_SECONDARY:
++                gesture_click.set_state (Gtk.EventSequenceState.CLAIMED);
++                popover_tooltip.popdown ();
++                if (grid_popover != null) {
++                    if (grid_popover.visible) {
++                        grid_popover.popdown ();
++                    } else {
++                        grid_popover.open_grid ();
++                    }
++                }
++                break;
+         }
+     }
+ 
+diff --git a/src/WorkspaceSystem/WorkspaceGridPopover.vala b/src/WorkspaceSystem/WorkspaceGridPopover.vala
+new file mode 100644
+index 0000000..5d49890
+--- /dev/null
++++ b/src/WorkspaceSystem/WorkspaceGridPopover.vala
+@@ -0,0 +1,425 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0
++ *
++ * macOS Dock Folder-Grid Popover in elementary OS 8 GTK4 style for virtual workspaces.
++ * Right-clicking a virtual desktop icon expands its windows in a crisp icon grid where
++ * tiles can be clicked to focus, middle-clicked to close, or dragged onto another
++ * virtual desktop (or out of the Dock onto the active workspace).
++ */
++
++public class Dock.WorkspaceGridPopover : Gtk.Popover {
++    public Workspace workspace { get; construct; }
++
++    private Gtk.Label title_label;
++    private Gtk.Label count_label;
++    private Gtk.Label hint_label;
++    private Gtk.Label empty_label;
++    private Gtk.FlowBox flow_box;
++    private Gtk.ScrolledWindow scrolled;
++
++    private bool dragging_out = false;
++    private bool drag_left_popover = false;
++    private bool pointer_over_popover = false;
++    private bool pending_rebuild = false;
++
++    private ulong items_changed_id = 0;
++    private ulong ws_index_id = 0;
++
++    public WorkspaceGridPopover (Workspace workspace) {
++        Object (workspace: workspace);
++    }
++
++    construct {
++        position = Gtk.PositionType.TOP;
++        autohide = true;
++        has_arrow = true;
++        set_offset (0, -1);
++        add_css_class ("workspace-grid-popover");
++
++        bool zh = is_zh_locale ();
++
++        var root_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
++        root_box.add_css_class ("workspace-grid-box");
++
++        var header_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
++        header_box.add_css_class ("workspace-grid-header");
++
++        title_label = new Gtk.Label ("") {
++            halign = Gtk.Align.START,
++            hexpand = true,
++            xalign = 0.0f
++        };
++        title_label.add_css_class ("heading");
++
++        count_label = new Gtk.Label ("") {
++            halign = Gtk.Align.END,
++            xalign = 1.0f
++        };
++        count_label.add_css_class ("dim-label");
++        count_label.add_css_class ("workspace-grid-count");
++
++        header_box.append (title_label);
++        header_box.append (count_label);
++
++        flow_box = new Gtk.FlowBox () {
++            min_children_per_line = 2,
++            max_children_per_line = 4,
++            column_spacing = 8,
++            row_spacing = 8,
++            homogeneous = true,
++            selection_mode = Gtk.SelectionMode.NONE,
++            activate_on_single_click = false
++        };
++        flow_box.add_css_class ("workspace-grid-flowbox");
++
++        scrolled = new Gtk.ScrolledWindow () {
++            hscrollbar_policy = Gtk.PolicyType.NEVER,
++            vscrollbar_policy = Gtk.PolicyType.AUTOMATIC,
++            propagate_natural_width = true,
++            propagate_natural_height = true,
++            max_content_height = 360,
++            child = flow_box
++        };
++
++        empty_label = new Gtk.Label (zh ? "此工作区暂无窗口" : "No windows on this workspace") {
++            halign = Gtk.Align.CENTER,
++            valign = Gtk.Align.CENTER
++        };
++        empty_label.add_css_class ("dim-label");
++        empty_label.add_css_class ("workspace-grid-empty");
++
++        hint_label = new Gtk.Label (zh ? "拖动图标到右侧工作区移动窗口" : "Drag icons onto workspaces to move") {
++            halign = Gtk.Align.CENTER
++        };
++        hint_label.add_css_class ("dim-label");
++        hint_label.add_css_class ("workspace-grid-hint");
++
++        root_box.append (header_box);
++        root_box.append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
++        root_box.append (scrolled);
++        root_box.append (empty_label);
++        root_box.append (hint_label);
++
++        var drop_motion = new Gtk.DropControllerMotion ();
++        drop_motion.enter.connect (() => {
++            pointer_over_popover = true;
++        });
++        drop_motion.leave.connect (() => {
++            pointer_over_popover = false;
++            if (dragging_out) {
++                drag_left_popover = true;
++            }
++        });
++        root_box.add_controller (drop_motion);
++
++        child = root_box;
++
++        items_changed_id = workspace.windows.items_changed.connect (() => {
++            if (dragging_out) {
++                pending_rebuild = true;
++                return;
++            }
++            if (visible) {
++                rebuild ();
++            }
++        });
++
++        ws_index_id = workspace.notify["index"].connect (update_header);
++        update_header ();
++    }
++
++    ~WorkspaceGridPopover () {
++        cleanup ();
++    }
++
++    public void cleanup () {
++        if (items_changed_id != 0) {
++            if (SignalHandler.is_connected (workspace.windows, items_changed_id)) {
++                SignalHandler.disconnect (workspace.windows, items_changed_id);
++            }
++            items_changed_id = 0;
++        }
++        if (ws_index_id != 0) {
++            if (SignalHandler.is_connected (workspace, ws_index_id)) {
++                SignalHandler.disconnect (workspace, ws_index_id);
++            }
++            ws_index_id = 0;
++        }
++    }
++
++    public void open_grid () {
++        rebuild ();
++        popup ();
++    }
++
++    private static bool is_zh_locale () {
++        foreach (var lang in Intl.get_language_names ()) {
++            if (lang.has_prefix ("zh")) {
++                return true;
++            }
++            if (lang.has_prefix ("en") || lang == "C") {
++                break;
++            }
++        }
++        return false;
++    }
++
++    private void update_header () {
++        bool zh = is_zh_locale ();
++        int ws_num = workspace.index + 1;
++        uint n = workspace.windows.get_n_items ();
++
++        title_label.label = zh ? "工作区 %d".printf (ws_num) : "Workspace %d".printf (ws_num);
++        if (zh) {
++            count_label.label = "%u 个窗口".printf (n);
++        } else {
++            count_label.label = (n == 1) ? "1 window" : "%u windows".printf (n);
++        }
++    }
++
++    private void rebuild () {
++        update_header ();
++
++        Gtk.Widget? child_widget;
++        while ((child_widget = flow_box.get_first_child ()) != null) {
++            flow_box.remove (child_widget);
++        }
++
++        uint n = workspace.windows.get_n_items ();
++        if (n == 0) {
++            scrolled.visible = false;
++            hint_label.visible = false;
++            empty_label.visible = true;
++            return;
++        }
++
++        empty_label.visible = false;
++        scrolled.visible = true;
++        hint_label.visible = true;
++
++        var app_counts = new HashTable<string, int> (str_hash, str_equal);
++        for (uint i = 0; i < n; i++) {
++            var win = (Dock.Window) workspace.windows.get_item (i);
++            if (win.app_id != "") {
++                app_counts[win.app_id] = app_counts[win.app_id] + 1;
++            }
++        }
++
++        for (uint i = 0; i < n; i++) {
++            var win = (Dock.Window) workspace.windows.get_item (i);
++            bool prefer_title = (win.app_id != "") && (app_counts[win.app_id] > 1);
++            flow_box.append (create_window_tile (win, prefer_title));
++        }
++    }
++
++    private Gtk.FlowBoxChild create_window_tile (Dock.Window win, bool prefer_title) {
++        bool zh = is_zh_locale ();
++
++        string clean_title = win.title.strip ();
++        string clean_app = win.app_name.strip ();
++        string caption = "";
++        if (prefer_title && clean_title != "") {
++            caption = clean_title;
++        } else if (clean_app != "") {
++            caption = clean_app;
++        } else if (clean_title != "") {
++            caption = clean_title;
++        } else {
++            caption = zh ? "窗口" : "Window";
++        }
++
++        string tip = clean_title;
++        if (tip == "") {
++            tip = clean_app;
++        } else if (clean_app != "" && tip != clean_app && !tip.contains (clean_app)) {
++            tip = "%s — %s".printf (clean_app, tip);
++        }
++
++        var tile_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6) {
++            halign = Gtk.Align.FILL,
++            valign = Gtk.Align.START,
++            tooltip_text = tip
++        };
++        tile_box.add_css_class ("workspace-window-tile");
++        if (win.has_focus) {
++            tile_box.add_css_class ("focused");
++        }
++        if (win.is_hidden) {
++            tile_box.add_css_class ("hidden-window");
++        }
++
++        var icon_img = new Gtk.Image.from_gicon (win.icon) {
++            pixel_size = 48,
++            halign = Gtk.Align.CENTER,
++            valign = Gtk.Align.CENTER
++        };
++        icon_img.add_css_class ("workspace-window-icon");
++
++        var label = new Gtk.Label (caption) {
++            halign = Gtk.Align.CENTER,
++            justify = Gtk.Justification.CENTER,
++            wrap = true,
++            wrap_mode = Pango.WrapMode.WORD_CHAR,
++            lines = 2,
++            ellipsize = Pango.EllipsizeMode.END,
++            max_width_chars = 11
++        };
++        label.add_css_class ("workspace-window-label");
++
++        tile_box.append (icon_img);
++        tile_box.append (label);
++
++        var click = new Gtk.GestureClick () {
++            button = 0
++        };
++        click.pressed.connect ((n_press, x, y) => {
++            if (click.get_current_button () == Gdk.BUTTON_MIDDLE) {
++                click.set_state (Gtk.EventSequenceState.CLAIMED);
++            }
++        });
++        click.released.connect ((n_press, x, y) => {
++            if (dragging_out || !tile_box.contains (x, y)) {
++                return;
++            }
++            switch (click.get_current_button ()) {
++                case Gdk.BUTTON_PRIMARY:
++                    click.set_state (Gtk.EventSequenceState.CLAIMED);
++                    popdown ();
++                    WindowSystem.get_default ().focus_window.begin (win.uid);
++                    break;
++                case Gdk.BUTTON_MIDDLE:
++                    click.set_state (Gtk.EventSequenceState.CLAIMED);
++                    WindowSystem.get_default ().close_window.begin (win.uid);
++                    break;
++            }
++        });
++        tile_box.add_controller (click);
++
++        var tile_drag = new Gtk.DragSource () {
++            actions = Gdk.DragAction.MOVE
++        };
++        tile_drag.prepare.connect ((x, y) => {
++            var val = Value (typeof (Dock.Window));
++            val.set_object (win);
++            return new Gdk.ContentProvider.for_value (val);
++        });
++        tile_drag.drag_begin.connect ((source, drag) => {
++            Gdk.Paintable? paintable = null;
++            var display = Gdk.Display.get_default ();
++            if (display != null) {
++                var theme = Gtk.IconTheme.get_for_display (display);
++                paintable = theme.lookup_by_gicon (
++                    win.icon,
++                    48,
++                    get_scale_factor (),
++                    get_direction (),
++                    Gtk.IconLookupFlags.NONE
++                );
++            }
++            if (paintable == null) {
++                paintable = new Gtk.WidgetPaintable (icon_img).get_current_image ();
++            }
++            source.set_icon (paintable, 24, 24);
++
++            dragging_out = true;
++            drag_left_popover = false;
++            pointer_over_popover = true;
++            autohide = false;
++            add_css_class ("dragging-out");
++        });
++        tile_drag.drag_cancel.connect ((drag, reason) => {
++            bool left = drag_left_popover || !pointer_over_popover;
++            finish_drag_ui (true);
++
++            if (reason == Gdk.DragCancelReason.NO_TARGET && left) {
++                pull_window_to_active_workspace.begin (win);
++            }
++            return true;
++        });
++        tile_drag.drag_end.connect ((drag, delete_data) => {
++            finish_drag_ui (true);
++        });
++        tile_box.add_controller (tile_drag);
++
++        return new Gtk.FlowBoxChild () {
++            child = tile_box,
++            can_focus = true,
++            focusable = true
++        };
++    }
++
++    private void finish_drag_ui (bool should_popdown) {
++        if (!dragging_out) {
++            return;
++        }
++        dragging_out = false;
++        remove_css_class ("dragging-out");
++        autohide = true;
++
++        bool need_rebuild = pending_rebuild;
++        pending_rebuild = false;
++
++        if (should_popdown) {
++            Idle.add_once (() => {
++                if (visible) {
++                    popdown ();
++                }
++            });
++        } else if (need_rebuild && visible) {
++            Idle.add_once (() => {
++                if (visible && !dragging_out) {
++                    rebuild ();
++                }
++            });
++        }
++    }
++
++    private void compute_emerge_origin (out int origin_x, out int origin_y) {
++        origin_x = 960;
++        origin_y = 900;
++
++        var display = Gdk.Display.get_default ();
++        var root_widget = get_root () as Gtk.Widget;
++        var root_window = get_root () as Gtk.Window;
++        if (display == null || root_window == null) {
++            return;
++        }
++
++        var surface = root_window.get_surface ();
++        var monitor = (surface != null) ? display.get_monitor_at_surface (surface) : null;
++        if (monitor == null) {
++            var monitors = display.get_monitors ();
++            if (monitors.get_n_items () > 0) {
++                monitor = (Gdk.Monitor) monitors.get_item (0);
++            }
++        }
++        if (monitor == null) {
++            return;
++        }
++
++        var geom = monitor.get_geometry ();
++        int dock_w = root_window.get_width ();
++        int dock_left = geom.x + (geom.width - dock_w) / 2;
++        origin_x = geom.x + geom.width / 2;
++        origin_y = geom.y + int.max (0, geom.height - 140);
++
++        var anchor = get_parent ();
++        if (anchor != null && root_widget != null) {
++            Graphene.Rect bounds;
++            if (anchor.compute_bounds (root_widget, out bounds)) {
++                origin_x = dock_left + (int) (bounds.get_x () + bounds.get_width () * 0.5f);
++            }
++        }
++    }
++
++    private async void pull_window_to_active_workspace (Dock.Window win) {
++        int origin_x, origin_y;
++        compute_emerge_origin (out origin_x, out origin_y);
++        unowned var ws_sys = WindowSystem.get_default ();
++        int active_ws = ws_sys.active_workspace;
++        if (win.workspace_index != active_ws) {
++            yield ws_sys.move_window_to_workspace (win.uid, active_ws);
++        }
++        yield ws_sys.emerge_window_from_point (win.uid, origin_x, origin_y);
++    }
++}
+diff --git a/src/WorkspaceSystem/WorkspaceSystem.vala b/src/WorkspaceSystem/WorkspaceSystem.vala
+index 3207667..71f3299 100644
+--- a/src/WorkspaceSystem/WorkspaceSystem.vala
++++ b/src/WorkspaceSystem/WorkspaceSystem.vala
+@@ -245,4 +245,85 @@ public class Dock.WorkspaceSystem : Object {
+ 
+         WindowSystem.get_default ().desktop_integration.reorder_workspace.begin (workspace.index, new_index);
+     }
++
++    public async void move_launcher_to_workspace (Launcher launcher, int target_ws_index) {
++        unowned var ws_sys = WindowSystem.get_default ();
++        var di = ws_sys.desktop_integration;
++        if (di == null) {
++            return;
++        }
++
++        yield ws_sys.end_dock_icon_drag ();
++
++        int n_ws = 0;
++        try {
++            n_ws = yield di.get_n_workspaces ();
++        } catch (Error e) {
++            warning ("WorkspaceSystem.move_launcher_to_workspace: %s", e.message);
++            return;
++        }
++
++        int ws_idx = (target_ws_index < 0) ? int.max (0, n_ws - 1) : target_ws_index;
++        if (ws_idx < 0 || ws_idx >= n_ws) {
++            return;
++        }
++
++        unowned var app = launcher.app;
++        if (app.windows.length > 0) {
++            int active_ws = ws_sys.active_workspace;
++            var uids_to_move = new GLib.GenericArray<uint64?> ();
++
++            for (uint i = 0; i < app.windows.length; i++) {
++                var win = app.windows[i];
++                if (win.workspace_index == active_ws) {
++                    uids_to_move.add (win.uid);
++                }
++            }
++
++            if (uids_to_move.length == 0) {
++                uids_to_move.add (app.windows[0].uid);
++            }
++
++            for (uint i = 0; i < uids_to_move.length; i++) {
++                uint64 uid = uids_to_move[i];
++                var win = ws_sys.find_window (uid);
++                if (win != null && win.workspace_index == ws_idx) {
++                    continue;
++                }
++                try {
++                    yield di.move_window_to_workspace (uid, ws_idx);
++                } catch (Error e) {
++                    debug ("WorkspaceSystem.move_launcher_to_workspace: failed to move %" + uint64.FORMAT + ": %s", uid, e.message);
++                }
++            }
++        } else {
++            try {
++                yield di.activate_workspace (ws_idx);
++            } catch (Error e) {
++                warning ("WorkspaceSystem.move_launcher_to_workspace: failed to activate workspace %d: %s", ws_idx, e.message);
++            }
++
++            var display = Gdk.Display.get_default ();
++            if (display != null) {
++                var context = display.get_app_launch_context ();
++                context.set_timestamp (Gdk.CURRENT_TIME);
++                app.launch (context);
++            }
++        }
++    }
++
++    public async void move_window_to_dynamic_workspace (uint64 uid) {
++        var di = WindowSystem.get_default ().desktop_integration;
++        if (di == null) {
++            return;
++        }
++
++        try {
++            int n_ws = yield di.get_n_workspaces ();
++            int target_ws = int.max (0, n_ws - 1);
++            yield di.move_window_to_workspace (uid, target_ws);
++        } catch (Error e) {
++            warning ("WorkspaceSystem.move_window_to_dynamic_workspace: %s", e.message);
++        }
++    }
+ }
+diff --git a/src/meson.build b/src/meson.build
+index 6da1070..7d2873e 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -30,6 +30,7 @@ sources = [
+     'WorkspaceSystem' / 'DynamicWorkspaceItem.vala',
+     'WorkspaceSystem' / 'IconGroup.vala',
+     'WorkspaceSystem' / 'Workspace.vala',
++    'WorkspaceSystem' / 'WorkspaceGridPopover.vala',
+     'WorkspaceSystem' / 'WorkspaceItem.vala',
+     'WorkspaceSystem' / 'WorkspaceSystem.vala'
+ ]

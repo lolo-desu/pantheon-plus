@@ -169,6 +169,7 @@ def update_kv_file(
     *,
     header_comment: str = "",
     case_insensitive_keys: bool = False,
+    remove_keys: set[str] | None = None,
 ) -> None:
     """Safely update keys in a flat key=value file while preserving comments & unknown keys."""
     existing_lines: list[str] = []
@@ -179,8 +180,10 @@ def update_kv_file(
 
     if case_insensitive_keys:
         pending = {k.lower(): (k, v) for k, v in updates.items()}
+        to_remove = {k.lower() for k in (remove_keys or set())}
     else:
         pending = {k: (k, v) for k, v in updates.items()}
+        to_remove = set(remove_keys or set())
 
     out_lines: list[str] = []
     written: set[str] = set()
@@ -194,6 +197,8 @@ def update_kv_file(
                 canonical_key, new_val = pending[lookup]
                 out_lines.append(f"{canonical_key}={new_val}")
                 written.add(lookup)
+                continue
+            if lookup in to_remove:
                 continue
         out_lines.append(line)
 
@@ -1475,6 +1480,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._dock_wake_sw: Gtk.Switch | None = None
         self._dock_dot_sw: Gtk.Switch | None = None
         self._dock_hover_zoom_sw: Gtk.Switch | None = None
+        self._dock_pull_to_window_sw: Gtk.Switch | None = None
+        self._dock_ws_active_dot_sw: Gtk.Switch | None = None
         self._dock_ws_delete_sw: Gtk.Switch | None = None
         self._tray_click_sw: Gtk.Switch | None = None
         self._wp_popover_anim_sw: Gtk.Switch | None = None
@@ -2127,12 +2134,32 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             )[0]
         )
 
+        self._dock_pull_to_window_sw = Gtk.Switch()
+        self._dock_pull_to_window_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(
+            make_setting_row(
+                "Dock 图标上拉变窗口",
+                "将 Dock 图标向上拖出一定高度时流畅展开为窗口，并防止拖出误取消固定",
+                self._dock_pull_to_window_sw,
+            )[0]
+        )
+
+        self._dock_ws_active_dot_sw = Gtk.Switch()
+        self._dock_ws_active_dot_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(
+            make_setting_row(
+                "工作区激活底部小圆点",
+                "用与应用一致的底部小圆点标识当前活动工作区，替代原有卡片阴影区分",
+                self._dock_ws_active_dot_sw,
+            )[0]
+        )
+
         self._dock_ws_delete_sw = Gtk.Switch()
         self._dock_ws_delete_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
         card_dock.append(
             make_setting_row(
-                "Dock 虚拟桌面右键删除",
-                "右键点击 Dock 上的虚拟桌面缩略图时，自动将该桌面窗口移至相邻桌面并移除当前桌面",
+                "中键关闭虚拟桌面",
+                "中键点击 Dock 右侧虚拟桌面即可关闭并迁移窗口，右键展开 macOS 风格窗口网格",
                 self._dock_ws_delete_sw,
             )[0]
         )
@@ -2611,8 +2638,15 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._dock_dot_sw.set_active(parse_bool(pp.get("dock_tray_dot"), True))
             if self._dock_hover_zoom_sw:
                 self._dock_hover_zoom_sw.set_active(parse_bool(pp.get("dock_hover_zoom"), True))
+            if self._dock_pull_to_window_sw:
+                self._dock_pull_to_window_sw.set_active(parse_bool(pp.get("dock_pull_to_window"), True))
+            if self._dock_ws_active_dot_sw:
+                self._dock_ws_active_dot_sw.set_active(parse_bool(pp.get("dock_workspace_active_dot"), True))
             if self._dock_ws_delete_sw:
-                self._dock_ws_delete_sw.set_active(parse_bool(pp.get("dock_workspace_right_click_delete"), True))
+                ws_del_raw = pp.get("dock_workspace_middle_click_delete")
+                if ws_del_raw is None:
+                    ws_del_raw = pp.get("dock_workspace_right_click_delete")
+                self._dock_ws_delete_sw.set_active(parse_bool(ws_del_raw, True))
             if self._tray_click_sw:
                 self._tray_click_sw.set_active(parse_bool(pp.get("tray_left_click_activate"), True))
             if self._wp_popover_anim_sw:
@@ -3057,6 +3091,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             self._dock_wake_sw
             and self._dock_dot_sw
             and self._dock_hover_zoom_sw
+            and self._dock_pull_to_window_sw
+            and self._dock_ws_active_dot_sw
             and self._dock_ws_delete_sw
             and self._tray_click_sw
             and self._wp_popover_anim_sw
@@ -3070,13 +3106,16 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 "dock_tray_wake": "true" if self._dock_wake_sw.get_active() else "false",
                 "dock_tray_dot": "true" if self._dock_dot_sw.get_active() else "false",
                 "dock_hover_zoom": "true" if self._dock_hover_zoom_sw.get_active() else "false",
-                "dock_workspace_right_click_delete": "true" if self._dock_ws_delete_sw.get_active() else "false",
+                "dock_pull_to_window": "true" if self._dock_pull_to_window_sw.get_active() else "false",
+                "dock_workspace_active_dot": "true" if self._dock_ws_active_dot_sw.get_active() else "false",
+                "dock_workspace_middle_click_delete": "true" if self._dock_ws_delete_sw.get_active() else "false",
                 "tray_left_click_activate": "true" if self._tray_click_sw.get_active() else "false",
                 "wingpanel_popover_animation": "true" if self._wp_popover_anim_sw.get_active() else "false",
                 "wingpanel_touch_black": "true" if self._wp_touch_black_sw.get_active() else "false",
                 "wingpanel_overlap_autohide": "true" if self._wp_overlap_autohide_sw.get_active() else "false",
             },
             header_comment="# Pantheon Plus Dock & Panel settings",
+            remove_keys={"dock_workspace_right_click_delete"},
         )
         self._show_toast("顶栏 / Dock 配置已保存")
 

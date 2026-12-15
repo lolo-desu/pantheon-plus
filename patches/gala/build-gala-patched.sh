@@ -25,6 +25,9 @@ set -euo pipefail
 #   8. Fast popup map/destroy animations for pantheon-launcher (io.elementary.pantheon.launcher)
 #      and pantheon-clip (io.elementary.pantheon.clip): zero-displacement pure opacity fade —
 #      60ms EASE_OUT_QUAD open (opacity 0->255) and 45ms EASE_OUT_QUAD close (opacity 255->0)
+#   9. Dock icon pull-to-window morphing & workspace popover helpers on DesktopIntegration
+#      (BeginDockIconDrag / EndDockIconDrag / DockIconDragPulled / EmergeWindowFromPoint /
+#      CloseWindow) plus 250ms EASE_OUT_EXPO point-emerge animation in WindowManagerGala
 #
 # Installs a user-level systemd drop-in for io.elementary.gala@wayland.service so it survives
 # package upgrades and does NOT touch system /usr/lib*/libgala.so.0 or interrupt live Wayland.
@@ -41,6 +44,7 @@ PATCH_ICON_THEME="${SCRIPT_DIR}/gala-icon-respect-user-theme.patch"
 PATCH_DOCK_MULTITASKING_BARRIER="${SCRIPT_DIR}/gala-multitaskingview-dock-activate-and-barrier-fix.patch"
 PATCH_WINGPANEL_OVERLAP_MODAL="${SCRIPT_DIR}/gala-wingpanel-overlap-autohide-and-modal-barrier.patch"
 PATCH_FAST_LAUNCHER_ANIM="${SCRIPT_DIR}/gala-fast-launcher-animation.patch"
+PATCH_DOCK_PULL_EMERGE="${SCRIPT_DIR}/gala-dock-pull-to-window-emerge.patch"
 DROPIN_SRC="${SCRIPT_DIR}/fix-overview-switch.conf"
 
 TAG="${UPSTREAM_TAG:-${GALA_TAG:-}}"
@@ -109,6 +113,7 @@ git -C "$WORKDIR/src" apply "$PATCH_ICON_THEME"
 git -C "$WORKDIR/src" apply "$PATCH_DOCK_MULTITASKING_BARRIER"
 git -C "$WORKDIR/src" apply "$PATCH_WINGPANEL_OVERLAP_MODAL"
 git -C "$WORKDIR/src" apply "$PATCH_FAST_LAUNCHER_ANIM"
+git -C "$WORKDIR/src" apply "$PATCH_DOCK_PULL_EMERGE"
 
 # Configure with --prefix=/usr and distro libdir so PLUGINDIR and LOCALEDIR match system Gala,
 # then stage via --destdir so Meson strips build-tree RPATH and sets install_rpath.
