@@ -12,6 +12,9 @@ set -euo pipefail
 #   - Seamless popover arrow fusion (removes top inset highlight seam & corner collision)
 #     and smooth continuous hover-switch/open/close popover animations
 #     (hot-toggleable via ~/.config/pantheon-plus/settings.conf: wingpanel_popover_animation=true)
+#   - Monitor hotplug / virtual-display switch width resilience (prevents null Gdk.Monitor
+#     resetting PanelWindow width_request to 0 and collapsing/centering the top bar, and
+#     re-syncs width on enter-monitor / monitor geometry & scale changes)
 #
 # Installed to /usr/local/bin/io.elementary.wingpanel (ahead of /usr/bin in Gala's PATH), so it
 # survives package upgrades without touching system /usr/bin/io.elementary.wingpanel.
@@ -24,6 +27,7 @@ source "${REPO_ROOT}/lib/distro.sh"
 PATCH_ICON_THEME="${SCRIPT_DIR}/wingpanel-respect-icon-theme.patch"
 PATCH_POPOVER_FOCUS="${SCRIPT_DIR}/wingpanel-wayland-popover-focus.patch"
 PATCH_POPOVER_ANIMATION="${SCRIPT_DIR}/wingpanel-popover-animation-and-arrow.patch"
+PATCH_MONITOR_WIDTH="${SCRIPT_DIR}/wingpanel-monitor-hotplug-width-fix.patch"
 
 TAG="${UPSTREAM_TAG:-${WINGPANEL_TAG:-}}"
 while [[ $# -gt 0 ]]; do
@@ -78,6 +82,7 @@ echo "==> Applying pantheon-plus Wingpanel patches..."
 git -C "$WORKDIR/src" apply "$PATCH_ICON_THEME"
 git -C "$WORKDIR/src" apply "$PATCH_POPOVER_FOCUS"
 git -C "$WORKDIR/src" apply "$PATCH_POPOVER_ANIMATION"
+git -C "$WORKDIR/src" apply "$PATCH_MONITOR_WIDTH"
 
 meson setup "$WORKDIR/build" "$WORKDIR/src" \
     --prefix=/usr \
@@ -104,4 +109,4 @@ fi
 
 sudo install -Dm755 "$BIN" /usr/local/bin/io.elementary.wingpanel
 echo "Installed /usr/local/bin/io.elementary.wingpanel."
-echo "Restart wingpanel (e.g. 'pkill -x io.elementary.wingpanel' — Gala respawns it automatically) to activate."
+echo "Restart wingpanel (e.g. \"pkill -f '^io\\.elementary\\.wingpanel$'\" — Gala respawns it automatically) to activate."

@@ -1,0 +1,231 @@
+diff --git a/src/PanelWindow.vala b/src/PanelWindow.vala
+index e8b55eb..1b464c6 100644
+--- a/src/PanelWindow.vala
++++ b/src/PanelWindow.vala
+@@ -26,6 +26,15 @@ public class Wingpanel.PanelWindow : Gtk.Window {
+     private Pantheon.Desktop.Shell? desktop_shell;
+     private Pantheon.Desktop.Panel? desktop_panel;
+     private bool panel_was_focused = false;
++    private Gdk.Monitor? tracked_monitor = null;
++    private ulong monitor_geometry_id = 0;
++    private ulong monitor_scale_id = 0;
++    private ulong monitor_scale_factor_id = 0;
++    private ulong monitor_invalidate_id = 0;
++    private GLib.ListModel? monitors_model = null;
++    private ulong monitors_changed_id = 0;
++    private uint dimension_retry_id = 0;
++    private uint dimension_retry_count = 0;
+ 
+     public PanelWindow (Gtk.Application application) {
+         Object (
+@@ -76,15 +85,36 @@ public class Wingpanel.PanelWindow : Gtk.Window {
+         notify["scale-factor"].connect (on_scale_changed);
+     }
+ 
+-    private void on_realize () {
+-        update_panel_dimensions ();
+-        Services.BackgroundManager.initialize (panel_height);
++    public override void dispose () {
++        cancel_dimension_retry ();
++        disconnect_tracked_monitor ();
++        if (monitors_model != null && monitors_changed_id != 0) {
++            monitors_model.disconnect (monitors_changed_id);
++            monitors_changed_id = 0;
++            monitors_model = null;
++        }
++        base.dispose ();
++    }
+ 
++    private void on_realize () {
+         unowned var surface = get_surface ();
+-        if (surface is Gdk.Toplevel) {
+-            surface.notify["state"].connect (on_toplevel_state_changed);
++        if (surface != null) {
++            surface.enter_monitor.connect (on_enter_monitor);
++            surface.leave_monitor.connect (on_leave_monitor);
++            if (surface is Gdk.Toplevel) {
++                surface.notify["state"].connect (on_toplevel_state_changed);
++            }
++        }
++
++        unowned var display = get_display ();
++        if (display != null && monitors_model == null) {
++            monitors_model = display.get_monitors ();
++            monitors_changed_id = monitors_model.items_changed.connect (on_monitors_changed);
+         }
+ 
++        update_panel_dimensions ();
++        Services.BackgroundManager.initialize (panel_height);
++
+         if (Gdk.Display.get_default () is Gdk.Wayland.Display) {
+             init_wl ();
+         } else {
+@@ -92,6 +122,87 @@ public class Wingpanel.PanelWindow : Gtk.Window {
+         }
+     }
+ 
++    private void disconnect_tracked_monitor () {
++        if (tracked_monitor != null) {
++            if (monitor_geometry_id != 0) {
++                tracked_monitor.disconnect (monitor_geometry_id);
++                monitor_geometry_id = 0;
++            }
++            if (monitor_scale_id != 0) {
++                tracked_monitor.disconnect (monitor_scale_id);
++                monitor_scale_id = 0;
++            }
++            if (monitor_scale_factor_id != 0) {
++                tracked_monitor.disconnect (monitor_scale_factor_id);
++                monitor_scale_factor_id = 0;
++            }
++            if (monitor_invalidate_id != 0) {
++                tracked_monitor.disconnect (monitor_invalidate_id);
++                monitor_invalidate_id = 0;
++            }
++            tracked_monitor = null;
++        }
++    }
++
++    private void watch_monitor (Gdk.Monitor new_monitor) {
++        if (tracked_monitor == new_monitor) {
++            return;
++        }
++
++        disconnect_tracked_monitor ();
++        tracked_monitor = new_monitor;
++        monitor_geometry_id = new_monitor.notify["geometry"].connect (() => update_panel_dimensions ());
++        monitor_scale_id = new_monitor.notify["scale"].connect (() => update_panel_dimensions ());
++        monitor_scale_factor_id = new_monitor.notify["scale-factor"].connect (() => update_panel_dimensions ());
++        monitor_invalidate_id = new_monitor.invalidate.connect (() => {
++            disconnect_tracked_monitor ();
++            schedule_dimension_update ();
++        });
++    }
++
++    private void cancel_dimension_retry () {
++        if (dimension_retry_id != 0) {
++            Source.remove (dimension_retry_id);
++            dimension_retry_id = 0;
++        }
++        dimension_retry_count = 0;
++    }
++
++    private void schedule_dimension_update () {
++        if (dimension_retry_id != 0) {
++            return;
++        }
++
++        dimension_retry_count = 0;
++        dimension_retry_id = Timeout.add (100, () => {
++            dimension_retry_count++;
++            if (try_update_panel_dimensions () || dimension_retry_count >= 15) {
++                dimension_retry_id = 0;
++                return Source.REMOVE;
++            }
++            return Source.CONTINUE;
++        });
++    }
++
++    private void on_enter_monitor (Gdk.Monitor new_monitor) {
++        watch_monitor (new_monitor);
++        update_panel_dimensions ();
++        queue_resize ();
++    }
++
++    private void on_leave_monitor (Gdk.Monitor old_monitor) {
++        if (tracked_monitor == old_monitor) {
++            disconnect_tracked_monitor ();
++        }
++        schedule_dimension_update ();
++    }
++
++    private void on_monitors_changed (uint position, uint removed, uint added) {
++        if (!try_update_panel_dimensions ()) {
++            schedule_dimension_update ();
++        }
++    }
++
+     private void on_toplevel_state_changed (Object obj, ParamSpec pspec) {
+         if (!(obj is Gdk.Toplevel)) {
+             return;
+@@ -106,19 +217,73 @@ public class Wingpanel.PanelWindow : Gtk.Window {
+     }
+ 
+     private void update_panel_dimensions () {
++        if (!try_update_panel_dimensions ()) {
++            schedule_dimension_update ();
++        }
++    }
++
++    private bool try_update_panel_dimensions () {
+         panel_height = panel.get_height ();
+ 
+-        // We just use our monitor because Gala makes sure we are always on the primary one
+-        var monitor_dimensions = get_display ().get_monitor_at_surface (get_surface ()).get_geometry ();
++        unowned var display = get_display ();
++        unowned var surface = get_surface ();
++        if (display == null || surface == null) {
++            return false;
++        }
++
++        // Prefer the surface's current monitor because Gala keeps us on the primary one.
++        // During output hotplug / virtual display switching, get_monitor_at_surface() can
++        // transiently return null; never call get_geometry() on null or reset width to 0,
++        // which would collapse and horizontally center the panel.
++        Gdk.Monitor? monitor = display.get_monitor_at_surface (surface);
++        bool exact_surface_monitor = false;
++        if (monitor != null && monitor.is_valid ()) {
++            watch_monitor (monitor);
++            exact_surface_monitor = true;
++        } else if (tracked_monitor != null && tracked_monitor.is_valid ()) {
++            monitor = tracked_monitor;
++        } else {
++            var monitors = display.get_monitors ();
++            uint n_monitors = monitors.get_n_items ();
++            if (n_monitors == 1 || width_request <= 0) {
++                for (uint i = 0; i < n_monitors; i++) {
++                    var candidate = monitors.get_item (i) as Gdk.Monitor;
++                    if (candidate != null && candidate.is_valid () && candidate.get_geometry ().width > 0) {
++                        monitor = candidate;
++                        break;
++                    }
++                }
++            }
++        }
+ 
+-        if (!Services.DisplayConfig.is_logical_layout () && Gdk.Display.get_default () is Gdk.Wayland.Display) {
+-            monitor_dimensions.width /= get_scale_factor ();
+-            monitor_dimensions.height /= get_scale_factor ();
+-            monitor_dimensions.x /= get_scale_factor ();
+-            monitor_dimensions.y /= get_scale_factor ();
++        if (monitor == null || !monitor.is_valid ()) {
++            return false;
++        }
++
++        var monitor_dimensions = monitor.get_geometry ();
++        if (monitor_dimensions.width <= 0) {
++            return false;
++        }
++
++        if (!Services.DisplayConfig.is_logical_layout () && display is Gdk.Wayland.Display) {
++            int sf = get_scale_factor ();
++            if (sf > 0) {
++                monitor_dimensions.width /= sf;
++                monitor_dimensions.height /= sf;
++                monitor_dimensions.x /= sf;
++                monitor_dimensions.y /= sf;
++            }
++        }
++
++        if (monitor_dimensions.width <= 0) {
++            return false;
+         }
+ 
+         this.set_size_request (monitor_dimensions.width, -1);
++        if (exact_surface_monitor) {
++            cancel_dimension_retry ();
++        }
++        return exact_surface_monitor;
+     }
+ 
+     public void toggle_indicator (string name) {

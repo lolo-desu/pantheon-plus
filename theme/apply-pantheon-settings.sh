@@ -184,13 +184,18 @@ else
 fi
 set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' "$SNIP_CMD"
 
-# Pantheon 8's active shortcut daemon uses io.elementary.settings-daemon.applications
+# Pantheon 8's active shortcut daemon uses io.elementary.settings-daemon.applications.
+# NOTE: pantheon-settings-daemon 8.5.0 has an upstream OOB bug where it indexes the
+# application-shortcuts array by the flat GrabAccelerators result index; each tuple
+# MUST contain strictly ONE accelerator in its `as` list or settings-daemon segfaults.
 if has_key io.elementary.settings-daemon.applications application-shortcuts; then
     gsettings set io.elementary.settings-daemon.applications application-shortcuts "[
       (1, 'io.elementary.terminal', @a{sv} {}, ['<Super>t']),
       (1, 'io.elementary.terminal', {}, ['<Super>Return']),
       (1, '${HOME}/.local/bin/pantheon-clip-ui', {}, ['<Super>v']),
-      (1, '${SNIP_CMD}', {}, ['<Super><Shift>s', 'Print', '<Shift>Print']),
+      (1, '${SNIP_CMD}', {}, ['<Super><Shift>s']),
+      (1, '${SNIP_CMD}', {}, ['Print']),
+      (1, '${SNIP_CMD}', {}, ['<Shift>Print']),
       (1, 'io.elementary.settings', {}, ['<Super>i']),
       (1, 'io.elementary.monitor', {}, ['<Control><Shift>Escape'])
     ]"
