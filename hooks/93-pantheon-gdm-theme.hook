@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Upgrade
+Operation = Install
+Type = Package
+Target = gnome-shell
+
+[Action]
+Description = Re-applying Pantheon 8 visual theme overlay to GDM gnome-shell-theme.gresource...
+When = PostTransaction
+Exec = /usr/local/bin/apply-pantheon-gdm

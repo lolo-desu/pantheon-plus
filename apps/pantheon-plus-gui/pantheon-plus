@@ -2506,13 +2506,24 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             self._show_toast("未能启动区域截图工具")
 
     def _on_sync_greeter(self, btn: Gtk.Button) -> None:
-        script_candidates = (
-            Path(__file__).resolve().parent.parent.parent / "greeter" / "apply-pantheon-greeter.sh",
-            HOME / "项目" / "pantheon-plus" / "greeter" / "apply-pantheon-greeter.sh",
-        )
+        dm_link = Path("/etc/systemd/system/display-manager.service")
+        is_gdm = dm_link.is_symlink() and "gdm" in str(dm_link.resolve())
+        if is_gdm:
+            script_candidates = (
+                Path("/usr/local/bin/apply-pantheon-gdm"),
+                Path(__file__).resolve().parent.parent.parent / "greeter" / "apply-pantheon-gdm.sh",
+                HOME / "项目" / "pantheon-plus" / "greeter" / "apply-pantheon-gdm.sh",
+            )
+            missing_msg = "未找到 GDM 登录主题同步脚本 (apply-pantheon-gdm)"
+        else:
+            script_candidates = (
+                Path(__file__).resolve().parent.parent.parent / "greeter" / "apply-pantheon-greeter.sh",
+                HOME / "项目" / "pantheon-plus" / "greeter" / "apply-pantheon-greeter.sh",
+            )
+            missing_msg = "未找到登录界面同步脚本 (apply-pantheon-greeter.sh)"
         script = next((p for p in script_candidates if p.is_file()), None)
         if script is None:
-            self._show_toast("未找到登录界面同步脚本 (apply-pantheon-greeter.sh)")
+            self._show_toast(missing_msg)
             return
 
         btn.set_sensitive(False)
