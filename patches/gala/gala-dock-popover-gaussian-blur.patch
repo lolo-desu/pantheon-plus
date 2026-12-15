@@ -1,5 +1,5 @@
 diff --git a/src/Misc/BlurManager.vala b/src/Misc/BlurManager.vala
-index 594b7549..d965d698 100644
+index 594b754..792fa13 100644
 --- a/src/Misc/BlurManager.vala
 +++ b/src/Misc/BlurManager.vala
 @@ -4,17 +4,45 @@
@@ -67,11 +67,11 @@ index 594b7549..d965d698 100644
 +        new GLib.HashTable<Meta.Window, PendingSizeWatch> (direct_hash, direct_equal);
 +
 +    private bool dock_popover_blur_armed = false;
-+    private uint dock_popover_left = 14;
-+    private uint dock_popover_right = 14;
-+    private uint dock_popover_top = 14;
-+    private uint dock_popover_bottom = 8;
-+    private uint dock_popover_clip_radius = 12;
++    private uint dock_popover_left = 21;
++    private uint dock_popover_right = 21;
++    private uint dock_popover_top = 21;
++    private uint dock_popover_bottom = 79;
++    private uint dock_popover_clip_radius = 11;
 +    private uint dock_popover_arm_timeout_id = 0;
 +    private uint dock_popover_reopen_timeout_id = 0;
 +    private unowned Meta.Window? active_dock_popover = null;
@@ -294,7 +294,7 @@ index 594b7549..d965d698 100644
          var buffer_rect = window.get_buffer_rect ();
          var frame_rect = window.get_frame_rect ();
          var x_shadow_size = frame_rect.x - buffer_rect.x;
-@@ -77,31 +295,374 @@ public class Gala.BlurManager : Object {
+@@ -77,31 +295,382 @@ public class Gala.BlurManager : Object {
          var monitor_scale = Utils.get_ui_scaling_factor (window.display, window.get_monitor ());
          var inverse_monitor_scale = 1.0f / monitor_scale;
  
@@ -418,8 +418,16 @@ index 594b7549..d965d698 100644
 +
 +        blur_data.is_dock_popover = true;
 +        blur_data.closing = false;
-+        blur_data.custom_opacity = 1.0;
 +        blur_data.actor.set_pivot_point (0.5f, 1.0f);
++
++        if (was_already_blurred && !was_closing && !animate_open) {
++            // In-place inset/radius update while open or mid-open morph: preserve
++            // any active open transition and custom opacity instead of snapping.
++            update_blur_visibility (blur_data);
++            return;
++        }
++
++        blur_data.custom_opacity = 1.0;
 +
 +        uint target_opacity = compute_target_opacity (blur_data);
 +        var duration = animate_open ? Utils.get_animation_duration (DOCK_POPOVER_OPEN_ANIM_MS) : 0U;
@@ -683,7 +691,7 @@ index 594b7549..d965d698 100644
      }
  
      private void on_size_changed (Meta.Window window) {
-@@ -110,7 +671,11 @@ public class Gala.BlurManager : Object {
+@@ -110,7 +679,11 @@ public class Gala.BlurManager : Object {
              return;
          }
  

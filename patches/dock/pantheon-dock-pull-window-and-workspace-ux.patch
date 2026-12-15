@@ -1,5 +1,5 @@
 diff --git a/data/Application.css b/data/Application.css
-index bfd5c8a..25df93e 100644
+index bfd5c8a..6cfdba8 100644
 --- a/data/Application.css
 +++ b/data/Application.css
 @@ -45,6 +45,19 @@ launcher {
@@ -151,17 +151,24 @@ index bfd5c8a..25df93e 100644
  }
  
  icongroup .add-image {
-@@ -176,3 +223,109 @@ backgrounditem .close-button {
+@@ -176,3 +223,116 @@ backgrounditem .close-button {
  .running-indicator:disabled {
      color: @fg_color;
  }
 +
-+popover.workspace-grid-popover,
++popover.workspace-grid-popover {
++    background: transparent;
++    border: none;
++    box-shadow: none;
++    padding: 0;
++    margin: 0;
++}
++
 +popover.workspace-grid-popover > contents {
 +    background: transparent;
 +    border: none;
 +    box-shadow: none;
-+    padding: 14px 14px 8px 14px;
++    padding: 20px 20px 16px 20px;
 +    margin: 0;
 +}
 +
@@ -1687,10 +1694,10 @@ index 57b7fc0..1482e65 100644
  
 diff --git a/src/WorkspaceSystem/WorkspaceGridPopover.vala b/src/WorkspaceSystem/WorkspaceGridPopover.vala
 new file mode 100644
-index 0000000..15c2ed6
+index 0000000..4b7bebe
 --- /dev/null
 +++ b/src/WorkspaceSystem/WorkspaceGridPopover.vala
-@@ -0,0 +1,991 @@
+@@ -0,0 +1,1175 @@
 +/*
 + * SPDX-License-Identifier: GPL-3.0
 + *
@@ -2029,7 +2036,18 @@ index 0000000..15c2ed6
 +
 +    private static GLib.Settings? dock_settings = null;
 +
++    // Must match popover.workspace-grid-popover > contents padding & .workspace-grid-card border-radius
++    // Used only for the pre-popup initial arm call; dynamic card_bg.compute_bounds() overrides if ever different.
++    private const uint CONTENTS_PAD_LEFT = 20;
++    private const uint CONTENTS_PAD_RIGHT = 20;
++    private const uint CONTENTS_PAD_TOP = 20;
++    private const uint CONTENTS_PAD_BOTTOM = 16;
++    private const uint CARD_BORDER_RADIUS = 12;
++    // Tuck blur 1 logical px inward so fractional scaling (e.g. 1.25x clamp_to_pixel) never bleeds past @borders
++    private const uint BLUR_INWARD_TUCK = 1;
++
 +    private WorkspaceMorphBin morph_bin;
++    private Gtk.Box card_bg;
 +    private Gtk.Box root_box;
 +    private Gtk.Image empty_icon;
 +    private Gtk.FlowBox flow_box;
@@ -2041,6 +2059,18 @@ index 0000000..15c2ed6
 +    private bool pointer_over_popover = false;
 +    private bool pending_rebuild = false;
 +    private bool blur_armed_by_me = false;
++    private bool has_measured_blur_insets = false;
++    private uint measured_blur_left = 0;
++    private uint measured_blur_right = 0;
++    private uint measured_blur_top = 0;
++    private uint measured_blur_bottom = 0;
++    private uint measured_blur_radius = 0;
++    private bool has_sent_blur_insets = false;
++    private uint sent_blur_left = 0;
++    private uint sent_blur_right = 0;
++    private uint sent_blur_top = 0;
++    private uint sent_blur_bottom = 0;
++    private uint sent_blur_radius = 0;
 +    private uint64 focused_uid_at_open = 0;
 +    private int extra_bottom_margin = 62;
 +
@@ -2078,7 +2108,7 @@ index 0000000..15c2ed6
 +        can_focus = true;
 +        add_css_class ("workspace-grid-popover");
 +
-+        var card_bg = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) {
++        card_bg = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) {
 +            can_target = false,
 +            focusable = false
 +        };
@@ -2265,12 +2295,18 @@ index 0000000..15c2ed6
 +        // so the baton-pass morph starts/ends directly over the square with zero clipping,
 +        // while keeping the card resting 12px above the WorkspaceIconGroup top.
 +        extra_bottom_margin = icon_sz + 14;
++        has_measured_blur_insets = false;
 +        set_offset (0, icon_sz + 10);
 +        if (morph_bin != null) {
 +            morph_bin.anchor_size = (float) icon_sz;
 +            morph_bin.morph_travel_y = (float) (icon_sz + 18);
 +            morph_bin.margin_bottom = extra_bottom_margin;
 +        }
++    }
++
++    public override void size_allocate (int width, int height, int baseline) {
++        base.size_allocate (width, height, baseline);
++        sync_blur_insets_from_layout (0, 0);
 +    }
 +
 +    private void connect_surface_input_region () {
@@ -2282,11 +2318,13 @@ index 0000000..15c2ed6
 +        connected_surface = surface;
 +        surface_layout_id = surface.layout.connect ((surf, width, height) => {
 +            apply_surface_input_region (surf, width, height);
++            sync_blur_insets_from_layout (width, height);
 +        });
 +        int w = surface.get_width ();
 +        int h = surface.get_height ();
 +        if (w > 0 && h > 0) {
 +            apply_surface_input_region (surface, w, h);
++            sync_blur_insets_from_layout (w, h);
 +        }
 +    }
 +
@@ -2339,6 +2377,7 @@ index 0000000..15c2ed6
 +    }
 +
 +    private void disarm_blur_if_owner () {
++        has_sent_blur_insets = false;
 +        if (!blur_armed_by_me) {
 +            return;
 +        }
@@ -2346,6 +2385,136 @@ index 0000000..15c2ed6
 +        if (active_popover == null || active_popover == this) {
 +            WindowSystem.get_default ().set_dock_popover_blur.begin (false, 0, 0, 0, 0, 0);
 +        }
++    }
++
++    private bool measure_card_blur_insets (
++        int surface_width,
++        int surface_height,
++        out uint left,
++        out uint right,
++        out uint top,
++        out uint bottom,
++        out uint clip_radius
++    ) {
++        left = 0;
++        right = 0;
++        top = 0;
++        bottom = 0;
++        clip_radius = CARD_BORDER_RADIUS - BLUR_INWARD_TUCK;
++
++        if (card_bg == null || !get_realized ()) {
++            return false;
++        }
++
++        Graphene.Rect card_rect;
++        if (!card_bg.compute_bounds (this, out card_rect)) {
++            return false;
++        }
++
++        if (card_rect.size.width <= 1.0f || card_rect.size.height <= 1.0f) {
++            return false;
++        }
++
++        double tx = 0.0;
++        double ty = 0.0;
++        get_surface_transform (out tx, out ty);
++
++        double surf_w = (double) surface_width;
++        double surf_h = (double) surface_height;
++        if (surf_w <= 1.0 || surf_h <= 1.0) {
++            int alloc_w = get_width ();
++            int alloc_h = get_height ();
++            unowned var surface = get_surface ();
++            if (surface != null && surface.get_width () > 0 && surface.get_height () > 0) {
++                int sw = surface.get_width ();
++                int sh = surface.get_height ();
++                // Only trust surface dimensions when synchronized with widget allocation
++                if (alloc_w <= 1 || (Math.fabs ((double) sw - ((double) alloc_w + tx * 2.0)) <= 2.0 &&
++                                     Math.fabs ((double) sh - ((double) alloc_h + ty * 2.0)) <= 2.0)) {
++                    surf_w = (double) sw;
++                    surf_h = (double) sh;
++                } else {
++                    surf_w = (double) alloc_w + tx * 2.0;
++                    surf_h = (double) alloc_h + ty * 2.0;
++                }
++            } else {
++                surf_w = (double) alloc_w + tx * 2.0;
++                surf_h = (double) alloc_h + ty * 2.0;
++            }
++        }
++
++        if (surf_w <= 1.0 || surf_h <= 1.0) {
++            return false;
++        }
++
++        double card_left = tx + card_rect.origin.x;
++        double card_top = ty + card_rect.origin.y;
++        double card_right = card_left + card_rect.size.width;
++        double card_bottom = card_top + card_rect.size.height;
++
++        int raw_left = (int) Math.ceil (card_left) + (int) BLUR_INWARD_TUCK;
++        int raw_top = (int) Math.ceil (card_top) + (int) BLUR_INWARD_TUCK;
++        int raw_right = (int) Math.ceil (surf_w - card_right) + (int) BLUR_INWARD_TUCK;
++        int raw_bottom = (int) Math.ceil (surf_h - card_bottom) + (int) BLUR_INWARD_TUCK;
++
++        if (raw_left < 0) raw_left = 0;
++        if (raw_top < 0) raw_top = 0;
++        if (raw_right < 0) raw_right = 0;
++        if (raw_bottom < 0) raw_bottom = 0;
++
++        if (raw_left + raw_right >= (int) surf_w || raw_top + raw_bottom >= (int) surf_h) {
++            return false;
++        }
++
++        left = (uint) raw_left;
++        right = (uint) raw_right;
++        top = (uint) raw_top;
++        bottom = (uint) raw_bottom;
++        return true;
++    }
++
++    private void send_blur_insets (uint left, uint right, uint top, uint bottom, uint clip_radius, bool force) {
++        if (!force && has_sent_blur_insets &&
++            sent_blur_left == left &&
++            sent_blur_right == right &&
++            sent_blur_top == top &&
++            sent_blur_bottom == bottom &&
++            sent_blur_radius == clip_radius) {
++            return;
++        }
++
++        has_sent_blur_insets = true;
++        sent_blur_left = left;
++        sent_blur_right = right;
++        sent_blur_top = top;
++        sent_blur_bottom = bottom;
++        sent_blur_radius = clip_radius;
++
++        debug (
++            "WorkspaceGridPopover: SetDockPopoverBlur(true, l=%u, r=%u, t=%u, b=%u, radius=%u)",
++            left, right, top, bottom, clip_radius
++        );
++        WindowSystem.get_default ().set_dock_popover_blur.begin (true, left, right, top, bottom, clip_radius);
++    }
++
++    private void sync_blur_insets_from_layout (int surface_width, int surface_height) {
++        if (!visible || !blur_armed_by_me || morph_bin.is_closing () || is_transparency_reduced ()) {
++            return;
++        }
++
++        uint left, right, top, bottom, clip_radius;
++        if (!measure_card_blur_insets (surface_width, surface_height, out left, out right, out top, out bottom, out clip_radius)) {
++            return;
++        }
++
++        has_measured_blur_insets = true;
++        measured_blur_left = left;
++        measured_blur_right = right;
++        measured_blur_top = top;
++        measured_blur_bottom = bottom;
++        measured_blur_radius = clip_radius;
++
++        send_blur_insets (left, right, top, bottom, clip_radius, false);
 +    }
 +
 +    public void open_grid () {
@@ -2366,10 +2535,31 @@ index 0000000..15c2ed6
 +
 +        if (!is_transparency_reduced ()) {
 +            blur_armed_by_me = true;
-+            uint bottom_inset = (uint) (8 + extra_bottom_margin);
-+            WindowSystem.get_default ().set_dock_popover_blur.begin (true, 14, 14, 14, bottom_inset, 12);
++            uint init_left, init_right, init_top, init_bottom, init_radius;
++            if (measure_card_blur_insets (0, 0, out init_left, out init_right, out init_top, out init_bottom, out init_radius)) {
++                has_measured_blur_insets = true;
++                measured_blur_left = init_left;
++                measured_blur_right = init_right;
++                measured_blur_top = init_top;
++                measured_blur_bottom = init_bottom;
++                measured_blur_radius = init_radius;
++            } else if (has_measured_blur_insets) {
++                init_left = measured_blur_left;
++                init_right = measured_blur_right;
++                init_top = measured_blur_top;
++                init_bottom = measured_blur_bottom;
++                init_radius = measured_blur_radius;
++            } else {
++                init_left = CONTENTS_PAD_LEFT + BLUR_INWARD_TUCK;
++                init_right = CONTENTS_PAD_RIGHT + BLUR_INWARD_TUCK;
++                init_top = CONTENTS_PAD_TOP + BLUR_INWARD_TUCK;
++                init_bottom = CONTENTS_PAD_BOTTOM + (uint) extra_bottom_margin + BLUR_INWARD_TUCK;
++                init_radius = CARD_BORDER_RADIUS - BLUR_INWARD_TUCK;
++            }
++            send_blur_insets (init_left, init_right, init_top, init_bottom, init_radius, true);
 +        } else {
 +            blur_armed_by_me = false;
++            has_sent_blur_insets = false;
 +            WindowSystem.get_default ().set_dock_popover_blur.begin (false, 0, 0, 0, 0, 0);
 +        }
 +
@@ -2379,6 +2569,7 @@ index 0000000..15c2ed6
 +
 +        Idle.add_once (() => {
 +            if (visible && !morph_bin.is_closing ()) {
++                sync_blur_insets_from_layout (0, 0);
 +                grab_focus ();
 +            }
 +        });
