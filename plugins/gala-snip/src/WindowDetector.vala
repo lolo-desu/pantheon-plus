@@ -107,12 +107,16 @@ namespace GalaSnip {
             if (raw == null || raw.length == 0) {
                 return false;
             }
-            string id = raw.down ();
+            string id = raw.strip ().down ();
             return id == "io.elementary.wingpanel" ||
                    id == "wingpanel" ||
                    id == "io.elementary.dock" ||
                    id == "plank" ||
-                   id == "io.elementary.notifications";
+                   id == "io.elementary.notifications" ||
+                   id == "io.elementary.pantheon.launcher" ||
+                   id == "pantheon-launcher" ||
+                   id == "io.elementary.pantheon.clip" ||
+                   id == "pantheon-clip";
         }
 
         private static bool is_selectable_window (Gala.WindowManager wm, Meta.Window w, Meta.Workspace? active_ws) {

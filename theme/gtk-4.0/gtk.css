@@ -1,6 +1,7 @@
 /*
- * Pantheon 8 Wingpanel customizations & GTK 4.24 fixes
- * Environment: CachyOS + Pantheon 8 (Wayland / Gala) + IBM Plex Sans 10 + 1.25x scale
+ * Pantheon 8 Wingpanel customizations & GTK 4 fixes
+ * GTK 4.24+ spinner workaround lives in gtk424-spinner-fix.css and is appended
+ * conditionally by install.sh when GTK >= 4.24.
  */
 
 /* -------------------------------------------------------------------------
@@ -123,7 +124,7 @@ panel.maximized revealer.composited-indicator spinner {
  *   and system indicators (24px pixel-size with varying internal SVG margins).
  * ------------------------------------------------------------------------- */
 panel .composited-indicator label {
-    font-size: 14px;
+    font-size: 1.05em;
 }
 
 #datetime\/entry > revealer.composited-indicator {
@@ -153,6 +154,8 @@ panel > box > box:last-child > * > revealer.composited-indicator {
 
 /* Equalize every right-bar indicator to ~6dp visual margin per side (~12dp edge-to-edge gap,
  * ~26-28dp pitch) accounting for each icon's internal SVG padding inside its 16px/24px box. */
+panel > box > box:last-child > .system-im-indicator > revealer.composited-indicator,
+panel > box > box:last-child > * > revealer.composited-indicator.system-im-indicator,
 #system-im-1\/entry > revealer.composited-indicator {
     padding: 0 3px;
 }
@@ -194,73 +197,10 @@ panel > box > box:last-child > * > revealer.composited-indicator {
 }
 
 /* -------------------------------------------------------------------------
- * 4. GTK 4.24 GtkSpinner indicator icon workaround (Bluetooth / Night Light / Mic)
- *
- * GTK 4.24 removed CSS -gtk-icon-source rendering on GtkSpinner.
- * Render the embedded symbolic icons via background-image at unified ~14px
- * visual glyph height and balanced horizontal width.
- * ------------------------------------------------------------------------- */
-spinner.bluetooth-icon {
-    animation: none;
-    min-width: 16px;
-    min-height: 24px;
-    opacity: 1;
-    background-image: -gtk-icontheme("indicator-bluetooth-active-symbolic");
-    background-size: 24px 24px;
-    background-position: center;
-    background-repeat: no-repeat;
-}
-
-spinner.bluetooth-icon.paired {
-    animation: none;
-    min-width: 24px;
-    background-image: -gtk-icontheme("indicator-bluetooth-paired-symbolic");
-}
-
-spinner.bluetooth-icon.disabled {
-    animation: none;
-    min-width: 23px;
-    background-image: -gtk-icontheme("indicator-bluetooth-disabled-symbolic");
-}
-
-spinner.night-light-icon {
-    animation: none;
-    min-width: 18px;
-    min-height: 24px;
-    opacity: 1;
-    background-image: -gtk-icontheme("indicator-night-light-symbolic");
-    background-size: 19px 19px;
-    background-position: center;
-    background-repeat: no-repeat;
-}
-
-spinner.night-light-icon.disabled {
-    animation: none;
-    background-image: -gtk-icontheme("indicator-night-light-disabled-symbolic");
-}
-
-spinner.mic-icon {
-    animation: none;
-    min-width: 18px;
-    min-height: 24px;
-    padding: 0;
-    margin-right: 4px;
-    opacity: 1;
-    background-image: -gtk-icontheme("indicator-microphone-symbolic");
-    background-size: 23px 23px;
-    background-position: center;
-    background-repeat: no-repeat;
-}
-
-spinner.mic-icon.disabled {
-    animation: none;
-    background-image: -gtk-icontheme("indicator-microphone-muted-symbolic");
-}
-
-/* -------------------------------------------------------------------------
- * 5. Keep Wingpanel popover / Applications Menu icons vivid in :backdrop
+ * 4. Keep Wingpanel popover / Applications Menu icons vivid in :backdrop
  *    (io.elementary.stylesheet applies button:backdrop { filter: opacity(0.5); }
  *    which washes out AppButton icons whenever Wingpanel briefly lacks focus).
+ *    Note: GTK 4.24+ GtkSpinner icon workaround is in gtk424-spinner-fix.css.
  * ------------------------------------------------------------------------- */
 panel popover button:backdrop,
 panel popover button:backdrop image,
@@ -279,7 +219,7 @@ panel popover button.flat:backdrop {
 }
 
 /* -------------------------------------------------------------------------
- * 6. Unified 10px window corner radius (matches gala-rounded-corners)
+ * 5. Unified 10px window corner radius (matches gala-rounded-corners)
  *
  * Harmonizes libadwaita (default 15px --window-radius) and elementary GTK4
  * (default ~6.5px) to the exact same 10px curvature enforced by Gala's

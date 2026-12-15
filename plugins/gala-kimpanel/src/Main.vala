@@ -17,6 +17,9 @@ namespace GalaKimpanel {
 
         private GLib.Settings? elem_color_settings = null;
         private GLib.Settings? gnome_iface_settings = null;
+        private bool has_gnome_color_scheme = false;
+        private bool has_gnome_text_scaling = false;
+        private ulong style_notify_id = 0;
         private bool actor_tracked = false;
 
         public override void initialize (Gala.WindowManager wm) {
@@ -176,6 +179,13 @@ namespace GalaKimpanel {
                 popup.destroy ();
                 popup = null;
             }
+            if (style_notify_id != 0) {
+                unowned var style_mgr = Gala.Drawing.StyleManager.get_instance ();
+                if (SignalHandler.is_connected (style_mgr, style_notify_id)) {
+                    style_mgr.disconnect (style_notify_id);
+                }
+                style_notify_id = 0;
+            }
             elem_color_settings = null;
             gnome_iface_settings = null;
         }
@@ -205,14 +215,41 @@ namespace GalaKimpanel {
                 }
 
                 var gnome_schema = schema_source.lookup ("org.gnome.desktop.interface", true);
-                if (gnome_schema != null && gnome_schema.has_key ("color-scheme")) {
-                    gnome_iface_settings = new GLib.Settings ("org.gnome.desktop.interface");
-                    gnome_iface_settings.changed["color-scheme"].connect (refresh_color_scheme);
+                if (gnome_schema != null) {
+                    has_gnome_color_scheme = gnome_schema.has_key ("color-scheme");
+                    has_gnome_text_scaling = gnome_schema.has_key ("text-scaling-factor");
+                    if (has_gnome_color_scheme || has_gnome_text_scaling) {
+                        gnome_iface_settings = new GLib.Settings ("org.gnome.desktop.interface");
+                        if (has_gnome_color_scheme) {
+                            gnome_iface_settings.changed["color-scheme"].connect (refresh_color_scheme);
+                        }
+                        if (has_gnome_text_scaling) {
+                            gnome_iface_settings.changed["text-scaling-factor"].connect (refresh_text_scaling);
+                        }
+                    }
                 }
             }
 
-            Gala.Drawing.StyleManager.get_instance ().notify["prefers-color-scheme"].connect (refresh_color_scheme);
+            unowned var style_mgr = Gala.Drawing.StyleManager.get_instance ();
+            style_notify_id = style_mgr.notify["prefers-color-scheme"].connect (refresh_color_scheme);
             refresh_color_scheme ();
+            refresh_text_scaling ();
+        }
+
+        private void refresh_text_scaling () {
+            double factor = 1.0;
+            if (gnome_iface_settings != null && has_gnome_text_scaling) {
+                double val = gnome_iface_settings.get_double ("text-scaling-factor");
+                if (val > 0.0) {
+                    factor = val.clamp (0.5, 3.0);
+                }
+            }
+            if (Math.fabs (state.text_scaling_factor - factor) > 0.001) {
+                state.text_scaling_factor = factor;
+                if (popup != null && popup.visible) {
+                    popup.sync_from_state ();
+                }
+            }
         }
 
         private bool detect_dark_mode () {
@@ -225,7 +262,7 @@ namespace GalaKimpanel {
                     return false;
                 }
             }
-            if (gnome_iface_settings != null) {
+            if (gnome_iface_settings != null && has_gnome_color_scheme) {
                 string val = gnome_iface_settings.get_string ("color-scheme");
                 if (val == "prefer-dark") {
                     return true;

@@ -188,9 +188,10 @@ namespace GalaKimpanel {
             }
 
             children_list.add (make_item_variant (ID_SEP_SYSTEM, "", "", true));
-            children_list.add (make_item_variant (ID_CONFIGURE, "配置输入法", "preferences-system-symbolic"));
-            children_list.add (make_item_variant (ID_RESTART, "重新加载配置", "view-refresh-symbolic"));
-            children_list.add (make_item_variant (ID_EXIT, "退出", "application-exit-symbolic"));
+            bool zh = is_zh_locale ();
+            children_list.add (make_item_variant (ID_CONFIGURE, zh ? "配置输入法" : "Configure Input Method", "preferences-system-symbolic"));
+            children_list.add (make_item_variant (ID_RESTART, zh ? "重新加载配置" : "Reload Configuration", "view-refresh-symbolic"));
+            children_list.add (make_item_variant (ID_EXIT, zh ? "退出" : "Quit", "application-exit-symbolic"));
 
             Variant[] children_arr = new Variant[children_list.length];
             for (int i = 0; i < children_list.length; i++) {
@@ -217,6 +218,17 @@ namespace GalaKimpanel {
         public bool about_to_show (int id) throws DBusError, IOError {
             return false;
         }
+
+        private static bool is_zh_locale () {
+            unowned string[] langs = Intl.get_language_names ();
+            if (langs.length > 0 && langs[0] != null) {
+                return langs[0].ascii_down ().has_prefix ("zh");
+            }
+            unowned string? env = Environment.get_variable ("LC_MESSAGES")
+                ?? Environment.get_variable ("LC_ALL")
+                ?? Environment.get_variable ("LANG");
+            return env != null && env.ascii_down ().has_prefix ("zh");
+        }
     }
 
     public class TrayBridge : GLib.Object {
@@ -233,7 +245,8 @@ namespace GalaKimpanel {
         private uint sni_reg_id = 0;
         private uint menu_reg_id = 0;
         private uint watcher_id = 0;
-        private bool active = false;
+        private ulong bus_acquired_id = 0;
+        private bool fcitx_present = false;
         private bool watcher_present = false;
 
         public TrayBridge (DBusService service) {
@@ -262,13 +275,18 @@ namespace GalaKimpanel {
                 }
             });
 
+            bus_acquired_id = dbus_service.bus_acquired.connect (on_bus_acquired);
+
             watcher_id = Bus.watch_name (
                 BusType.SESSION,
                 WATCHER_NAME,
                 BusNameWatcherFlags.NONE,
                 () => {
                     watcher_present = true;
-                    if (active) {
+                    if (fcitx_present) {
+                        if (sni_reg_id == 0) {
+                            export_objects ();
+                        }
                         register_with_watcher ();
                     }
                 },
@@ -278,13 +296,23 @@ namespace GalaKimpanel {
             );
         }
 
+        private void on_bus_acquired (DBusConnection connection) {
+            conn = connection;
+            if (fcitx_present) {
+                export_objects ();
+                if (watcher_present) {
+                    register_with_watcher ();
+                }
+            }
+        }
+
         public void set_active (bool is_active) {
-            if (active == is_active) {
+            if (fcitx_present == is_active) {
                 return;
             }
-            active = is_active;
-            sni_obj.status = active ? "Active" : "Passive";
-            if (active) {
+            fcitx_present = is_active;
+            sni_obj.status = fcitx_present ? "Active" : "Passive";
+            if (fcitx_present) {
                 export_objects ();
                 if (watcher_present) {
                     register_with_watcher ();
@@ -295,6 +323,12 @@ namespace GalaKimpanel {
         }
 
         public void destroy () {
+            if (bus_acquired_id != 0) {
+                if (SignalHandler.is_connected (dbus_service, bus_acquired_id)) {
+                    dbus_service.disconnect (bus_acquired_id);
+                }
+                bus_acquired_id = 0;
+            }
             unexport_objects ();
             if (watcher_id != 0) {
                 Bus.unwatch_name (watcher_id);

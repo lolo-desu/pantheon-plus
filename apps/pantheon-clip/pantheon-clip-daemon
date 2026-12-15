@@ -32,7 +32,17 @@ from Xlib import display as xdisplay
 from Xlib.error import ConnectionClosedError, DisplayConnectionError
 from Xlib.ext import xfixes
 
-DATA_DIR = Path.home() / ".local" / "share" / "pantheon-clip"
+_XDG_DATA_HOME = Path(
+    os.path.expanduser(
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    )
+)
+_ENV_DATA_DIR = os.environ.get("PANTHEON_CLIP_DATA_DIR")
+DATA_DIR = (
+    Path(os.path.expanduser(_ENV_DATA_DIR))
+    if _ENV_DATA_DIR
+    else (_XDG_DATA_HOME / "pantheon-clip")
+)
 IMAGES_DIR = DATA_DIR / "images"
 HISTORY_FILE = DATA_DIR / "history.json"
 LOCK_FILE = DATA_DIR / ".lock"

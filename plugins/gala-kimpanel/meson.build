@@ -1,7 +1,7 @@
 project('gala-kimpanel', 'c', 'vala',
     version: '1.0.0',
     license: 'GPL-3.0-or-later',
-    meson_version: '>= 0.60.0',
+    meson_version: '>= 0.64.0',
 )
 
 fs = import('fs')
@@ -9,9 +9,36 @@ cc = meson.get_compiler('c')
 
 gala_dep = dependency('gala', version: '>= 8.0.0')
 
-# Auto-detect installed Mutter API (Arch/CachyOS Mutter 51+ or Debian/Ubuntu Mutter 12-18)
+# Dynamically discover installed libmutter-<N> via pkg-config --list-all (newest-first),
+# honoring -Dmutter_api=<N> override and falling back to known API list.
 mutter_api_opt = get_option('mutter_api')
-mutter_candidates = mutter_api_opt != '' ? [mutter_api_opt] : ['51', '18', '17', '16', '15', '14', '13', '12']
+mutter_candidates = []
+if mutter_api_opt != ''
+    mutter_candidates = [mutter_api_opt]
+else
+    pkg_config = find_program('pkg-config', required: false)
+    if pkg_config.found()
+        pc_probe = run_command(
+            'sh', '-c',
+            '"$1" --list-all 2>/dev/null | sed -n "s/^libmutter-\\([0-9][0-9]*\\)[[:space:]].*/\\1/p" | sort -rn | uniq',
+            '--', pkg_config.full_path(),
+            check: false,
+        )
+        if pc_probe.returncode() == 0
+            foreach line : pc_probe.stdout().strip().split('\n')
+                api = line.strip()
+                if api != '' and not mutter_candidates.contains(api)
+                    mutter_candidates += api
+                endif
+            endforeach
+        endif
+    endif
+    foreach fallback_api : ['52', '51', '19', '18', '17', '16', '15', '14', '13', '12']
+        if not mutter_candidates.contains(fallback_api)
+            mutter_candidates += fallback_api
+        endif
+    endforeach
+endif
 
 mutter_api = ''
 libmutter_dep = dependency('', required: false)
@@ -63,31 +90,43 @@ c_flags = [
     '-DCOGL_ENABLE_EXPERIMENTAL_2_0_API',
 ]
 
-# Prefer system-installed Mutter VAPIs (e.g. Debian/Ubuntu libmutter-*-dev / /usr/share/vala/vapi);
-# fall back to bundled vapi/ when matching bundled API (e.g. mutter_api == '51').
-vapi_dir = meson.current_source_dir() / 'vapi'
+# Prefer system-installed Mutter VAPIs; fall back to shared top-level vapi/mutter-<api>/.
+shared_vapi_dir = meson.current_source_dir() / '..' / '..' / 'vapi' / ('mutter-' + mutter_api)
+local_vapi_dir = meson.current_source_dir() / 'vapi'
 mutter_vapi_name = 'libmutter-' + mutter_api + '.vapi'
 has_system_vapi = (
     fs.exists('/usr/share/vala/vapi' / mutter_vapi_name)
     or fs.exists('/usr/local/share/vala/vapi' / mutter_vapi_name)
 )
 
-vala_flags = ['--define=HAS_MUTTER' + mutter_api]
-if not has_system_vapi and fs.exists(vapi_dir / mutter_vapi_name)
-    vala_flags += ['--vapidir=' + vapi_dir]
-    message('Using bundled Mutter ' + mutter_api + ' VAPIs from ' + vapi_dir)
+vala_flags = ['--define=HAS_MUTTER' + mutter_api, '--hide-internal']
+if mutter_api.to_int() >= 16
+    vala_flags += ['--define=HAS_MUTTER48']
+endif
+if not has_system_vapi and fs.exists(shared_vapi_dir / mutter_vapi_name)
+    vala_flags += ['--vapidir=' + shared_vapi_dir]
+    message('Using shared bundled Mutter ' + mutter_api + ' VAPIs from ' + shared_vapi_dir)
+elif not has_system_vapi and fs.exists(local_vapi_dir / mutter_vapi_name)
+    vala_flags += ['--vapidir=' + local_vapi_dir]
+    message('Using local bundled Mutter ' + mutter_api + ' VAPIs from ' + local_vapi_dir)
 else
     message('Using system Mutter ' + mutter_api + ' VAPIs')
 endif
 
-plugin_sources = files(
-    'src/Theme.vala',
-    'src/Renderer.vala',
-    'src/DBusService.vala',
-    'src/TrayBridge.vala',
-    'src/PopupActor.vala',
-    'src/Main.vala',
-)
+shared_vala_dir = meson.current_source_dir() / '..' / '..' / 'lib' / 'vala'
+shared_hidpi_utils = fs.copyfile(shared_vala_dir / 'HiDpiUtils.vala', 'HiDpiUtils.vala')
+
+plugin_sources = [
+    shared_hidpi_utils,
+    files(
+        'src/Theme.vala',
+        'src/Renderer.vala',
+        'src/DBusService.vala',
+        'src/TrayBridge.vala',
+        'src/PopupActor.vala',
+        'src/Main.vala',
+    ),
+]
 
 # Compute install_rpath dynamically from gala libdir + mutter private libdir
 rpath_dirs = []
@@ -126,11 +165,14 @@ shared_module('kimpanel',
 
 # Standalone preview renderer (not installed) sharing Theme.vala + Renderer.vala verbatim
 executable('gala-kimpanel-preview',
-    files(
-        'src/Theme.vala',
-        'src/Renderer.vala',
-        'src/PreviewMain.vala',
-    ),
+    [
+        shared_hidpi_utils,
+        files(
+            'src/Theme.vala',
+            'src/Renderer.vala',
+            'src/PreviewMain.vala',
+        ),
+    ],
     dependencies: [
         glib_dep,
         gobject_dep,

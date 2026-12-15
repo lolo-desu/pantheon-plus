@@ -30,46 +30,92 @@ namespace GalaSnip {
     }
 
     /**
-     * Exact fractional-scale alignment helpers (matching gala-kimpanel).
-     * Never rely on Clutter.Actor.get_resource_scale(), which calls ceilf() in Mutter 51.
+     * Typography and locale helpers reading org.gnome.desktop.interface
+     * (font-name, monospace-font-name, text-scaling-factor) with graceful fallback.
      */
-    public class HiDpiUtils {
-        public static int alignment_quantum (float scale) {
-            for (int q = 1; q <= 8; q++) {
-                float prod = scale * (float) q;
-                if (Math.fabsf (prod - Math.roundf (prod)) < 0.002f) {
-                    return q;
+    internal class OverlayTypography {
+        public static bool is_zh_locale () {
+            unowned string[] langs = Intl.get_language_names ();
+            if (langs.length > 0 && langs[0] != null) {
+                return langs[0].ascii_down ().has_prefix ("zh");
+            }
+            unowned string? env = Environment.get_variable ("LC_MESSAGES")
+                ?? Environment.get_variable ("LC_ALL")
+                ?? Environment.get_variable ("LANG");
+            return env != null && env.ascii_down ().has_prefix ("zh");
+        }
+
+        private static string extract_family (string font_str, string fallback) {
+            if (font_str.strip ().length == 0) {
+                return fallback;
+            }
+            var desc = Pango.FontDescription.from_string (font_str);
+            unowned string? fam = desc.get_family ();
+            if (fam != null && fam.strip ().length > 0) {
+                return fam.strip ();
+            }
+            return fallback;
+        }
+
+        public static void read_interface_fonts (
+            out string sans_family,
+            out string mono_family,
+            out double text_scale
+        ) {
+            sans_family = "Sans";
+            mono_family = "Monospace";
+            text_scale = 1.0;
+
+            unowned var schema_source = SettingsSchemaSource.get_default ();
+            if (schema_source == null) {
+                return;
+            }
+            var schema = schema_source.lookup ("org.gnome.desktop.interface", true);
+            if (schema == null) {
+                return;
+            }
+
+            var settings = new GLib.Settings ("org.gnome.desktop.interface");
+            if (schema.has_key ("font-name")) {
+                sans_family = extract_family (settings.get_string ("font-name"), "Sans");
+            }
+            if (schema.has_key ("monospace-font-name")) {
+                mono_family = extract_family (settings.get_string ("monospace-font-name"), "Monospace");
+            }
+            if (schema.has_key ("text-scaling-factor")) {
+                double factor = settings.get_double ("text-scaling-factor");
+                if (factor > 0.0) {
+                    text_scale = factor.clamp (0.5, 3.0);
                 }
             }
-            return 1;
         }
 
-        public static int align_up (int val, int quantum) {
-            if (quantum <= 1) {
-                return val;
-            }
-            int rem = val % quantum;
-            return rem == 0 ? val : val + (quantum - rem);
+        public static Pango.FontDescription make_font (
+            string family,
+            double base_pt,
+            double text_scale,
+            Pango.Weight weight = Pango.Weight.NORMAL
+        ) {
+            var desc = new Pango.FontDescription ();
+            desc.set_family (family);
+            desc.set_weight (weight);
+            desc.set_size ((int) Math.round (base_pt * text_scale * (double) Pango.SCALE));
+            return desc;
         }
 
-        public static int snap_nearest (int val, int quantum) {
-            if (quantum <= 1) {
-                return val;
-            }
-            return (int) Math.round ((double) val / (double) quantum) * quantum;
-        }
-
-        public static void rounded_rect (Cairo.Context cr, double x, double y, double w, double h, double r) {
-            double rad = Math.fmin (r, Math.fmin (w * 0.5, h * 0.5));
-            if (rad < 0.0) {
-                rad = 0.0;
-            }
-            cr.new_sub_path ();
-            cr.arc (x + w - rad, y + rad, rad, -Math.PI * 0.5, 0.0);
-            cr.arc (x + w - rad, y + h - rad, rad, 0.0, Math.PI * 0.5);
-            cr.arc (x + rad, y + h - rad, rad, Math.PI * 0.5, Math.PI);
-            cr.arc (x + rad, y + rad, rad, Math.PI, Math.PI * 1.5);
-            cr.close_path ();
+        public static void measure_text (
+            Pango.FontDescription desc,
+            string text,
+            out int width,
+            out int height
+        ) {
+            var surf = new Cairo.ImageSurface (Cairo.Format.ARGB32, 1, 1);
+            var cr = new Cairo.Context (surf);
+            var layout = Pango.cairo_create_layout (cr);
+            layout.set_font_description (desc);
+            layout.set_single_paragraph_mode (true);
+            layout.set_text (text, -1);
+            layout.get_pixel_size (out width, out height);
         }
     }
 
@@ -102,9 +148,9 @@ namespace GalaSnip {
 
         public void configure_geometry (int logical_w, int logical_h, float scale) {
             float sc = scale > 0.0f ? scale : 1.0f;
-            int q = HiDpiUtils.alignment_quantum (sc);
-            int aw = HiDpiUtils.align_up (int.max (1, logical_w), q);
-            int ah = HiDpiUtils.align_up (int.max (1, logical_h), q);
+            int q = PantheonPlus.HiDpiUtils.alignment_quantum (sc);
+            int aw = PantheonPlus.HiDpiUtils.align_up (int.max (1, logical_w), q);
+            int ah = PantheonPlus.HiDpiUtils.align_up (int.max (1, logical_h), q);
 
             bool scale_changed = Math.fabsf (sc - cur_scale) > 0.001f;
             bool size_changed = (aw != cur_w || ah != cur_h);
@@ -132,12 +178,12 @@ namespace GalaSnip {
         }
 
         public void place_snapped (double stage_x, double stage_y, Mtk.Rectangle mon_geom, float scale) {
-            int q = HiDpiUtils.alignment_quantum (scale > 0.0f ? scale : 1.0f);
+            int q = PantheonPlus.HiDpiUtils.alignment_quantum (scale > 0.0f ? scale : 1.0f);
             int rel_x = (int) Math.round (stage_x - (double) mon_geom.x);
             int rel_y = (int) Math.round (stage_y - (double) mon_geom.y);
             set_position (
-                (float) (mon_geom.x + HiDpiUtils.snap_nearest (rel_x, q)),
-                (float) (mon_geom.y + HiDpiUtils.snap_nearest (rel_y, q))
+                (float) (mon_geom.x + PantheonPlus.HiDpiUtils.snap_nearest (rel_x, q)),
+                (float) (mon_geom.y + PantheonPlus.HiDpiUtils.snap_nearest (rel_y, q))
             );
         }
 
@@ -207,9 +253,14 @@ namespace GalaSnip {
         private string label_text = "";
         private int last_w = -1;
         private int last_h = -1;
+        private Pango.FontDescription mono_font;
 
         public DimBadgeActor () {
             base ();
+            string sans_fam, mono_fam;
+            double text_scale;
+            OverlayTypography.read_interface_fonts (out sans_fam, out mono_fam, out text_scale);
+            mono_font = OverlayTypography.make_font (mono_fam, 9.5, text_scale, Pango.Weight.MEDIUM);
         }
 
         public void update_badge (int phys_w, int phys_h, double sel_x1, double sel_y1, Mtk.Rectangle mon_geom, float scale) {
@@ -219,9 +270,11 @@ namespace GalaSnip {
                 last_h = phys_h;
                 label_text = "%d × %d".printf (phys_w, phys_h);
 
-                // Measure text compactly
-                int est_w = int.max (74, (int) label_text.char_count () * 7 + 22);
-                int est_h = 26;
+                // Measure text dynamically with Pango so 4K/8K coords & scaled fonts never clip
+                int tw, th;
+                OverlayTypography.measure_text (mono_font, label_text, out tw, out th);
+                int est_w = int.max (64, tw + 18);
+                int est_h = int.max (24, th + 10);
                 configure_geometry (est_w, est_h, scale);
             }
 
@@ -249,7 +302,7 @@ namespace GalaSnip {
             double rh = (double) height - pad * 2.0;
 
             // Frosted dark pill
-            HiDpiUtils.rounded_rect (cr, pad, pad, rw, rh, 6.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, pad, pad, rw, rh, 6.0);
             cr.set_source_rgba (0.09, 0.10, 0.12, 0.86);
             cr.fill_preserve ();
             cr.set_source_rgba (1.0, 1.0, 1.0, 0.16);
@@ -257,8 +310,8 @@ namespace GalaSnip {
             cr.stroke ();
 
             var layout = Pango.cairo_create_layout (cr);
-            var desc = Pango.FontDescription.from_string ("IBM Plex Mono Medium 9.5");
-            layout.set_font_description (desc);
+            layout.set_font_description (mono_font);
+            layout.set_single_paragraph_mode (true);
             layout.set_text (label_text, -1);
 
             int tw, th;
@@ -280,9 +333,6 @@ namespace GalaSnip {
         public const int GRID_SIDE = RADIUS * 2 + 1; // 11
         private const int CELL = 11;                 // 11x11 logical px per pixel -> 121x121 grid
         private const int PAD = 6;
-        private const int FOOTER_H = 44;
-        private const int CARD_W = GRID_SIDE * CELL + PAD * 2;       // 133
-        private const int CARD_H = GRID_SIDE * CELL + PAD * 2 + FOOTER_H; // 177
 
         private uint8[]? patch_rgb = null;
         private uint8 center_r = 0;
@@ -290,6 +340,15 @@ namespace GalaSnip {
         private uint8 center_b = 0;
         private int phys_x = 0;
         private int phys_y = 0;
+
+        private Pango.FontDescription hex_font;
+        private Pango.FontDescription sub_font;
+        private bool zh_locale = false;
+        private string sub_text = "";
+        private int card_w = GRID_SIDE * CELL + PAD * 2;
+        private int card_h = GRID_SIDE * CELL + PAD * 2 + 44;
+        private int row1_h = 16;
+        private double swatch_size = 14.0;
 
         public string current_hex {
             owned get {
@@ -299,6 +358,12 @@ namespace GalaSnip {
 
         public LoupeActor () {
             base ();
+            string sans_fam, mono_fam;
+            double text_scale;
+            OverlayTypography.read_interface_fonts (out sans_fam, out mono_fam, out text_scale);
+            hex_font = OverlayTypography.make_font (mono_fam, 9.0, text_scale, Pango.Weight.MEDIUM);
+            sub_font = OverlayTypography.make_font (sans_fam, 8.0, text_scale, Pango.Weight.NORMAL);
+            zh_locale = OverlayTypography.is_zh_locale ();
         }
 
         public void update_at (double stage_x, double stage_y, double local_x, double local_y, CaptureManager capture, Mtk.Rectangle local_mon, float scale) {
@@ -320,17 +385,34 @@ namespace GalaSnip {
             phys_x = px;
             phys_y = py;
 
-            configure_geometry (CARD_W + 8, CARD_H + 8, scale);
+            sub_text = zh_locale
+                ? "%d,%d · C 复制".printf (phys_x, phys_y)
+                : "%d,%d · C Copy".printf (phys_x, phys_y);
+
+            int hex_w, hex_h, sub_w, sub_h;
+            OverlayTypography.measure_text (hex_font, current_hex, out hex_w, out hex_h);
+            OverlayTypography.measure_text (sub_font, sub_text, out sub_w, out sub_h);
+
+            swatch_size = Math.fmax (14.0, Math.fmin (20.0, (double) hex_h));
+            row1_h = int.max ((int) Math.ceil (swatch_size), hex_h);
+            int row1_w = (int) Math.ceil (swatch_size + 5.0) + hex_w;
+            int grid_px = GRID_SIDE * CELL;
+            int inner_w = int.max (grid_px, int.max (row1_w, sub_w));
+            int footer_h = 7 + row1_h + 4 + sub_h + 6;
+            card_w = inner_w + PAD * 2;
+            card_h = grid_px + PAD * 2 + footer_h;
+
+            configure_geometry (card_w + 8, card_h + 8, scale);
 
             double offset = 22.0;
             double lx = local_x + offset;
             double ly = local_y + offset;
 
-            if (lx + (double) CARD_W + 8.0 > (double) (local_mon.x + local_mon.width)) {
-                lx = local_x - (double) CARD_W - offset;
+            if (lx + (double) card_w + 8.0 > (double) (local_mon.x + local_mon.width)) {
+                lx = local_x - (double) card_w - offset;
             }
-            if (ly + (double) CARD_H + 8.0 > (double) (local_mon.y + local_mon.height)) {
-                ly = local_y - (double) CARD_H - offset;
+            if (ly + (double) card_h + 8.0 > (double) (local_mon.y + local_mon.height)) {
+                ly = local_y - (double) card_h - offset;
             }
 
             lx = lx.clamp ((double) local_mon.x + 6.0, Math.fmax ((double) local_mon.x + 6.0, (double) (local_mon.x + local_mon.width) - (double) cur_w - 4.0));
@@ -347,29 +429,29 @@ namespace GalaSnip {
 
             double ox = 4.0;
             double oy = 4.0;
-            double cw = (double) CARD_W;
-            double ch = (double) CARD_H;
+            double cw = (double) card_w;
+            double ch = (double) card_h;
 
             // Subtle elevation shadow
-            HiDpiUtils.rounded_rect (cr, ox, oy + 2.0, cw, ch, 8.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, ox, oy + 2.0, cw, ch, 8.0);
             cr.set_source_rgba (0.0, 0.0, 0.0, 0.42);
             cr.fill ();
 
             // Dark frosted card
-            HiDpiUtils.rounded_rect (cr, ox, oy, cw, ch, 8.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, ox, oy, cw, ch, 8.0);
             cr.set_source_rgba (0.11, 0.12, 0.14, 0.94);
             cr.fill_preserve ();
             cr.set_source_rgba (1.0, 1.0, 1.0, 0.16);
             cr.set_line_width (1.0);
             cr.stroke ();
 
-            // Pixel grid clipped cleanly
-            double gx = ox + (double) PAD;
-            double gy = oy + (double) PAD;
+            // Pixel grid centered horizontally inside the card when footer text widens card
             double gs = (double) (GRID_SIDE * CELL);
+            double gx = ox + Math.floor ((cw - gs) * 0.5);
+            double gy = oy + (double) PAD;
 
             cr.save ();
-            HiDpiUtils.rounded_rect (cr, gx, gy, gs, gs, 4.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, gx, gy, gs, gs, 4.0);
             cr.clip ();
 
             int idx = 0;
@@ -421,16 +503,18 @@ namespace GalaSnip {
             cr.restore ();
 
             // Grid outer hairline
-            HiDpiUtils.rounded_rect (cr, gx, gy, gs, gs, 4.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, gx, gy, gs, gs, 4.0);
             cr.set_source_rgba (1.0, 1.0, 1.0, 0.18);
             cr.set_line_width (1.0);
             cr.stroke ();
 
             // Footer: swatch + #RRGGBB + coords + hint
+            double fx = ox + (double) PAD;
             double fy = gy + gs + 7.0;
 
             // Color swatch
-            HiDpiUtils.rounded_rect (cr, gx, fy + 1.0, 14.0, 14.0, 3.0);
+            double swatch_y = fy + Math.floor (((double) row1_h - swatch_size) * 0.5);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, fx, swatch_y, swatch_size, swatch_size, 3.0);
             cr.set_source_rgb ((double) center_r / 255.0, (double) center_g / 255.0, (double) center_b / 255.0);
             cr.fill_preserve ();
             cr.set_source_rgba (1.0, 1.0, 1.0, 0.35);
@@ -439,18 +523,22 @@ namespace GalaSnip {
 
             // Hex value
             var hex_layout = Pango.cairo_create_layout (cr);
-            hex_layout.set_font_description (Pango.FontDescription.from_string ("IBM Plex Mono Medium 9"));
+            hex_layout.set_font_description (hex_font);
+            hex_layout.set_single_paragraph_mode (true);
             hex_layout.set_text (current_hex, -1);
+            int hex_tw, hex_th;
+            hex_layout.get_pixel_size (out hex_tw, out hex_th);
             cr.set_source_rgba (0.98, 0.98, 0.99, 0.96);
-            cr.move_to (gx + 19.0, fy + 0.5);
+            cr.move_to (fx + swatch_size + 5.0, fy + Math.floor (((double) row1_h - (double) hex_th) * 0.5));
             Pango.cairo_show_layout (cr, hex_layout);
 
             // Second line: coords + [C] copy hint
             var sub_layout = Pango.cairo_create_layout (cr);
-            sub_layout.set_font_description (Pango.FontDescription.from_string ("IBM Plex Sans 8"));
-            sub_layout.set_text ("%d,%d  ·  C 复制".printf (phys_x, phys_y), -1);
+            sub_layout.set_font_description (sub_font);
+            sub_layout.set_single_paragraph_mode (true);
+            sub_layout.set_text (sub_text, -1);
             cr.set_source_rgba (0.72, 0.74, 0.78, 0.88);
-            cr.move_to (gx, fy + 20.0);
+            cr.move_to (fx, fy + (double) row1_h + 4.0);
             Pango.cairo_show_layout (cr, sub_layout);
         }
     }
@@ -460,15 +548,10 @@ namespace GalaSnip {
      */
     public class ToolbarActor : SharpCanvasActor {
         private const int SHADOW_PAD = 8;
-        private const int BAR_H = 40;
         private const int ICON_BTN_W = 34;
-        private const int ICON_BTN_H = 30;
-        private const int COPY_BTN_W = 72;
         private const int BAR_PAD_X = 6;
         private const int GAP = 4;
         private const int SEP_W = 9;
-        private const int BAR_W = BAR_PAD_X * 2 + ICON_BTN_W * 4 + COPY_BTN_W + GAP * 4 + SEP_W; // 241
-        private const int TOOLTIP_AREA_H = 26;
 
         public bool dark_mode { get; set; default = true; }
         public ToolbarAction hovered_action { get; private set; default = ToolbarAction.NONE; }
@@ -477,60 +560,104 @@ namespace GalaSnip {
         private double bar_origin_x = 0.0;
         private double bar_origin_y = 0.0;
 
+        private Pango.FontDescription copy_font;
+        private Pango.FontDescription tip_font;
+        private bool zh_locale = false;
+        private string copy_label = "Copy";
+        private int btn_h = 30;
+        private int bar_h = 40;
+        private int copy_btn_w = 72;
+        private int bar_w = 241;
+        private int tooltip_area_h = 26;
+        private int total_canvas_w = 257;
+
         public ToolbarActor () {
             base ();
+            string sans_fam, mono_fam;
+            double text_scale;
+            OverlayTypography.read_interface_fonts (out sans_fam, out mono_fam, out text_scale);
+            copy_font = OverlayTypography.make_font (sans_fam, 9.5, text_scale, Pango.Weight.MEDIUM);
+            tip_font = OverlayTypography.make_font (sans_fam, 8.5, text_scale, Pango.Weight.NORMAL);
+            zh_locale = OverlayTypography.is_zh_locale ();
+            copy_label = zh_locale ? "复制" : "Copy";
             compute_button_rects ();
         }
 
         private void compute_button_rects () {
-            bar_origin_x = (double) SHADOW_PAD;
-            bar_origin_y = (double) (SHADOW_PAD + TOOLTIP_AREA_H);
+            int copy_tw, copy_th;
+            OverlayTypography.measure_text (copy_font, copy_label, out copy_tw, out copy_th);
+            copy_btn_w = int.max (72, 28 + copy_tw + 12);
+            btn_h = int.max (30, copy_th + 10);
+            bar_h = btn_h + 10;
+
+            int max_tip_w = 0;
+            int max_tip_h = 0;
+            ToolbarAction[] all_actions = {
+                ToolbarAction.PIN,
+                ToolbarAction.EDIT,
+                ToolbarAction.SAVE,
+                ToolbarAction.CANCEL,
+                ToolbarAction.COPY
+            };
+            foreach (var act in all_actions) {
+                int tw, th;
+                OverlayTypography.measure_text (tip_font, tooltip_for (act), out tw, out th);
+                if (tw > max_tip_w) max_tip_w = tw;
+                if (th > max_tip_h) max_tip_h = th;
+            }
+            tooltip_area_h = int.max (26, max_tip_h + 13);
+
+            bar_w = BAR_PAD_X * 2 + ICON_BTN_W * 4 + copy_btn_w + GAP * 4 + SEP_W;
+            total_canvas_w = int.max (bar_w + SHADOW_PAD * 2, max_tip_w + 22);
+
+            bar_origin_x = Math.floor (((double) total_canvas_w - (double) bar_w) * 0.5);
+            bar_origin_y = (double) (SHADOW_PAD + tooltip_area_h);
 
             double x = bar_origin_x + (double) BAR_PAD_X;
-            double by = bar_origin_y + ((double) BAR_H - (double) ICON_BTN_H) * 0.5;
+            double by = bar_origin_y + ((double) bar_h - (double) btn_h) * 0.5;
 
-            btn_rects[ToolbarAction.PIN] = { x, by, (double) ICON_BTN_W, (double) ICON_BTN_H };
+            btn_rects[ToolbarAction.PIN] = { x, by, (double) ICON_BTN_W, (double) btn_h };
             x += ICON_BTN_W + GAP;
 
-            btn_rects[ToolbarAction.EDIT] = { x, by, (double) ICON_BTN_W, (double) ICON_BTN_H };
+            btn_rects[ToolbarAction.EDIT] = { x, by, (double) ICON_BTN_W, (double) btn_h };
             x += ICON_BTN_W + GAP;
 
-            btn_rects[ToolbarAction.SAVE] = { x, by, (double) ICON_BTN_W, (double) ICON_BTN_H };
+            btn_rects[ToolbarAction.SAVE] = { x, by, (double) ICON_BTN_W, (double) btn_h };
             x += ICON_BTN_W + GAP + SEP_W;
 
-            btn_rects[ToolbarAction.CANCEL] = { x, by, (double) ICON_BTN_W, (double) ICON_BTN_H };
+            btn_rects[ToolbarAction.CANCEL] = { x, by, (double) ICON_BTN_W, (double) btn_h };
             x += ICON_BTN_W + GAP;
 
-            btn_rects[ToolbarAction.COPY] = { x, by, (double) COPY_BTN_W, (double) ICON_BTN_H };
+            btn_rects[ToolbarAction.COPY] = { x, by, (double) copy_btn_w, (double) btn_h };
         }
 
         public void show_for_selection (double sel_x1, double sel_y1, double sel_x2, double sel_y2, Mtk.Rectangle mon_geom, float scale) {
-            int total_w = BAR_W + SHADOW_PAD * 2;
-            int total_h = BAR_H + SHADOW_PAD * 2 + TOOLTIP_AREA_H;
+            int total_w = total_canvas_w;
+            int total_h = bar_h + SHADOW_PAD * 2 + tooltip_area_h;
             configure_geometry (total_w, total_h, scale);
 
             double gap = 10.0;
             // Align toolbar right edge with selection right edge (classic Snipaste)
-            double bar_x = sel_x2 - (double) BAR_W;
+            double bar_x = sel_x2 - (double) bar_w;
             double bar_y = sel_y2 + gap;
 
             // Flip above selection if near bottom of monitor
-            if (bar_y + (double) BAR_H + 8.0 > (double) (mon_geom.y + mon_geom.height)) {
-                double above_y = sel_y1 - (double) BAR_H - gap;
+            if (bar_y + (double) bar_h + 8.0 > (double) (mon_geom.y + mon_geom.height)) {
+                double above_y = sel_y1 - (double) bar_h - gap;
                 if (above_y >= (double) mon_geom.y + 8.0) {
                     bar_y = above_y;
                 } else {
                     // Selection spans full monitor height: anchor neatly inside bottom-right
-                    bar_y = Math.fmin (sel_y2 - (double) BAR_H - 12.0, (double) (mon_geom.y + mon_geom.height) - (double) BAR_H - 12.0);
+                    bar_y = Math.fmin (sel_y2 - (double) bar_h - 12.0, (double) (mon_geom.y + mon_geom.height) - (double) bar_h - 12.0);
                 }
             }
 
             double min_x = (double) mon_geom.x + 8.0;
-            double max_x = Math.fmax (min_x, (double) (mon_geom.x + mon_geom.width) - (double) BAR_W - 8.0);
+            double max_x = Math.fmax (min_x, (double) (mon_geom.x + mon_geom.width) - (double) bar_w - 8.0);
             bar_x = bar_x.clamp (min_x, max_x);
 
             double min_y = (double) mon_geom.y + 8.0;
-            double max_y = Math.fmax (min_y, (double) (mon_geom.y + mon_geom.height) - (double) BAR_H - 8.0);
+            double max_y = Math.fmax (min_y, (double) (mon_geom.y + mon_geom.height) - (double) bar_h - 8.0);
             bar_y = bar_y.clamp (min_y, max_y);
 
             // Offset by bar_origin_x/y so the visible card aligns exactly to (bar_x, bar_y)
@@ -559,8 +686,8 @@ namespace GalaSnip {
             }
             double lx = stage_x - (double) this.x;
             double ly = stage_y - (double) this.y;
-            return lx >= bar_origin_x && lx <= bar_origin_x + (double) BAR_W &&
-                   ly >= bar_origin_y && ly <= bar_origin_y + (double) BAR_H;
+            return lx >= bar_origin_x && lx <= bar_origin_x + (double) bar_w &&
+                   ly >= bar_origin_y && ly <= bar_origin_y + (double) bar_h;
         }
 
         public bool update_hover_stage (double stage_x, double stage_y) {
@@ -580,13 +707,23 @@ namespace GalaSnip {
             }
         }
 
-        private static string tooltip_for (ToolbarAction act) {
+        private string tooltip_for (ToolbarAction act) {
+            if (zh_locale) {
+                switch (act) {
+                    case ToolbarAction.PIN:    return "贴图到屏幕 (F3)";
+                    case ToolbarAction.EDIT:   return "在 Satty 中标注 (E)";
+                    case ToolbarAction.SAVE:   return "保存截图 (Ctrl+S)";
+                    case ToolbarAction.CANCEL: return "取消 (Esc)";
+                    case ToolbarAction.COPY:   return "复制到剪贴板 (Enter)";
+                    default:                   return "";
+                }
+            }
             switch (act) {
-                case ToolbarAction.PIN:    return "贴图到屏幕 (F3)";
-                case ToolbarAction.EDIT:   return "在 Satty 中标注 (E)";
-                case ToolbarAction.SAVE:   return "保存截图 (Ctrl+S)";
-                case ToolbarAction.CANCEL: return "取消 (Esc)";
-                case ToolbarAction.COPY:   return "复制到剪贴板 (Enter)";
+                case ToolbarAction.PIN:    return "Pin to Screen (F3)";
+                case ToolbarAction.EDIT:   return "Annotate in Satty (E)";
+                case ToolbarAction.SAVE:   return "Save Screenshot (Ctrl+S)";
+                case ToolbarAction.CANCEL: return "Cancel (Esc)";
+                case ToolbarAction.COPY:   return "Copy to Clipboard (Enter)";
                 default:                   return "";
             }
         }
@@ -594,19 +731,19 @@ namespace GalaSnip {
         protected override void draw_content (Cairo.Context cr, int width, int height) {
             double bx = bar_origin_x;
             double by = bar_origin_y;
-            double bw = (double) BAR_W;
-            double bh = (double) BAR_H;
+            double bw = (double) bar_w;
+            double bh = (double) bar_h;
 
             // Elevation shadow (2-layer elementary style)
-            HiDpiUtils.rounded_rect (cr, bx, by + 3.0, bw, bh, 9.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, bx, by + 3.0, bw, bh, 9.0);
             cr.set_source_rgba (0.0, 0.0, 0.0, dark_mode ? 0.44 : 0.18);
             cr.fill ();
-            HiDpiUtils.rounded_rect (cr, bx, by + 1.0, bw, bh, 9.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, bx, by + 1.0, bw, bh, 9.0);
             cr.set_source_rgba (0.0, 0.0, 0.0, dark_mode ? 0.28 : 0.10);
             cr.fill ();
 
             // Toolbar card fill
-            HiDpiUtils.rounded_rect (cr, bx, by, bw, bh, 8.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, bx, by, bw, bh, 8.0);
             if (dark_mode) {
                 cr.set_source_rgba (0.20, 0.20, 0.20, 0.97); // #333333
             } else {
@@ -624,7 +761,7 @@ namespace GalaSnip {
             cr.stroke ();
 
             // Subtle inner top bevel highlight
-            HiDpiUtils.rounded_rect (cr, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, 7.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, 7.0);
             cr.set_source_rgba (1.0, 1.0, 1.0, dark_mode ? 0.10 : 0.75);
             cr.set_line_width (1.0);
             cr.stroke ();
@@ -660,7 +797,7 @@ namespace GalaSnip {
             bool hovered = (hovered_action == act);
 
             if (hovered) {
-                HiDpiUtils.rounded_rect (cr, r.x, r.y, r.w, r.h, 6.0);
+                PantheonPlus.HiDpiUtils.rounded_rect (cr, r.x, r.y, r.w, r.h, 6.0);
                 if (act == ToolbarAction.CANCEL) {
                     cr.set_source_rgba (0.929, 0.325, 0.325, dark_mode ? 0.24 : 0.15);
                 } else {
@@ -762,7 +899,7 @@ namespace GalaSnip {
             bool hovered = (hovered_action == ToolbarAction.COPY);
 
             // Elementary OS 8 Blueberry suggested-action button
-            HiDpiUtils.rounded_rect (cr, r.x, r.y, r.w, r.h, 6.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, r.x, r.y, r.w, r.h, 6.0);
             var grad = new Cairo.Pattern.linear (r.x, r.y, r.x, r.y + r.h);
             if (hovered) {
                 grad.add_color_stop_rgb (0.0, 0.28, 0.61, 0.96);
@@ -779,12 +916,12 @@ namespace GalaSnip {
             cr.stroke ();
 
             // Subtle top inner gloss
-            HiDpiUtils.rounded_rect (cr, r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, 5.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, 5.0);
             cr.set_source_rgba (1.0, 1.0, 1.0, 0.22);
             cr.set_line_width (0.9);
             cr.stroke ();
 
-            // Checkmark icon + "复制" label
+            // Checkmark icon + localized Copy label
             double cy = r.y + r.h * 0.5;
             cr.set_source_rgb (1.0, 1.0, 1.0);
             cr.set_line_cap (Cairo.LineCap.ROUND);
@@ -796,8 +933,9 @@ namespace GalaSnip {
             cr.stroke ();
 
             var layout = Pango.cairo_create_layout (cr);
-            layout.set_font_description (Pango.FontDescription.from_string ("IBM Plex Sans Medium 9.5"));
-            layout.set_text ("复制", -1);
+            layout.set_font_description (copy_font);
+            layout.set_single_paragraph_mode (true);
+            layout.set_text (copy_label, -1);
             int tw, th;
             layout.get_pixel_size (out tw, out th);
             cr.move_to (r.x + 28.0, Math.floor (r.y + (r.h - (double) th) * 0.5));
@@ -811,7 +949,8 @@ namespace GalaSnip {
             }
 
             var layout = Pango.cairo_create_layout (cr);
-            layout.set_font_description (Pango.FontDescription.from_string ("IBM Plex Sans 8.5"));
+            layout.set_font_description (tip_font);
+            layout.set_single_paragraph_mode (true);
             layout.set_text (text, -1);
             int tw, th;
             layout.get_pixel_size (out tw, out th);
@@ -822,7 +961,7 @@ namespace GalaSnip {
             double px = (br.x + br.w * 0.5 - pw * 0.5).clamp (2.0, Math.fmax (2.0, total_w - pw - 2.0));
             double py = bar_origin_y - ph - 5.0;
 
-            HiDpiUtils.rounded_rect (cr, px, py, pw, ph, 5.0);
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, px, py, pw, ph, 5.0);
             cr.set_source_rgba (0.09, 0.10, 0.12, 0.90);
             cr.fill_preserve ();
             cr.set_source_rgba (1.0, 1.0, 1.0, 0.15);

@@ -12,24 +12,23 @@ set -euo pipefail
 #     resident in the system tray even when their window is hidden
 #   - Shift+Left-Click, Middle-Click, and Right-Click "打开新实例" / "New Instance" always
 #     bypass tray wake and launch a fresh instance directly
-#   - Right-click virtual workspace deletion (dock_workspace_right_click_delete=true): right-clicking
-#     a virtual workspace item on the Dock moves all its non-sticky windows (including hidden ones)
-#     to an adjacent workspace and lets Gala/Mutter dynamic workspaces remove the emptied workspace
+#   - Centralized live settings in src/DockSettings.vala (watching ~/.config/pantheon-plus/ with
+#     WATCH_MOVES + debounce, honoring XDG_CONFIG_HOME)
 #   - Hover micro-zoom animation (dock_hover_zoom=true): continuous pointer-driven raised-cosine
 #     wave (1.16x peak, -4px upward lift from bottom-center pivot, C1 outward anti-crowding
 #     breathing, 0.92x/+1.5px tactile keycap press) with critically-damped springs on native
 #     Gdk.FrameClock (200Hz GPU-composited Gtk.Snapshot transform, 0% idle CPU auto-stop)
-#
-#   - Virtual workspace management & pull-to-window UX (pantheon-dock-pull-window-and-workspace-ux.patch):
+#   - Virtual workspace management, Genie minimize & pull-to-window UX (pantheon-dock-pull-window-and-workspace-ux.patch):
 #       * Active workspace bottom indicator dot (dock_workspace_active_dot=true): uniform workspace
 #         card background/shadow with the exact same bottom indicator dot as app launchers
 #       * Middle-click closes virtual desktop (dock_workspace_middle_click_delete=true, fallback
-#         dock_workspace_right_click_delete)
+#         dock_workspace_right_click_delete) and migrates all non-sticky windows to adjacent workspace
 #       * Right-click virtual desktop expands a macOS Dock folder-grid popover with draggable 48px
 #         window tiles (left-click focus, middle-click close, drag onto workspaces or out to desktop)
 #       * Drag Dock app icons onto right-side virtual desktops (or '+' new workspace) to move windows
-#       * Pull Dock app icons upward to smoothly morph into windows (dock_pull_to_window=true) with
-#         full protection against accidental unpinning
+#       * Pull Dock app icons upward to smoothly morph into continuously dragged windows (dock_pull_to_window=true)
+#       * Modifier-key (Ctrl/Shift/Alt) Dock icon reordering on Wayland + clean dimmed placeholder
+#       * Click active Dock icon to minimize with macOS Genie Effect (tiiib exact icon coords & size)
 #
 # Installed to /usr/local/bin/io.elementary.dock (ahead of /usr/bin in Gala's PATH), so it
 # survives package upgrades without touching system /usr/bin/io.elementary.dock.
@@ -40,7 +39,6 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 source "${REPO_ROOT}/lib/distro.sh"
 
 PATCH_TRAY_WAKE="${SCRIPT_DIR}/pantheon-dock-tray-wake-and-shift-new-instance.patch"
-PATCH_WS_DELETE="${SCRIPT_DIR}/pantheon-dock-workspace-right-click-delete.patch"
 PATCH_HOVER_ZOOM="${SCRIPT_DIR}/pantheon-dock-hover-micro-zoom.patch"
 PATCH_PULL_WS_UX="${SCRIPT_DIR}/pantheon-dock-pull-window-and-workspace-ux.patch"
 
@@ -79,7 +77,6 @@ git clone --filter=blob:none --branch "$TAG" https://github.com/elementary/dock.
 
 echo "==> Applying pantheon-plus Dock patches..."
 git -C "$WORKDIR/src" apply "$PATCH_TRAY_WAKE"
-git -C "$WORKDIR/src" apply "$PATCH_WS_DELETE"
 git -C "$WORKDIR/src" apply "$PATCH_HOVER_ZOOM"
 git -C "$WORKDIR/src" apply "$PATCH_PULL_WS_UX"
 

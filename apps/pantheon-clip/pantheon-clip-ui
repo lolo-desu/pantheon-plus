@@ -131,17 +131,35 @@ try:
 except (ValueError, ImportError):
     PantheonWayland = None
 
-DATA_DIR = Path(
-    os.environ.get("PANTHEON_CLIP_DATA_DIR")
-    or (Path.home() / ".local" / "share" / "pantheon-clip")
+XDG_DATA_HOME = Path(
+    os.path.expanduser(
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    )
+)
+XDG_CONFIG_HOME = Path(
+    os.path.expanduser(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    )
+)
+CONFIG_DIR = XDG_CONFIG_HOME / "pantheon-plus"
+SETTINGS_CONF = CONFIG_DIR / "settings.conf"
+_ENV_DATA_DIR = os.environ.get("PANTHEON_CLIP_DATA_DIR")
+DATA_DIR = (
+    Path(os.path.expanduser(_ENV_DATA_DIR))
+    if _ENV_DATA_DIR
+    else (XDG_DATA_HOME / "pantheon-clip")
 )
 IMAGES_DIR = DATA_DIR / "images"
 HISTORY_FILE = DATA_DIR / "history.json"
 LOCK_FILE = DATA_DIR / ".lock"
 TOGGLE_CLOSE_STAMP = DATA_DIR / ".toggle_closed_at"
 
-WINDOW_WIDTH = 340
-WINDOW_HEIGHT = 460
+BASE_WINDOW_WIDTH = 340
+BASE_WINDOW_HEIGHT = 460
+MAX_MONITOR_HEIGHT_FRACTION = 0.75
+BASE_THUMB_MAX_W = 236
+BASE_THUMB_MAX_H = 76
+ROW_CHROME_WIDTH_OVERHEAD = 104
 
 # Debounce timings (tuned for Gala Wayland + Pantheon dual-daemon / key-repeat)
 TOGGLE_OPEN_DEBOUNCE_SEC = 0.55
@@ -250,7 +268,7 @@ window.clip-window.clip-dark list.clip-list > row.clip-row:selected {
 }
 
 .clip-section-header {
-    font-size: 11px;
+    font-size: 0.85rem;
     font-weight: 600;
     color: alpha(@fg_color, 0.56);
     padding: 8px 14px 4px 14px;
@@ -267,14 +285,14 @@ separator.clip-row-sep {
 }
 
 .clip-text-preview {
-    font-size: 13px;
+    font-size: 1rem;
     font-weight: 400;
     line-height: 1.38;
     color: @fg_color;
 }
 
 .clip-meta {
-    font-size: 11px;
+    font-size: 0.85rem;
     color: alpha(@fg_color, 0.58);
 }
 
@@ -334,18 +352,18 @@ window.clip-window row.clip-row button.flat.image-button.clip-row-btn.delete-btn
 }
 
 .clip-empty-title {
-    font-size: 14px;
+    font-size: 1.08rem;
     font-weight: 600;
     color: alpha(@fg_color, 0.72);
 }
 
 .clip-empty-subtitle {
-    font-size: 12px;
+    font-size: 0.92rem;
     color: alpha(@fg_color, 0.52);
 }
 
 .clip-footer {
-    font-size: 10.5px;
+    font-size: 0.82rem;
     color: alpha(@fg_color, 0.50);
     padding: 5px 10px;
 }
@@ -564,6 +582,79 @@ def copy_item_to_clipboard(item: dict[str, Any]) -> bool:
         return False
 
 
+def get_text_scaling_factor() -> float:
+    try:
+        src = Gio.SettingsSchemaSource.get_default()
+        if src is not None:
+            schema = src.lookup("org.gnome.desktop.interface", True)
+            if schema is not None and schema.has_key("text-scaling-factor"):
+                val = float(Gio.Settings.new("org.gnome.desktop.interface").get_double("text-scaling-factor"))
+                if 0.5 <= val <= 3.0:
+                    return val
+    except Exception:
+        pass
+    try:
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            xft_dpi = int(settings.get_property("gtk-xft-dpi"))
+            if xft_dpi > 0:
+                val = xft_dpi / (96.0 * 1024.0)
+                if 0.5 <= val <= 3.0:
+                    return val
+    except Exception:
+        pass
+    return 1.0
+
+
+def get_active_monitor_geometry(display: Gdk.Display | None) -> tuple[int, int]:
+    fallback = (1920, 1080)
+    if display is None:
+        return fallback
+    try:
+        monitors = display.get_monitors()
+        n = monitors.get_n_items() if monitors is not None else 0
+    except Exception:
+        return fallback
+    if n <= 0:
+        return fallback
+
+    chosen = None
+    for i in range(n):
+        cand = monitors.get_item(i)
+        if cand is None:
+            continue
+        geom = cand.get_geometry()
+        if geom.x == 0 and geom.y == 0:
+            chosen = cand
+            break
+    if chosen is None:
+        chosen = monitors.get_item(0)
+    if chosen is None:
+        return fallback
+    geom = chosen.get_geometry()
+    if geom.width > 0 and geom.height > 0:
+        return (geom.width, geom.height)
+    return fallback
+
+
+def compute_popup_metrics(display: Gdk.Display | None) -> tuple[int, int, int, int, int]:
+    """Compute (win_w, max_win_h, max_list_h, thumb_max_w, thumb_max_h) dynamically."""
+    mon_w, mon_h = get_active_monitor_geometry(display)
+    font_scale = max(1.0, min(2.0, get_text_scaling_factor()))
+
+    max_win_h = max(320, int(mon_h * MAX_MONITOR_HEIGHT_FRACTION))
+    max_win_w = max(300, int(mon_w * 0.45))
+    win_w = min(max_win_w, max(BASE_WINDOW_WIDTH, int(round(BASE_WINDOW_WIDTH * min(font_scale, 1.4)))))
+
+    # Estimate headerbar + separators + footer chrome scaled by font_scale
+    chrome_h = max(92, int(round(98 * font_scale)))
+    max_list_h = max(200, max_win_h - chrome_h)
+
+    thumb_max_w = max(140, win_w - ROW_CHROME_WIDTH_OVERHEAD)
+    thumb_max_h = max(64, int(round(BASE_THUMB_MAX_H * (thumb_max_w / float(BASE_THUMB_MAX_W)))))
+    return (win_w, max_win_h, max_list_h, thumb_max_w, thumb_max_h)
+
+
 class ClipboardRow(Gtk.ListBoxRow):
     def __init__(
         self,
@@ -571,6 +662,8 @@ class ClipboardRow(Gtk.ListBoxRow):
         on_toggle_pin,
         on_delete,
         on_pin_to_screen=None,
+        thumb_max_w: int = BASE_THUMB_MAX_W,
+        thumb_max_h: int = BASE_THUMB_MAX_H,
     ) -> None:
         super().__init__()
         self.item = item
@@ -605,13 +698,14 @@ class ClipboardRow(Gtk.ListBoxRow):
                     pic = Gtk.Picture.new_for_paintable(tex)
                     pic.set_content_fit(Gtk.ContentFit.CONTAIN)
                     pic.set_can_shrink(True)
-                    max_w, max_h = 236, 76
+                    max_w, max_h = thumb_max_w, thumb_max_h
                     if w > 0 and h > 0:
                         scale = min(max_w / w, max_h / h, 1.0)
                         disp_w = max(44, int(round(w * scale)))
                         disp_h = max(28, int(round(h * scale)))
                     else:
-                        disp_w, disp_h = 180, 72
+                        disp_w = max(120, int(round(max_w * 0.76)))
+                        disp_h = max(48, int(round(max_h * 0.95)))
                     pic.set_size_request(disp_w, disp_h)
                     thumb_frame.append(pic)
                 except Exception:
@@ -731,11 +825,16 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
         self._clear_confirm_armed = False
         self._clear_confirm_source_id: int | None = None
 
+        self._win_w, self._max_win_h, self._max_list_h, self._thumb_max_w, self._thumb_max_h = (
+            compute_popup_metrics(Gdk.Display.get_default())
+        )
+        default_h = min(self._max_win_h, max(320, BASE_WINDOW_HEIGHT))
+
         self.add_css_class("clip-window")
         if prefer_dark:
             self.add_css_class("clip-dark")
-        self.set_default_size(WINDOW_WIDTH, WINDOW_HEIGHT)
-        self.set_size_request(WINDOW_WIDTH, WINDOW_HEIGHT)
+        self.set_default_size(self._win_w, default_h)
+        self.set_size_request(self._win_w, min(280, self._max_win_h))
         self.set_modal(False)
         self.set_decorated(True)
         self.set_resizable(False)
@@ -800,6 +899,7 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
 
         self.stack = Gtk.Stack()
         self.stack.set_vexpand(True)
+        self.stack.set_vhomogeneous(False)
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(90)
         root.append(self.stack)
@@ -808,7 +908,9 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
         self.scrolled.add_css_class("clip-scroll")
         self.scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.scrolled.set_vexpand(True)
-        self.scrolled.set_propagate_natural_height(False)
+        self.scrolled.set_propagate_natural_height(True)
+        self.scrolled.set_min_content_height(min(200, self._max_list_h))
+        self.scrolled.set_max_content_height(self._max_list_h)
 
         self.listbox = Gtk.ListBox()
         self.listbox.add_css_class("clip-list")
@@ -1138,6 +1240,8 @@ class ClipboardPopupWindow(*_CLIP_WINDOW_BASES):
                 on_toggle_pin=self._on_toggle_pin,
                 on_delete=self._on_delete_item,
                 on_pin_to_screen=self._on_pin_to_screen,
+                thumb_max_w=self._thumb_max_w,
+                thumb_max_h=self._thumb_max_h,
             )
             self.listbox.append(row)
 

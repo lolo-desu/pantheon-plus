@@ -489,25 +489,31 @@ private:
         }
 
         // Fallback if output names do not match (e.g. XWAYLAND0 vs DP-1):
-        // derive uniform scale from total bounding box width.
+        // derive uniform scale from total bounding box width, with symmetric X & Y origin translation.
         int wlMinX = std::numeric_limits<int>::max(), wlMaxX = std::numeric_limits<int>::min();
+        int wlMinY = std::numeric_limits<int>::max();
         int xMinX = std::numeric_limits<int>::max(), xMaxX = std::numeric_limits<int>::min();
+        int xMinY = std::numeric_limits<int>::max();
         for (const auto &[id, entry] : wlOutputs_) {
-            if (entry->hasPos && entry->hasSize && entry->w > 0) {
+            if (entry->hasPos && entry->hasSize && entry->w > 0 && entry->h > 0) {
                 wlMinX = std::min(wlMinX, entry->x);
                 wlMaxX = std::max(wlMaxX, entry->x + entry->w);
+                wlMinY = std::min(wlMinY, entry->y);
             }
         }
         for (const auto &xo : xOutputs_) {
-            xMinX = std::min(xMinX, xo.x);
-            xMaxX = std::max(xMaxX, xo.x + xo.w);
+            if (xo.w > 0 && xo.h > 0) {
+                xMinX = std::min(xMinX, xo.x);
+                xMaxX = std::max(xMaxX, xo.x + xo.w);
+                xMinY = std::min(xMinY, xo.y);
+            }
         }
         if (wlMaxX > wlMinX && xMaxX > xMinX) {
             double s = static_cast<double>(xMaxX - xMinX) /
                        static_cast<double>(wlMaxX - wlMinX);
             if (std::abs(s - 1.0) > 0.01) {
                 int nx = xMinX + static_cast<int>(std::lround((r.left() - wlMinX) * s));
-                int ny = static_cast<int>(std::lround(r.top() * s));
+                int ny = xMinY + static_cast<int>(std::lround((r.top() - wlMinY) * s));
                 int nw = std::max(0, static_cast<int>(std::lround(r.width() * s)));
                 int nh = std::max(0, static_cast<int>(std::lround(r.height() * s)));
                 Rect out;

@@ -94,6 +94,25 @@ run() {
     fi
 }
 
+gtk4_needs_spinner_fix() {
+    if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists gtk4 2>/dev/null; then
+        pkg-config --atleast-version=4.24 gtk4 2>/dev/null
+        return $?
+    fi
+    local gtk4_ver=""
+    gtk4_ver="$(detect_installed_pkg_version gtk4 libgtk-4-1 2>/dev/null || true)"
+    if [[ -n "$gtk4_ver" ]] && printf '4.24\n%s\n' "$gtk4_ver" | sort -V -C 2>/dev/null; then
+        return 0
+    fi
+    return 1
+}
+
+has_systemd_user() {
+    command -v systemctl >/dev/null 2>&1 \
+        && [[ -d /run/systemd/system ]] \
+        && systemctl --user show-environment >/dev/null 2>&1
+}
+
 install_deps() {
     echo "==> Dependencies for ${DISTRO_PRETTY} (family=${DISTRO_FAMILY}):"
     if [[ "$DISTRO_FAMILY" == "debian" ]]; then
@@ -167,7 +186,29 @@ install_theme() {
     fi
 
     run install -Dm644 "${REPO_ROOT}/theme/gtk-3.0/gtk.css" "${XDG_CONFIG_HOME}/gtk-3.0/gtk.css"
-    run install -Dm644 "${REPO_ROOT}/theme/gtk-4.0/gtk.css" "${XDG_CONFIG_HOME}/gtk-4.0/gtk.css"
+    local gtk4_dst="${XDG_CONFIG_HOME}/gtk-4.0/gtk.css"
+    local gtk4_fix_src="${REPO_ROOT}/theme/gtk-4.0/gtk424-spinner-fix.css"
+    local gtk4_fix_dst="${XDG_CONFIG_HOME}/gtk-4.0/gtk424-spinner-fix.css"
+    if gtk4_needs_spinner_fix && [[ -f "$gtk4_fix_src" ]]; then
+        echo "  GTK >= 4.24 detected: applying gtk424-spinner-fix.css workaround"
+        run install -Dm644 "$gtk4_fix_src" "$gtk4_fix_dst"
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] compose ${gtk4_dst} from theme/gtk-4.0/gtk.css + theme/gtk-4.0/gtk424-spinner-fix.css"
+        else
+            {
+                cat "${REPO_ROOT}/theme/gtk-4.0/gtk.css"
+                printf '\n'
+                cat "$gtk4_fix_src"
+            } > "${gtk4_dst}.tmp"
+            mv -f "${gtk4_dst}.tmp" "$gtk4_dst"
+        fi
+    else
+        echo "  GTK < 4.24 (or not detected): installing base gtk.css without GTK 4.24 spinner workaround"
+        run install -Dm644 "${REPO_ROOT}/theme/gtk-4.0/gtk.css" "$gtk4_dst"
+        if [[ -f "$gtk4_fix_dst" ]]; then
+            run rm -f "$gtk4_fix_dst"
+        fi
+    fi
     run install -Dm644 "${REPO_ROOT}/theme/fontconfig/fonts.conf" "${XDG_CONFIG_HOME}/fontconfig/fonts.conf"
     if command -v fc-cache >/dev/null 2>&1; then
         run fc-cache -fv
@@ -236,12 +277,24 @@ install_apps() {
         run update-desktop-database "${XDG_DATA_HOME}/applications" || true
     fi
 
-    if command -v systemctl >/dev/null 2>&1; then
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        if has_systemd_user; then
+            run systemctl --user daemon-reload
+            run systemctl --user enable --now pantheon-clip.service
+            run systemctl --user restart pantheon-clip.service
+            run systemctl --user enable --now pantheon-launcher.service
+            run systemctl --user restart pantheon-launcher.service
+        else
+            echo "[dry-run] skipping systemctl --user (no active systemd user session detected)"
+        fi
+    elif has_systemd_user; then
         run systemctl --user daemon-reload
         run systemctl --user enable --now pantheon-clip.service
         run systemctl --user restart pantheon-clip.service
         run systemctl --user enable --now pantheon-launcher.service
         run systemctl --user restart pantheon-launcher.service
+    else
+        echo "Note: systemd --user session not active; unit files installed to ${SYSTEMD_USER_DIR} without starting services." >&2
     fi
 }
 

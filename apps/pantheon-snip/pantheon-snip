@@ -1825,6 +1825,62 @@ class SnipApp(Gtk.Application):
         self._held_for_quit = False
         self._post_close_cb = None
 
+    @staticmethod
+    def _detect_primary_monitor_index(
+        mon_objs: list[Gdk.Monitor],
+        geoms: list[Gdk.Rectangle],
+        min_x: int,
+        min_y: int,
+    ) -> int:
+        # 1. Query Mutter DisplayConfig.GetCurrentState() for the explicit is-primary flag.
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            res = bus.call_sync(
+                "org.gnome.Mutter.DisplayConfig",
+                "/org/gnome/Mutter/DisplayConfig",
+                "org.gnome.Mutter.DisplayConfig",
+                "GetCurrentState",
+                None,
+                None,
+                Gio.DBusCallFlags.NO_AUTO_START,
+                300,
+                None,
+            )
+            _serial, _monitors, logical_monitors, _props = res.unpack()
+            primary_connectors: set[str] = set()
+            primary_pos: tuple[int, int] | None = None
+            for lm in logical_monitors:
+                lm_x, lm_y, _scale, _transform, is_primary, lm_mons, _lm_props = lm
+                if is_primary:
+                    primary_pos = (int(lm_x), int(lm_y))
+                    for m_entry in lm_mons:
+                        if m_entry and m_entry[0]:
+                            primary_connectors.add(str(m_entry[0]))
+                    break
+
+            if primary_connectors:
+                for i, m in enumerate(mon_objs):
+                    conn = m.get_connector() if hasattr(m, "get_connector") else None
+                    if conn and conn in primary_connectors:
+                        return i
+            if primary_pos is not None:
+                for i, g in enumerate(geoms):
+                    if (g.x, g.y) == primary_pos:
+                        return i
+        except Exception:
+            pass
+
+        # 2. Wayland/Mutter primary convention: monitor anchored at origin (0, 0).
+        for i, g in enumerate(geoms):
+            if g.x == 0 and g.y == 0:
+                return i
+
+        # 3. Fallback to top-leftmost bounding monitor, then index 0.
+        for i, g in enumerate(geoms):
+            if g.x == min_x and g.y == min_y:
+                return i
+        return 0
+
     def do_activate(self) -> None:
         self.dark_mode = detect_dark_mode(self.theme_override)
         apply_gtk_color_scheme(self.dark_mode)
@@ -1850,7 +1906,11 @@ class SnipApp(Gtk.Application):
 
         monitors = display.get_monitors()
         n = monitors.get_n_items()
-        geoms = [monitors.get_item(i).get_geometry() for i in range(n)]
+        if n == 0:
+            self.quit()
+            return
+        mon_objs = [monitors.get_item(i) for i in range(n)]
+        geoms = [m.get_geometry() for m in mon_objs]
         min_x = min(g.x for g in geoms)
         min_y = min(g.y for g in geoms)
         max_x = max(g.x + g.width for g in geoms)
@@ -1862,13 +1922,7 @@ class SnipApp(Gtk.Application):
         sx = img_w / total_w
         sy = img_h / total_h
 
-        # Identify primary monitor (0,0) so it maps LAST and receives focus,
-        # allowing Gala's PanelWindow to natively hide both Wingpanel and Dock.
-        primary_idx = 0
-        for i, g in enumerate(geoms):
-            if g.x == min_x and g.y == min_y:
-                primary_idx = i
-                break
+        primary_idx = self._detect_primary_monitor_index(mon_objs, geoms, min_x, min_y)
 
         secondary_wins: list[SnipOverlayWindow] = []
         primary_win: SnipOverlayWindow | None = None

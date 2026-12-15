@@ -107,7 +107,7 @@ namespace GalaPopShell {
                     if (ws != null) {
                         int ws_idx = ws.index ();
                         if (ws_idx >= 0 && ws_idx != active_ws_idx) {
-                            string ws_label = "工作区 %d".printf (ws_idx + 1);
+                            string ws_label = (is_zh_locale () ? "工作区 %d" : "Workspace %d").printf (ws_idx + 1);
                             description = (app_name.length > 0)
                                 ? "%s · %s".printf (app_name, ws_label)
                                 : ws_label;
@@ -325,6 +325,8 @@ namespace GalaPopShell {
                 case "io.elementary.notifications":
                 case "io.elementary.pantheon.launcher":
                 case "pantheon-launcher":
+                case "io.elementary.pantheon.clip":
+                case "pantheon-clip":
                 case "gala-snip":
                 case "pantheon-snip":
                 case "io.pantheon.snip.pin":
@@ -460,6 +462,17 @@ namespace GalaPopShell {
             }
 
             return null;
+        }
+
+        private static bool is_zh_locale () {
+            unowned string[] langs = Intl.get_language_names ();
+            if (langs.length > 0 && langs[0] != null) {
+                return langs[0].ascii_down ().has_prefix ("zh");
+            }
+            unowned string? env = Environment.get_variable ("LC_MESSAGES")
+                ?? Environment.get_variable ("LC_ALL")
+                ?? Environment.get_variable ("LANG");
+            return env != null && env.ascii_down ().has_prefix ("zh");
         }
 
         private static inline uint64 entity_to_key (uint32 gen, uint32 id) {

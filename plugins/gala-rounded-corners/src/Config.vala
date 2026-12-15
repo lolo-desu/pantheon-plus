@@ -34,9 +34,8 @@ namespace GalaRoundedCorners {
         public signal void changed ();
 
         private GenericSet<string> excluded_classes;
-        private File? config_file = null;
+        private string config_path;
         private FileMonitor? monitor = null;
-        private uint reload_source_id = 0;
 
         private const string[] BUILTIN_EXCLUDES = {
             "gala",
@@ -47,27 +46,21 @@ namespace GalaRoundedCorners {
             "io.pantheon.snip.pin",
             "pantheon-snip",
             "io.elementary.pantheon.launcher",
-            "pantheon-launcher"
+            "pantheon-launcher",
+            "io.elementary.pantheon.clip",
+            "pantheon-clip"
         };
 
         public Config () {
             excluded_classes = new GenericSet<string> (str_hash, str_equal);
             reset_defaults ();
 
-            string conf_path = Path.build_filename (
-                Environment.get_user_config_dir (),
-                "gala-rounded-corners.conf"
-            );
-            config_file = File.new_for_path (conf_path);
+            config_path = PantheonPlus.SettingsConf.config_path ("gala-rounded-corners.conf");
             load ();
             start_monitor ();
         }
 
         public void stop () {
-            if (reload_source_id != 0) {
-                Source.remove (reload_source_id);
-                reload_source_id = 0;
-            }
             if (monitor != null) {
                 monitor.cancel ();
                 monitor = null;
@@ -117,113 +110,56 @@ namespace GalaRoundedCorners {
 
         public void load () {
             reset_defaults ();
-            if (config_file == null || !config_file.query_exists ()) {
-                return;
-            }
-
-            try {
-                uint8[] contents;
-                config_file.load_contents (null, out contents, null);
-                string text = (string) contents;
-
-                foreach (string raw_line in text.split ("\n")) {
-                    string line = raw_line.strip ();
-                    if (line.length == 0 || line.has_prefix ("#") || line.has_prefix (";") || line.has_prefix ("[")) {
-                        continue;
-                    }
-                    int eq = line.index_of_char ('=');
-                    if (eq <= 0) {
-                        continue;
-                    }
-                    string key = line.substring (0, eq).strip ().down ();
-                    string val = line.substring (eq + 1).strip ();
-
-                    switch (key) {
-                        case "enabled":
-                            enabled = parse_bool (val, true);
-                            break;
-                        case "radius":
-                            double r = double.parse (val);
-                            if (r >= 0.0 && r <= 48.0) {
-                                radius = (float) r;
+            var entries = PantheonPlus.SettingsConf.read_file (config_path, true);
+            entries.foreach ((key, val) => {
+                switch (key) {
+                    case "enabled":
+                        enabled = PantheonPlus.SettingsConf.parse_bool (val, true);
+                        break;
+                    case "radius":
+                        double r = 0.0;
+                        if (double.try_parse (val, out r) && r >= 0.0 && r <= 48.0) {
+                            radius = (float) r;
+                        }
+                        break;
+                    case "keep_csd_shadows":
+                        keep_csd_shadows = PantheonPlus.SettingsConf.parse_bool (val, true);
+                        break;
+                    case "round_in_overview":
+                        round_in_overview = PantheonPlus.SettingsConf.parse_bool (val, true);
+                        break;
+                    case "border_alpha":
+                        if (val.down () == "auto") {
+                            border_alpha = BORDER_ALPHA_AUTO;
+                        } else {
+                            double ba = 0.0;
+                            if (double.try_parse (val, out ba) && ba >= 0.0 && ba <= 1.0) {
+                                border_alpha = (float) ba;
                             }
-                            break;
-                        case "keep_csd_shadows":
-                            keep_csd_shadows = parse_bool (val, true);
-                            break;
-                        case "round_in_overview":
-                            round_in_overview = parse_bool (val, true);
-                            break;
-                        case "border_alpha":
-                            if (val.down () == "auto") {
-                                border_alpha = BORDER_ALPHA_AUTO;
-                            } else {
-                                double ba = double.parse (val);
-                                if (ba >= 0.0 && ba <= 1.0) {
-                                    border_alpha = (float) ba;
-                                }
+                        }
+                        break;
+                    case "debug":
+                        debug_logging = PantheonPlus.SettingsConf.parse_bool (val, false);
+                        break;
+                    case "exclude":
+                        foreach (string item in val.split (",")) {
+                            string cleaned = item.strip ().down ();
+                            if (cleaned.length > 0) {
+                                excluded_classes.add (cleaned);
                             }
-                            break;
-                        case "debug":
-                            debug_logging = parse_bool (val, false);
-                            break;
-                        case "exclude":
-                            foreach (string item in val.split (",")) {
-                                string cleaned = item.strip ().down ();
-                                if (cleaned.length > 0) {
-                                    excluded_classes.add (cleaned);
-                                }
-                            }
-                            break;
-                        default:
-                            break;
-                    }
+                        }
+                        break;
+                    default:
+                        break;
                 }
-            } catch (Error e) {
-                warning ("gala-rounded-corners: failed to read config: %s", e.message);
-            }
-        }
-
-        private static bool parse_bool (string val, bool fallback) {
-            string low = val.down ();
-            if (low == "true" || low == "1" || low == "yes" || low == "on") {
-                return true;
-            }
-            if (low == "false" || low == "0" || low == "no" || low == "off") {
-                return false;
-            }
-            return fallback;
+            });
         }
 
         private void start_monitor () {
-            if (config_file == null) {
-                return;
-            }
-            try {
-                monitor = config_file.monitor_file (FileMonitorFlags.NONE, null);
-                monitor.changed.connect ((f, other, ev) => {
-                    if (ev == FileMonitorEvent.CHANGES_DONE_HINT ||
-                        ev == FileMonitorEvent.CREATED ||
-                        ev == FileMonitorEvent.DELETED ||
-                        ev == FileMonitorEvent.MOVED_IN) {
-                        schedule_reload ();
-                    }
-                });
-            } catch (Error e) {
-                debug ("gala-rounded-corners: config FileMonitor unavailable: %s", e.message);
-            }
-        }
-
-        private void schedule_reload () {
-            if (reload_source_id != 0) {
-                Source.remove (reload_source_id);
-            }
-            reload_source_id = Timeout.add (150, () => {
-                reload_source_id = 0;
+            monitor = PantheonPlus.SettingsConf.watch_file (config_path, () => {
                 load ();
                 changed ();
-                return Source.REMOVE;
-            });
+            }, 150);
         }
     }
 }

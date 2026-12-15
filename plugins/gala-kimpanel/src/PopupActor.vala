@@ -218,40 +218,13 @@ namespace GalaKimpanel {
             queue_redraw ();
         }
 
-        // Compute smallest integer step q <= 8 so q * scale is an exact integer
-        // (e.g. 1.25 -> 4, 1.5 -> 2, 1.75 -> 4, 2.0 -> 1) for 1:1 physical pixels.
-        private static int scale_alignment_quantum (float scale) {
-            for (int q = 1; q <= 8; q++) {
-                float prod = scale * (float) q;
-                if (Math.fabsf (prod - Math.roundf (prod)) < 0.002f) {
-                    return q;
-                }
-            }
-            return 1;
-        }
-
-        private static int align_up (int val, int quantum) {
-            if (quantum <= 1) {
-                return val;
-            }
-            int rem = val % quantum;
-            return rem == 0 ? val : val + (quantum - rem);
-        }
-
-        private static int snap_nearest (int val, int quantum) {
-            if (quantum <= 1) {
-                return val;
-            }
-            return (int) Math.round ((double) val / (double) quantum) * quantum;
-        }
-
         private bool apply_canvas_geometry () {
             if (current_layout == null) {
                 return false;
             }
-            int quantum = scale_alignment_quantum (current_scale);
-            int w = align_up ((int) Math.ceil (current_layout.total_w), quantum);
-            int h = align_up ((int) Math.ceil (current_layout.total_h), quantum);
+            int quantum = PantheonPlus.HiDpiUtils.alignment_quantum (current_scale);
+            int w = PantheonPlus.HiDpiUtils.align_up ((int) Math.ceil (current_layout.total_w), quantum);
+            int h = PantheonPlus.HiDpiUtils.align_up ((int) Math.ceil (current_layout.total_h), quantum);
 
             bool scale_changed = Math.fabsf (current_scale - canvas_scale) > 0.001f;
             bool size_changed = (w != canvas_w || h != canvas_h);
@@ -397,11 +370,11 @@ namespace GalaKimpanel {
             // Snap actor origin relative to monitor origin onto an exact
             // scale-alignment quantum (e.g. multiple of 4px at 1.25x => exact
             // integer physical pixel 5n, zero subpixel sampling blur).
-            int quantum = scale_alignment_quantum (current_scale);
+            int quantum = PantheonPlus.HiDpiUtils.alignment_quantum (current_scale);
             int rel_x = (int) Math.round ((card_x - ThemePalette.SHADOW_LEFT) - (double) mon.x);
             int rel_y = (int) Math.round ((card_y - ThemePalette.SHADOW_TOP) - (double) mon.y);
-            float actor_x = (float) (mon.x + snap_nearest (rel_x, quantum));
-            float actor_y = (float) (mon.y + snap_nearest (rel_y, quantum));
+            float actor_x = (float) (mon.x + PantheonPlus.HiDpiUtils.snap_nearest (rel_x, quantum));
+            float actor_y = (float) (mon.y + PantheonPlus.HiDpiUtils.snap_nearest (rel_y, quantum));
             set_position (actor_x, actor_y);
         }
 

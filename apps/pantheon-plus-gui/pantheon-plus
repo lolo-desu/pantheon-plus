@@ -49,8 +49,17 @@ APP_TITLE = "Pantheon Plus"
 APP_VERSION = "1.0"
 
 HOME = Path.home()
-XDG_CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME") or (HOME / ".config"))
-XDG_DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or (HOME / ".local" / "share"))
+XDG_CONFIG_HOME = Path(
+    os.path.expanduser(os.environ.get("XDG_CONFIG_HOME") or str(HOME / ".config"))
+)
+XDG_DATA_HOME = Path(
+    os.path.expanduser(os.environ.get("XDG_DATA_HOME") or str(HOME / ".local" / "share"))
+)
+XDG_STATE_HOME = Path(
+    os.path.expanduser(os.environ.get("XDG_STATE_HOME") or str(HOME / ".local" / "state"))
+)
+
+ENHANCED_ICON_THEMES = ("elementary-pantheon-milo", "elementary-pantheon-plus")
 
 PANTHEON_PLUS_DIR = XDG_CONFIG_HOME / "pantheon-plus"
 SETTINGS_CONF = PANTHEON_PLUS_DIR / "settings.conf"
@@ -512,6 +521,105 @@ def discover_wingpanel_indicators_dir() -> str:
         if matches:
             return matches[0]
     return "/usr/lib/wingpanel-9"
+
+
+def discover_gala_plugin_dirs() -> list[str]:
+    """Discover Gala plugin directories across Arch, Fedora, and Debian/Ubuntu multiarch."""
+    dirs: list[str] = []
+    seen: set[str] = set()
+
+    def _add_if_dir(path: str) -> None:
+        norm = os.path.normpath(path)
+        if norm not in seen and os.path.isdir(norm):
+            seen.add(norm)
+            dirs.append(norm)
+
+    for candidate in (
+        "/usr/local/lib/gala/plugins",
+        "/usr/lib/gala/plugins",
+        "/usr/lib/x86_64-linux-gnu/gala/plugins",
+        "/usr/lib64/gala/plugins",
+    ):
+        _add_if_dir(candidate)
+
+    for pat in ("/usr/local/lib/*/gala/plugins", "/usr/lib/*/gala/plugins"):
+        for match in sorted(glob.glob(pat)):
+            _add_if_dir(match)
+
+    try:
+        proc = subprocess.run(
+            ["pkg-config", "--variable=pluginsdir", "gala"],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+        )
+        val = proc.stdout.strip()
+        if proc.returncode == 0 and val:
+            _add_if_dir(val)
+    except Exception:
+        pass
+
+    if not dirs:
+        return ["/usr/local/lib/gala/plugins"]
+    return dirs
+
+
+def find_gala_plugin(filename: str) -> str:
+    """Resolve a Gala plugin .so across discovered multiarch plugin directories."""
+    dirs = discover_gala_plugin_dirs()
+    for d in dirs:
+        candidate = os.path.join(d, filename)
+        if os.path.isfile(candidate):
+            return candidate
+    return os.path.join(dirs[0], filename)
+
+
+def discover_portal_binary() -> str:
+    """Discover xdg-desktop-portal-pantheon binary across libexec/lib and multiarch paths."""
+    candidates: list[str] = [
+        "/usr/local/libexec/xdg-desktop-portal-pantheon",
+        "/usr/local/lib/xdg-desktop-portal-pantheon",
+        "/usr/libexec/xdg-desktop-portal-pantheon",
+        "/usr/lib/xdg-desktop-portal-pantheon",
+    ]
+    for pat in (
+        "/usr/local/lib/*/xdg-desktop-portal-pantheon",
+        "/usr/lib/*/xdg-desktop-portal-pantheon",
+    ):
+        candidates.extend(sorted(glob.glob(pat)))
+
+    for cand in candidates:
+        if os.path.isfile(cand):
+            return cand
+    return "/usr/local/lib/xdg-desktop-portal-pantheon"
+
+
+def is_custom_portal_path(path: str) -> bool:
+    return path.startswith("/usr/local/")
+
+
+def find_custom_portal_pids() -> list[int]:
+    return find_pids_by_cmdline(
+        lambda argv: os.path.basename(argv[0]) == "xdg-desktop-portal-pantheon"
+        and is_custom_portal_path(argv[0])
+    )
+
+
+def discover_enhanced_icon_theme(current_theme: str | None = None) -> str:
+    """Prefer active enhanced icon theme, else installed elementary-pantheon-milo or elementary-pantheon-plus."""
+    if current_theme in ENHANCED_ICON_THEMES:
+        return current_theme
+
+    icon_roots = (
+        XDG_DATA_HOME / "icons",
+        Path("/usr/local/share/icons"),
+        Path("/usr/share/icons"),
+    )
+    for name in ENHANCED_ICON_THEMES:
+        for root in icon_roots:
+            if (root / name / "index.theme").is_file():
+                return name
+    return ENHANCED_ICON_THEMES[0]
 
 
 def get_process_loaded_libs(pids: list[int]) -> tuple[set[str], set[str]]:
@@ -1406,7 +1514,11 @@ def make_app_icon(pixel_size: int = 48) -> Gtk.Image:
             return img
     for candidate in (
         XDG_DATA_HOME / "icons" / "elementary-pantheon-milo" / "apps" / "scalable" / "pantheon-plus.svg",
+        XDG_DATA_HOME / "icons" / "elementary-pantheon-plus" / "apps" / "scalable" / "pantheon-plus.svg",
         XDG_DATA_HOME / "icons" / "hicolor" / "scalable" / "apps" / "pantheon-plus.svg",
+        Path("/usr/local/share/icons/elementary-pantheon-milo/apps/scalable/pantheon-plus.svg"),
+        Path("/usr/local/share/icons/elementary-pantheon-plus/apps/scalable/pantheon-plus.svg"),
+        Path("/usr/share/icons/hicolor/scalable/apps/pantheon-plus.svg"),
     ):
         if candidate.is_file():
             img = Gtk.Image.new_from_file(str(candidate))
@@ -1828,11 +1940,11 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             return make_setting_row(title, f"{desc} · {path}", pill)[0], False
 
         gala_specs = [
-            ("全局统一圆角着色器", "librounded-corners.so", "/usr/local/lib/gala/plugins/librounded-corners.so"),
-            ("原生输入法候选面板", "libkimpanel.so", "/usr/local/lib/gala/plugins/libkimpanel.so"),
-            ("合成器原生冻结截图", "libpantheon-snip.so", "/usr/local/lib/gala/plugins/libpantheon-snip.so"),
-            ("Pop!_OS 窗口切换插件", "libpop-shell.so", "/usr/local/lib/gala/plugins/libpop-shell.so"),
-            ("顶栏动态避让桥接", "libwingpanel-interface.so", "/usr/local/lib/gala/plugins/libwingpanel-interface.so"),
+            ("全局统一圆角着色器", "librounded-corners.so", find_gala_plugin("librounded-corners.so")),
+            ("原生输入法候选面板", "libkimpanel.so", find_gala_plugin("libkimpanel.so")),
+            ("合成器原生冻结截图", "libpantheon-snip.so", find_gala_plugin("libpantheon-snip.so")),
+            ("Pop!_OS 窗口切换插件", "libpop-shell.so", find_gala_plugin("libpop-shell.so")),
+            ("顶栏动态避让桥接", "libwingpanel-interface.so", find_gala_plugin("libwingpanel-interface.so")),
         ]
         wp_specs = [
             ("系统托盘指示器", "AppIndicator / StatusNotifier", os.path.join(wp_dir, "libtray.so")),
@@ -1927,8 +2039,9 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             )
 
             # No-flash Portal
-            portal_pids = find_pids_by_cmdline(lambda argv: argv[0] == "/usr/local/lib/xdg-desktop-portal-pantheon")
-            portal_installed = os.path.isfile("/usr/local/lib/xdg-desktop-portal-pantheon")
+            portal_path = discover_portal_binary()
+            portal_pids = find_custom_portal_pids()
+            portal_installed = os.path.isfile(portal_path) and is_custom_portal_path(portal_path)
             if portal_pids:
                 portal_pill = make_status_pill("ok", "无白闪版运行中")
             elif portal_installed:
@@ -1938,7 +2051,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             self._tools_card.append(
                 make_setting_row(
                     "无白闪截图 Portal",
-                    "/usr/local/lib/xdg-desktop-portal-pantheon",
+                    portal_path,
                     portal_pill,
                 )[0]
             )
@@ -2432,7 +2545,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._kimpanel_status_box.append(make_status_pill("ok", "已运行（已更新·待注销）"))
             elif "libkimpanel.so" in gala_libs:
                 self._kimpanel_status_box.append(make_status_pill("ok", "已加载"))
-            elif os.path.isfile("/usr/local/lib/gala/plugins/libkimpanel.so"):
+            elif os.path.isfile(find_gala_plugin("libkimpanel.so")):
                 self._kimpanel_status_box.append(make_status_pill("warn", "已安装待重登" if gala_running else "已安装"))
             else:
                 self._kimpanel_status_box.append(make_status_pill("off", "未安装"))
@@ -2470,7 +2583,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._launcher_status_box.append(make_status_pill("ok", "窗口插件已更新·待重登"))
             elif "libpop-shell.so" in gala_libs:
                 self._launcher_status_box.append(make_status_pill("ok", "窗口插件已加载"))
-            elif os.path.isfile("/usr/local/lib/gala/plugins/libpop-shell.so"):
+            elif os.path.isfile(find_gala_plugin("libpop-shell.so")):
                 self._launcher_status_box.append(
                     make_status_pill("warn", "窗口插件待重登" if gala_running else "窗口插件已安装")
                 )
@@ -2490,7 +2603,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._portal_status_box.remove(c)
             snip_ok = (HOME / ".local" / "bin" / "pantheon-snip").is_file()
             pin_ok = (HOME / ".local" / "bin" / "pantheon-pin").is_file()
-            portal_pids = find_pids_by_cmdline(lambda argv: argv[0] == "/usr/local/lib/xdg-desktop-portal-pantheon")
+            portal_pids = find_custom_portal_pids()
             if snip_ok and portal_pids:
                 self._portal_status_box.append(make_status_pill("ok", "全部就绪"))
             elif snip_ok:
@@ -2518,9 +2631,10 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
 
         self._icon_theme_sw = Gtk.Switch()
         self._icon_theme_sw.connect("notify::active", self._on_icon_theme_toggled)
+        enhanced_theme_name = discover_enhanced_icon_theme()
         icon_row, self._icon_theme_desc = make_setting_row(
             "Pantheon 拟物增强图标主题",
-            "在 elementary-pantheon-milo 与系统原版 elementary 图标主题之间切换",
+            f"在 {enhanced_theme_name} 与系统原版 elementary 图标主题之间切换",
             self._icon_theme_sw,
         )
         card_look.append(icon_row)
@@ -2702,8 +2816,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             # 7. Appearance & Power
             if s_iface and self._icon_theme_sw:
                 cur_theme = s_iface.get_string("icon-theme")
-                is_milo = cur_theme == "elementary-pantheon-milo"
-                self._icon_theme_sw.set_active(is_milo)
+                is_enhanced = cur_theme in ENHANCED_ICON_THEMES
+                self._icon_theme_sw.set_active(is_enhanced)
                 if self._icon_theme_desc:
                     self._icon_theme_desc.set_label(f"当前图标主题：{cur_theme}")
 
@@ -3197,7 +3311,9 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             return
         s = get_gsettings("org.gnome.desktop.interface")
         if s:
-            theme = "elementary-pantheon-milo" if sw.get_active() else "elementary"
+            cur_theme = s.get_string("icon-theme")
+            enhanced_theme = discover_enhanced_icon_theme(cur_theme)
+            theme = enhanced_theme if sw.get_active() else "elementary"
             s.set_string("icon-theme", theme)
             if self._icon_theme_desc:
                 self._icon_theme_desc.set_label(f"当前图标主题：{theme}")

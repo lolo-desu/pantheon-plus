@@ -1,5 +1,5 @@
 diff --git a/src/BaseItem.vala b/src/BaseItem.vala
-index 2fbebb3..3973605 100644
+index 0522be3..4493c84 100644
 --- a/src/BaseItem.vala
 +++ b/src/BaseItem.vala
 @@ -41,6 +41,7 @@ public class Dock.BaseItem : Gtk.Box {
@@ -82,7 +82,7 @@ index 2fbebb3..3973605 100644
  
          append (bin);
          append (new BottomMargin ());
-@@ -155,6 +189,8 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -153,6 +187,8 @@ public class Dock.BaseItem : Gtk.Box {
              wait_and_show_tooltip (100);
          });
          motion_controller.leave.connect (() => {
@@ -91,7 +91,7 @@ index 2fbebb3..3973605 100644
              if (open_tooltip_timeout_id > 0) {
                  GLib.Source.remove (open_tooltip_timeout_id);
                  open_tooltip_timeout_id = 0;
-@@ -168,8 +204,38 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -166,8 +202,38 @@ public class Dock.BaseItem : Gtk.Box {
          add_controller (motion_controller);
  
          gesture_click = new Gtk.GestureClick ();
@@ -100,7 +100,7 @@ index 2fbebb3..3973605 100644
 +            bool anim_enabled = gtk_settings == null || gtk_settings.gtk_enable_animations;
 +            if (!moving &&
 +                anim_enabled &&
-+                TrayBridge.get_default ().dock_hover_zoom &&
++                DockSettings.get_default ().dock_hover_zoom &&
 +                gesture_click.get_current_button () == Gdk.BUTTON_PRIMARY) {
 +                set_zoom_pressed (true);
 +            } else {
@@ -130,7 +130,7 @@ index 2fbebb3..3973605 100644
          if (group == NONE) {
              return;
          }
-@@ -192,6 +258,12 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -190,6 +256,17 @@ public class Dock.BaseItem : Gtk.Box {
      }
  
      ~BaseItem () {
@@ -140,10 +140,15 @@ index 2fbebb3..3973605 100644
 +            }
 +            popover_closed_handler_id = 0;
 +        }
-         if (open_tooltip_timeout_id > 0) {
-             GLib.Source.remove (open_tooltip_timeout_id);
-             open_tooltip_timeout_id = 0;
-@@ -207,6 +279,11 @@ public class Dock.BaseItem : Gtk.Box {
++        if (open_tooltip_timeout_id > 0) {
++            GLib.Source.remove (open_tooltip_timeout_id);
++            open_tooltip_timeout_id = 0;
++        }
++
+         popover_tooltip.unparent ();
+         popover_tooltip.dispose ();
+     }
+@@ -200,6 +277,11 @@ public class Dock.BaseItem : Gtk.Box {
      }
  
      public void set_revealed (bool revealed) {
@@ -155,7 +160,7 @@ index 2fbebb3..3973605 100644
          fade.skip ();
          reveal.skip ();
  
-@@ -258,6 +335,13 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -251,6 +333,13 @@ public class Dock.BaseItem : Gtk.Box {
       * If the icon group isn't needed anymore call this otherwise it won't be freed.
       */
      public virtual void cleanup () {
@@ -169,7 +174,7 @@ index 2fbebb3..3973605 100644
          fade = null;
          reveal = null;
          timed_animation = null;
-@@ -345,9 +429,116 @@ public class Dock.BaseItem : Gtk.Box {
+@@ -338,9 +427,116 @@ public class Dock.BaseItem : Gtk.Box {
          }
      }
  
@@ -286,47 +291,8 @@ index 2fbebb3..3973605 100644
 +        snapshot.restore ();
 +    }
 +}
-diff --git a/src/DBus/TrayBridge.vala b/src/DBus/TrayBridge.vala
-index 7a964d7..896513a 100644
---- a/src/DBus/TrayBridge.vala
-+++ b/src/DBus/TrayBridge.vala
-@@ -24,6 +24,7 @@ public class Dock.TrayBridge : Object {
-     public bool dock_tray_wake { get; private set; default = true; }
-     public bool dock_tray_dot { get; private set; default = true; }
-     public bool dock_workspace_right_click_delete { get; private set; default = true; }
-+    public bool dock_hover_zoom { get; private set; default = true; }
- 
-     private class TrayItem : Object {
-         public string key;
-@@ -155,6 +156,7 @@ public class Dock.TrayBridge : Object {
-         bool new_wake = true;
-         bool new_dot = true;
-         bool new_ws_right_click_delete = true;
-+        bool new_hover_zoom = true;
- 
-         try {
-             string contents = "";
-@@ -178,6 +180,8 @@ public class Dock.TrayBridge : Object {
-                         new_dot = parsed;
-                     } else if (k == "dock_workspace_right_click_delete") {
-                         new_ws_right_click_delete = parsed;
-+                    } else if (k == "dock_hover_zoom") {
-+                        new_hover_zoom = parsed;
-                     }
-                 }
-             }
-@@ -189,6 +193,9 @@ public class Dock.TrayBridge : Object {
-         dock_tray_wake = new_wake;
-         dock_tray_dot = new_dot;
-         dock_workspace_right_click_delete = new_ws_right_click_delete;
-+        if (new_hover_zoom != dock_hover_zoom) {
-+            dock_hover_zoom = new_hover_zoom;
-+        }
- 
-         if (changed) {
-             schedule_items_changed ();
 diff --git a/src/ItemGroup.vala b/src/ItemGroup.vala
-index 30e6fe3..55533b6 100644
+index cc51fe5..e485cb2 100644
 --- a/src/ItemGroup.vala
 +++ b/src/ItemGroup.vala
 @@ -76,6 +76,8 @@
@@ -338,7 +304,7 @@ index 30e6fe3..55533b6 100644
          relayout_queued = false;
      }
  
-@@ -160,6 +162,7 @@
+@@ -162,6 +164,7 @@
  
      private void finish_remove (BaseItem item) {
          item.revealed_done.disconnect (finish_remove);
@@ -346,7 +312,7 @@ index 30e6fe3..55533b6 100644
  
          remove (item);
  
-@@ -169,6 +172,18 @@
+@@ -171,6 +174,18 @@
          }
      }
  
@@ -366,7 +332,7 @@ index 30e6fe3..55533b6 100644
          uint index;
          if (current_children.find (item, out index)) {
 diff --git a/src/ItemManager.vala b/src/ItemManager.vala
-index a3e7e96..727cbfd 100644
+index a3e7e96..79220e2 100644
 --- a/src/ItemManager.vala
 +++ b/src/ItemManager.vala
 @@ -11,25 +11,51 @@
@@ -452,7 +418,7 @@ index a3e7e96..727cbfd 100644
 +        });
 +        add_controller (zoom_motion);
 +
-+        TrayBridge.get_default ().notify["dock-hover-zoom"].connect (wake_zoom_animation);
++        DockSettings.get_default ().notify["dock-hover-zoom"].connect (wake_zoom_animation);
 +        settings.changed["icon-size"].connect (wake_zoom_animation);
 +
 +        unowned var gtk_settings = Gtk.Settings.get_default ();
@@ -564,7 +530,7 @@ index a3e7e96..727cbfd 100644
 +    }
 +
 +    private bool is_wave_suppressed (GenericArray<BaseItem> items) {
-+        if (!animations_enabled () || !TrayBridge.get_default ().dock_hover_zoom || added_launcher != null) {
++        if (!animations_enabled () || !DockSettings.get_default ().dock_hover_zoom || added_launcher != null) {
 +            return true;
 +        }
 +
@@ -628,7 +594,7 @@ index a3e7e96..727cbfd 100644
 +            return Source.REMOVE;
 +        }
 +
-+        bool enabled = TrayBridge.get_default ().dock_hover_zoom;
++        bool enabled = DockSettings.get_default ().dock_hover_zoom;
 +        bool wave_active = pointer_inside && !is_wave_suppressed (items);
 +
 +        double exp_enter = Math.exp (-OMEGA_ENTER * dt);

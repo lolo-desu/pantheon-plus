@@ -236,7 +236,11 @@ namespace GalaSnip {
             // 5. Read current pointer immediately so smart window hover appears at frame 0
             Graphene.Point ptr;
             Clutter.ModifierType mods;
+#if HAS_MUTTER48
             wm.get_display ().get_context ().get_backend ().get_cursor_tracker ().get_pointer (out ptr, out mods);
+#else
+            wm.get_display ().get_cursor_tracker ().get_pointer (out ptr, out mods);
+#endif
             mouse_x = (double) ptr.x;
             mouse_y = (double) ptr.y;
 
@@ -458,16 +462,8 @@ namespace GalaSnip {
             border_right.visible = true;
 
             // 3. 8 resize handles (shown only when SELECTED / RESIZING / MOVING)
-            Mtk.Rectangle sel_mon;
-            float sel_scale;
-            get_monitor_info ((x1 + x2) * 0.5, (y1 + y2) * 0.5, out sel_mon, out sel_scale);
-            Mtk.Rectangle local_mon = {
-                sel_mon.x - capture.stage_x,
-                sel_mon.y - capture.stage_y,
-                sel_mon.width,
-                sel_mon.height
-            };
-
+            // Compute each handle's monitor & scale from its own (hx, hy) so
+            // selections spanning mixed-DPI monitors stay crisp on every output.
             bool show_handles = has_sel && state != SessionState.FLASHING && rw >= 16.0 && rh >= 16.0;
             if (show_handles) {
                 double mx = (x1 + x2) * 0.5;
@@ -475,8 +471,17 @@ namespace GalaSnip {
                 double[] hx = { x1, mx, x2, x2, x2, mx, x1, x1 };
                 double[] hy = { y1, y1, y1, my, y2, y2, y2, my };
                 for (int i = 0; i < 8; i++) {
-                    handles[i].set_highlighted ((int) hovered_handle == i || (int) active_handle == i, sel_scale);
-                    handles[i].center_at (hx[i] - (double) capture.stage_x, hy[i] - (double) capture.stage_y, local_mon, sel_scale);
+                    Mtk.Rectangle h_mon;
+                    float h_scale;
+                    get_monitor_info (hx[i], hy[i], out h_mon, out h_scale);
+                    Mtk.Rectangle local_hmon = {
+                        h_mon.x - capture.stage_x,
+                        h_mon.y - capture.stage_y,
+                        h_mon.width,
+                        h_mon.height
+                    };
+                    handles[i].set_highlighted ((int) hovered_handle == i || (int) active_handle == i, h_scale);
+                    handles[i].center_at (hx[i] - (double) capture.stage_x, hy[i] - (double) capture.stage_y, local_hmon, h_scale);
                     handles[i].visible = true;
                 }
             } else {

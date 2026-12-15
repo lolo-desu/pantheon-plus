@@ -66,46 +66,23 @@ namespace GalaSnip {
 
         /**
          * Resolve screenshot save directory:
-         * 1. Optional `screenshot_dir=...` from ~/.config/pantheon-plus/settings.conf
+         * 1. Optional `screenshot_dir=...` from <XDG_CONFIG_HOME>/pantheon-plus/settings.conf
          * 2. <XDG_PICTURES_DIR>/Screenshots (or <XDG_PICTURES_DIR>/截图 when XDG Pictures ends with 图片)
          * 3. Fallback to ~/Pictures/Screenshots
          */
         private static string resolve_screenshot_dir () {
             string home = Environment.get_home_dir ();
-            string conf_path = Path.build_filename (Environment.get_user_config_dir (), "pantheon-plus", "settings.conf");
-            try {
-                string contents = "";
-                if (FileUtils.test (conf_path, FileTest.IS_REGULAR) && FileUtils.get_contents (conf_path, out contents)) {
-                    foreach (string raw_line in contents.split ("\n")) {
-                        string line = raw_line.strip ();
-                        if (line.length == 0 || line.has_prefix ("#")) {
-                            continue;
-                        }
-                        int eq = line.index_of_char ('=');
-                        if (eq <= 0) {
-                            continue;
-                        }
-                        string key = line.substring (0, eq).strip ();
-                        if (key != "screenshot_dir") {
-                            continue;
-                        }
-                        string val = line.substring (eq + 1).strip ();
-                        if ((val.has_prefix ("\"") && val.has_suffix ("\"") && val.length >= 2) ||
-                            (val.has_prefix ("'") && val.has_suffix ("'") && val.length >= 2)) {
-                            val = val.substring (1, val.length - 2).strip ();
-                        }
-                        if (val.length > 0) {
-                            if (val == "~") {
-                                return home;
-                            } else if (val.has_prefix ("~/")) {
-                                return Path.build_filename (home, val.substring (2));
-                            }
-                            return val;
-                        }
-                    }
+            string conf_path = PantheonPlus.SettingsConf.config_path (
+                Path.build_filename ("pantheon-plus", "settings.conf")
+            );
+            string? val = PantheonPlus.SettingsConf.get_string (conf_path, "screenshot_dir");
+            if (val != null && val.length > 0) {
+                if (val == "~") {
+                    return home;
+                } else if (val.has_prefix ("~/")) {
+                    return Path.build_filename (home, val.substring (2));
                 }
-            } catch (FileError e) {
-                debug ("gala-snip: failed to read settings.conf: %s", e.message);
+                return val;
             }
 
             string? pic_dir = Environment.get_user_special_dir (UserDirectory.PICTURES);

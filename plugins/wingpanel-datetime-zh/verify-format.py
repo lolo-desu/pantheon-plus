@@ -2,12 +2,55 @@
 """Verify compiled libdatetime.so Simplified Chinese date/time formatting."""
 
 import ctypes
+import glob
 import locale
+import os
+import subprocess
 import sys
 
 
+def discover_datetime_so() -> str | None:
+    """Locate libdatetime.so dynamically via pkg-config or standard libdirs."""
+    for pc in ("wingpanel-9", "wingpanel"):
+        try:
+            out = subprocess.check_output(
+                ["pkg-config", "--variable=indicatorsdir", pc],
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+            if out:
+                cand = os.path.join(out, "libdatetime.so")
+                if os.path.isfile(cand):
+                    return cand
+        except (OSError, subprocess.CalledProcessError):
+            pass
+
+    patterns = (
+        "/usr/lib/wingpanel-9/libdatetime.so",
+        "/usr/lib/wingpanel/libdatetime.so",
+        "/usr/lib/*/wingpanel-9/libdatetime.so",
+        "/usr/lib/*/wingpanel/libdatetime.so",
+        "/usr/local/lib/wingpanel*/libdatetime.so",
+    )
+    for pat in patterns:
+        matches = sorted(glob.glob(pat))
+        if matches:
+            return matches[0]
+    return None
+
+
 def main() -> int:
-    so_path = sys.argv[1] if len(sys.argv) > 1 else "/usr/lib/wingpanel-9/libdatetime.so"
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print(f"Usage: {sys.argv[0]} [PATH_TO_libdatetime.so]")
+        return 0
+
+    so_path = sys.argv[1] if len(sys.argv) > 1 else discover_datetime_so()
+    if not so_path or not os.path.isfile(so_path):
+        print(
+            f"Error: libdatetime.so not found (pass path explicitly: {sys.argv[0]} /path/to/libdatetime.so)",
+            file=sys.stderr,
+        )
+        return 1
 
     glib = ctypes.CDLL("libglib-2.0.so.0")
     lib = ctypes.CDLL(so_path)
@@ -37,15 +80,34 @@ def main() -> int:
         glib.g_free(ptr)
         return val
 
-    locale.setlocale(locale.LC_ALL, "zh_CN.UTF-8")
-    assert lib.date_time_widgets_panel_label_is_chinese_locale() is True
+    zh_locale = None
+    for loc in ("zh_CN.UTF-8", "zh_CN.utf8"):
+        try:
+            locale.setlocale(locale.LC_ALL, loc)
+            zh_locale = loc
+            break
+        except locale.Error:
+            continue
 
-    try:
-        locale.setlocale(locale.LC_ALL, "en_US.UTF-8")
-        assert lib.date_time_widgets_panel_label_is_chinese_locale() is False
-    except locale.Error:
-        pass
-    locale.setlocale(locale.LC_ALL, "zh_CN.UTF-8")
+    if zh_locale is not None:
+        assert lib.date_time_widgets_panel_label_is_chinese_locale() is True
+    else:
+        print(
+            "WARNING: zh_CN.UTF-8 locale is not generated on this host; "
+            "skipping Chinese locale detection test.",
+            file=sys.stderr,
+        )
+
+    for en_loc in ("en_US.UTF-8", "en_US.utf8", "C.UTF-8", "C"):
+        try:
+            locale.setlocale(locale.LC_ALL, en_loc)
+            assert lib.date_time_widgets_panel_label_is_chinese_locale() is False
+            break
+        except locale.Error:
+            continue
+
+    if zh_locale is not None:
+        locale.setlocale(locale.LC_ALL, zh_locale)
 
     # Test key periods (2026-12-13 is Sunday)
     cases = [

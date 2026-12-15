@@ -1,5 +1,5 @@
 diff --git a/src/AppSystem/App.vala b/src/AppSystem/App.vala
-index e4aabd3..8c337ff 100644
+index e4aabd3..4c20194 100644
 --- a/src/AppSystem/App.vala
 +++ b/src/AppSystem/App.vala
 @@ -6,6 +6,7 @@
@@ -88,7 +88,7 @@ index e4aabd3..8c337ff 100644
 +
 +    private void update_tray_state () {
 +        unowned var tray = TrayBridge.get_default ();
-+        bool in_tray = tray.dock_tray_dot && tray.has_active_tray_item (app_info);
++        bool in_tray = DockSettings.get_default ().dock_tray_dot && tray.has_active_tray_item (app_info);
 +        if (in_tray != running_in_tray) {
 +            running_in_tray = in_tray;
 +        }
@@ -97,7 +97,7 @@ index e4aabd3..8c337ff 100644
      public void launch (AppLaunchContext context, string? action = null, bool? use_preferred_gpu = true) {
 +        if (action == null && use_preferred_gpu == true && windows.length == 0) {
 +            unowned var tray = TrayBridge.get_default ();
-+            if (tray.dock_tray_wake && tray.wake_app (app_info)) {
++            if (DockSettings.get_default ().dock_tray_wake && tray.wake_app (app_info)) {
 +                return;
 +            }
 +        }
@@ -212,23 +212,24 @@ index 9b2d05d..ac64b5f 100644
              state = app.running_on_active_workspace ? State.ACTIVE : State.INACTIVE;
              multiple_windows_open = app.windows.length > 1;
 diff --git a/src/Application.vala b/src/Application.vala
-index eea910c..f345e9b 100644
+index eea910c..224b310 100644
 --- a/src/Application.vala
 +++ b/src/Application.vala
-@@ -14,6 +14,7 @@ public class Dock.Application : Gtk.Application {
+@@ -14,6 +14,8 @@ public class Dock.Application : Gtk.Application {
          Granite.init ();
          ShellKeyGrabber.init ();
          GalaDBus.init.begin ();
++        DockSettings.get_default ();
 +        TrayBridge.get_default ();
      }
  
      protected override void activate () {
 diff --git a/src/DBus/TrayBridge.vala b/src/DBus/TrayBridge.vala
 new file mode 100644
-index 0000000..0bd3aca
+index 0000000..6ed4975
 --- /dev/null
 +++ b/src/DBus/TrayBridge.vala
-@@ -0,0 +1,1283 @@
+@@ -0,0 +1,1221 @@
 +/*
 + * SPDX-License-Identifier: GPL-3.0
 + *
@@ -251,9 +252,6 @@ index 0000000..0bd3aca
 +    }
 +
 +    public signal void items_changed ();
-+
-+    public bool dock_tray_wake { get; private set; default = true; }
-+    public bool dock_tray_dot { get; private set; default = true; }
 +
 +    private class TrayItem : Object {
 +        public string key;
@@ -318,8 +316,8 @@ index 0000000..0bd3aca
 +
 +    private DBusConnection? connection = null;
 +    private HashTable<string, TrayItem> items;
-+    private FileMonitor? config_dir_monitor = null;
-+    private string config_file_path = "";
++    private ulong tray_wake_notify_id = 0;
++    private ulong tray_dot_notify_id = 0;
 +    private uint emit_timeout_id = 0;
 +    private uint reg_sub_id = 0;
 +    private uint unreg_sub_id = 0;
@@ -329,11 +327,22 @@ index 0000000..0bd3aca
 +
 +    construct {
 +        items = new HashTable<string, TrayItem> (str_hash, str_equal);
-+        setup_config_monitor ();
++        unowned var settings = DockSettings.get_default ();
++        tray_wake_notify_id = settings.notify["dock-tray-wake"].connect (() => schedule_items_changed ());
++        tray_dot_notify_id = settings.notify["dock-tray-dot"].connect (() => schedule_items_changed ());
 +        connect_bus.begin ();
 +    }
 +
 +    ~TrayBridge () {
++        unowned var settings = DockSettings.get_default ();
++        if (tray_wake_notify_id != 0 && SignalHandler.is_connected (settings, tray_wake_notify_id)) {
++            SignalHandler.disconnect (settings, tray_wake_notify_id);
++        }
++        tray_wake_notify_id = 0;
++        if (tray_dot_notify_id != 0 && SignalHandler.is_connected (settings, tray_dot_notify_id)) {
++            SignalHandler.disconnect (settings, tray_dot_notify_id);
++        }
++        tray_dot_notify_id = 0;
 +        if (emit_timeout_id != 0) {
 +            Source.remove (emit_timeout_id);
 +            emit_timeout_id = 0;
@@ -348,76 +357,6 @@ index 0000000..0bd3aca
 +            if (name_sub_id != 0) {
 +                connection.signal_unsubscribe (name_sub_id);
 +            }
-+        }
-+    }
-+
-+    private void setup_config_monitor () {
-+        string config_dir = Path.build_filename (Environment.get_user_config_dir (), "pantheon-plus");
-+        config_file_path = Path.build_filename (config_dir, "settings.conf");
-+        DirUtils.create_with_parents (config_dir, 0755);
-+
-+        reload_config ();
-+
-+        try {
-+            var dir_file = File.new_for_path (config_dir);
-+            config_dir_monitor = dir_file.monitor_directory (FileMonitorFlags.WATCH_MOVES, null);
-+            config_dir_monitor.changed.connect ((file, other_file, event_type) => {
-+                bool matches = (file != null && file.get_basename () == "settings.conf") ||
-+                               (other_file != null && other_file.get_basename () == "settings.conf");
-+                if (!matches) {
-+                    return;
-+                }
-+                if (event_type == FileMonitorEvent.CHANGED ||
-+                    event_type == FileMonitorEvent.CHANGES_DONE_HINT ||
-+                    event_type == FileMonitorEvent.CREATED ||
-+                    event_type == FileMonitorEvent.DELETED ||
-+                    event_type == FileMonitorEvent.MOVED_IN ||
-+                    event_type == FileMonitorEvent.RENAMED) {
-+                    reload_config ();
-+                }
-+            });
-+        } catch (Error e) {
-+            warning ("TrayBridge: failed to monitor %s: %s", config_dir, e.message);
-+        }
-+    }
-+
-+    private void reload_config () {
-+        bool new_wake = true;
-+        bool new_dot = true;
-+
-+        try {
-+            string contents = "";
-+            if (FileUtils.test (config_file_path, FileTest.IS_REGULAR) &&
-+                FileUtils.get_contents (config_file_path, out contents)) {
-+                foreach (var raw_line in contents.split ("\n")) {
-+                    string line = raw_line.strip ();
-+                    if (line == "" || line.has_prefix ("#") || line.has_prefix (";") || line.has_prefix ("[")) {
-+                        continue;
-+                    }
-+                    int eq = line.index_of_char ('=');
-+                    if (eq <= 0) {
-+                        continue;
-+                    }
-+                    string k = line.substring (0, eq).strip ();
-+                    string v = line.substring (eq + 1).strip ().down ();
-+                    bool parsed = !(v == "false" || v == "0" || v == "no" || v == "off");
-+                    if (k == "dock_tray_wake") {
-+                        new_wake = parsed;
-+                    } else if (k == "dock_tray_dot") {
-+                        new_dot = parsed;
-+                    }
-+                }
-+            }
-+        } catch (Error e) {
-+            debug ("TrayBridge: config read failed: %s", e.message);
-+        }
-+
-+        bool changed = (new_wake != dock_tray_wake) || (new_dot != dock_tray_dot);
-+        dock_tray_wake = new_wake;
-+        dock_tray_dot = new_dot;
-+
-+        if (changed) {
-+            schedule_items_changed ();
 +        }
 +    }
 +
@@ -1512,11 +1451,201 @@ index 0000000..0bd3aca
 +        return 0;
 +    }
 +}
+diff --git a/src/DockSettings.vala b/src/DockSettings.vala
+new file mode 100644
+index 0000000..16a1432
+--- /dev/null
++++ b/src/DockSettings.vala
+@@ -0,0 +1,176 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0
++ *
++ * Centralized live-reloading settings store for pantheon-plus Dock extensions,
++ * reading ~/.config/pantheon-plus/settings.conf (honoring XDG_CONFIG_HOME) with
++ * parent-directory WATCH_MOVES monitoring and debounced reload.
++ */
++
++public class Dock.DockSettings : Object {
++    private const string CONFIG_SUBDIR = "pantheon-plus";
++    private const string CONFIG_FILENAME = "settings.conf";
++    private const uint RELOAD_DEBOUNCE_MS = 120;
++
++    private static GLib.Once<DockSettings> instance;
++
++    public static unowned DockSettings get_default () {
++        return instance.once (() => { return new DockSettings (); });
++    }
++
++    public bool dock_tray_wake { get; private set; default = true; }
++    public bool dock_tray_dot { get; private set; default = true; }
++    public bool dock_hover_zoom { get; private set; default = true; }
++    public bool dock_pull_to_window { get; private set; default = true; }
++    public bool dock_workspace_active_dot { get; private set; default = true; }
++    public bool dock_workspace_middle_click_delete { get; private set; default = true; }
++    public bool dock_click_minimize { get; private set; default = true; }
++
++    private FileMonitor? config_dir_monitor = null;
++    private string config_file_path = "";
++    private uint reload_timeout_id = 0;
++
++    private DockSettings () {}
++
++    construct {
++        setup_monitor ();
++    }
++
++    ~DockSettings () {
++        if (reload_timeout_id != 0) {
++            Source.remove (reload_timeout_id);
++            reload_timeout_id = 0;
++        }
++        if (config_dir_monitor != null) {
++            config_dir_monitor.cancel ();
++            config_dir_monitor = null;
++        }
++    }
++
++    private void setup_monitor () {
++        string config_dir = Path.build_filename (Environment.get_user_config_dir (), CONFIG_SUBDIR);
++        config_file_path = Path.build_filename (config_dir, CONFIG_FILENAME);
++        DirUtils.create_with_parents (config_dir, 0755);
++
++        reload ();
++
++        try {
++            var dir_file = File.new_for_path (config_dir);
++            config_dir_monitor = dir_file.monitor_directory (FileMonitorFlags.WATCH_MOVES, null);
++            config_dir_monitor.changed.connect ((file, other_file, event_type) => {
++                bool matches = (file != null && file.get_basename () == CONFIG_FILENAME) ||
++                               (other_file != null && other_file.get_basename () == CONFIG_FILENAME);
++                if (!matches) {
++                    return;
++                }
++                if (event_type == FileMonitorEvent.CHANGED ||
++                    event_type == FileMonitorEvent.CHANGES_DONE_HINT ||
++                    event_type == FileMonitorEvent.CREATED ||
++                    event_type == FileMonitorEvent.DELETED ||
++                    event_type == FileMonitorEvent.MOVED_IN ||
++                    event_type == FileMonitorEvent.RENAMED) {
++                    schedule_reload ();
++                }
++            });
++        } catch (Error e) {
++            warning ("DockSettings: failed to monitor %s: %s", config_dir, e.message);
++        }
++    }
++
++    private void schedule_reload () {
++        if (reload_timeout_id != 0) {
++            Source.remove (reload_timeout_id);
++        }
++        reload_timeout_id = Timeout.add (RELOAD_DEBOUNCE_MS, () => {
++            reload_timeout_id = 0;
++            reload ();
++            return Source.REMOVE;
++        });
++    }
++
++    public void reload () {
++        bool new_tray_wake = true;
++        bool new_tray_dot = true;
++        bool new_hover_zoom = true;
++        bool new_pull_to_window = true;
++        bool new_ws_active_dot = true;
++        bool new_ws_right_click_delete = true;
++        bool new_ws_middle_click_delete = true;
++        bool has_ws_middle_click_delete = false;
++        bool new_click_minimize = true;
++
++        try {
++            string contents = "";
++            if (FileUtils.test (config_file_path, FileTest.IS_REGULAR) &&
++                FileUtils.get_contents (config_file_path, out contents)) {
++                foreach (var raw_line in contents.split ("\n")) {
++                    string line = raw_line.strip ();
++                    if (line == "" || line.has_prefix ("#") || line.has_prefix (";") || line.has_prefix ("[")) {
++                        continue;
++                    }
++                    int eq = line.index_of_char ('=');
++                    if (eq <= 0) {
++                        continue;
++                    }
++                    string k = line.substring (0, eq).strip ();
++                    string v = line.substring (eq + 1).strip ().down ();
++                    bool parsed = !(v == "false" || v == "0" || v == "no" || v == "off");
++                    switch (k) {
++                        case "dock_tray_wake":
++                            new_tray_wake = parsed;
++                            break;
++                        case "dock_tray_dot":
++                            new_tray_dot = parsed;
++                            break;
++                        case "dock_hover_zoom":
++                            new_hover_zoom = parsed;
++                            break;
++                        case "dock_pull_to_window":
++                            new_pull_to_window = parsed;
++                            break;
++                        case "dock_workspace_active_dot":
++                            new_ws_active_dot = parsed;
++                            break;
++                        case "dock_workspace_right_click_delete":
++                            new_ws_right_click_delete = parsed;
++                            break;
++                        case "dock_workspace_middle_click_delete":
++                            new_ws_middle_click_delete = parsed;
++                            has_ws_middle_click_delete = true;
++                            break;
++                        case "dock_click_minimize":
++                            new_click_minimize = parsed;
++                            break;
++                    }
++                }
++            }
++        } catch (Error e) {
++            debug ("DockSettings: config read failed: %s", e.message);
++        }
++
++        if (!has_ws_middle_click_delete) {
++            new_ws_middle_click_delete = new_ws_right_click_delete;
++        }
++
++        if (new_tray_wake != dock_tray_wake) {
++            dock_tray_wake = new_tray_wake;
++        }
++        if (new_tray_dot != dock_tray_dot) {
++            dock_tray_dot = new_tray_dot;
++        }
++        if (new_hover_zoom != dock_hover_zoom) {
++            dock_hover_zoom = new_hover_zoom;
++        }
++        if (new_pull_to_window != dock_pull_to_window) {
++            dock_pull_to_window = new_pull_to_window;
++        }
++        if (new_ws_active_dot != dock_workspace_active_dot) {
++            dock_workspace_active_dot = new_ws_active_dot;
++        }
++        if (new_ws_middle_click_delete != dock_workspace_middle_click_delete) {
++            dock_workspace_middle_click_delete = new_ws_middle_click_delete;
++        }
++        if (new_click_minimize != dock_click_minimize) {
++            dock_click_minimize = new_click_minimize;
++        }
++    }
++}
 diff --git a/src/meson.build b/src/meson.build
-index 4e860de..6da1070 100644
+index 4e860de..b8d5a70 100644
 --- a/src/meson.build
 +++ b/src/meson.build
-@@ -21,6 +21,7 @@ sources = [
+@@ -4,6 +4,7 @@ sources = [
+     'BaseItem.vala',
+     'BottomMargin.vala',
+     'ContainerItem.vala',
++    'DockSettings.vala',
+     'ItemGroup.vala',
+     'ItemManager.vala',
+     'MainWindow.vala',
+@@ -21,6 +22,7 @@ sources = [
      'DBus' / 'ItemInterface.vala',
      'DBus' / 'ShellKeyGrabber.vala',
      'DBus' / 'SwitcherooControl.vala',

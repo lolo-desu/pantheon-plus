@@ -101,6 +101,7 @@ namespace GalaKimpanel {
         public signal void property_removed (string key);
         public signal void menu_exec_requested (string[] items);
         public signal void backend_state_changed (bool active);
+        public signal void bus_acquired (DBusConnection connection);
 
         public DBusService () {
             v1_obj = new ImpanelV1Object ();
@@ -177,6 +178,8 @@ namespace GalaKimpanel {
                 DBusSignalFlags.NONE,
                 on_kimpanel_signal
             );
+
+            bus_acquired (conn);
         }
 
         private void on_name_acquired (DBusConnection connection, string name) {

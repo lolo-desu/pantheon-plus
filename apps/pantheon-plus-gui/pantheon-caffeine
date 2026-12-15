@@ -92,9 +92,27 @@ SNI_INTROSPECTION_XML = """
 """
 
 HOME = Path.home()
-XDG_STATE_HOME = Path(os.environ.get("XDG_STATE_HOME") or (HOME / ".local" / "state"))
+XDG_CONFIG_HOME = Path(
+    os.path.expanduser(os.environ.get("XDG_CONFIG_HOME") or str(HOME / ".config"))
+)
+XDG_STATE_HOME = Path(
+    os.path.expanduser(os.environ.get("XDG_STATE_HOME") or str(HOME / ".local" / "state"))
+)
+CONFIG_DIR = XDG_CONFIG_HOME / "pantheon-plus"
 STATE_DIR = XDG_STATE_HOME / "pantheon-plus"
 STATE_FILE = STATE_DIR / "caffeine.json"
+
+
+def _is_zh_locale() -> bool:
+    for var in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        val = os.environ.get(var, "").strip().lower()
+        if val:
+            return val.startswith("zh")
+    return False
+
+
+def _tr(en: str, zh: str) -> str:
+    return zh if _is_zh_locale() else en
 
 
 # ---------------------------------------------------------------------------
@@ -211,20 +229,24 @@ def format_reason(mode: str, minutes: int) -> str:
     return f"{base} (until disabled)"
 
 
-def format_remaining_cn(seconds: int | None) -> str:
+def format_remaining(seconds: int | None) -> str:
     if seconds is None:
-        return "持续生效"
+        return _tr("Active indefinitely", "持续生效")
     if seconds <= 0:
-        return "即将结束"
+        return _tr("Ending soon", "即将结束")
     if seconds < 60:
-        return "剩余不足 1 分钟"
+        return _tr("< 1 min remaining", "剩余不足 1 分钟")
     mins = (seconds + 59) // 60
     if mins < 60:
-        return f"剩余 {mins} 分钟"
+        return _tr(f"{mins} min remaining", f"剩余 {mins} 分钟")
     hours, rem_mins = divmod(mins, 60)
     if rem_mins == 0:
-        return f"剩余 {hours} 小时"
-    return f"剩余 {hours} 小时 {rem_mins} 分钟"
+        return _tr(f"{hours} hr remaining", f"剩余 {hours} 小时")
+    return _tr(f"{hours} hr {rem_mins} min remaining", f"剩余 {hours} 小时 {rem_mins} 分钟")
+
+
+def format_remaining_cn(seconds: int | None) -> str:
+    return format_remaining(seconds)
 
 
 # ---------------------------------------------------------------------------
@@ -373,14 +395,22 @@ class CaffeineDaemon:
             )
 
     def _build_sni_tooltip(self) -> GLib.Variant:
-        mode_cn = "防止熄屏与休眠" if self.mode == MODE_IDLE_SLEEP else "仅防止自动休眠"
+        mode_desc = (
+            _tr("Prevent screen blanking & suspend", "防止熄屏与休眠")
+            if self.mode == MODE_IDLE_SLEEP
+            else _tr("Prevent automatic suspend only", "仅防止自动休眠")
+        )
         if self._expires_at is not None:
             rem_sec = max(0, int(round(self._expires_at - time.time())))
-            rem_text = format_remaining_cn(rem_sec)
+            rem_text = format_remaining(rem_sec)
         else:
-            rem_text = "持续生效"
-        desc = f"{mode_cn} · {rem_text}（左键打开设置 · 中键关闭）"
-        return GLib.Variant("(sa(iiay)ss)", ("pantheon-caffeine-symbolic", [], "咖啡因防休眠已开启", desc))
+            rem_text = _tr("Active indefinitely", "持续生效")
+        desc = _tr(
+            f"{mode_desc} · {rem_text} (Left-click: settings · Middle-click: disable)",
+            f"{mode_desc} · {rem_text}（左键打开设置 · 中键关闭）",
+        )
+        title = _tr("Caffeine Active", "咖啡因防休眠已开启")
+        return GLib.Variant("(sa(iiay)ss)", ("pantheon-caffeine-symbolic", [], title, desc))
 
     def _on_sni_get_property(
         self,
@@ -395,7 +425,7 @@ class CaffeineDaemon:
         if property_name == "Id":
             return GLib.Variant("s", "pantheon-caffeine")
         if property_name == "Title":
-            return GLib.Variant("s", "咖啡因模式")
+            return GLib.Variant("s", _tr("Caffeine Mode", "咖啡因模式"))
         if property_name == "Status":
             return GLib.Variant("s", "Active")
         if property_name == "WindowId":
@@ -661,11 +691,17 @@ class CaffeineDaemon:
             self.ready_fd = None
 
     def _send_expiry_notification(self) -> None:
-        summary = "咖啡因模式已自动关闭"
+        summary = _tr("Caffeine Mode Disabled", "咖啡因模式已自动关闭")
         if self.mode == MODE_IDLE_SLEEP:
-            body = f"定时 {self.minutes} 分钟的防熄屏与休眠已结束，系统已恢复默认电源策略。"
+            body = _tr(
+                f"Timed {self.minutes}-minute screen blanking & suspend inhibition ended; normal power policy restored.",
+                f"定时 {self.minutes} 分钟的防熄屏与休眠已结束，系统已恢复默认电源策略。",
+            )
         else:
-            body = f"定时 {self.minutes} 分钟的防休眠已结束，系统已恢复默认电源策略。"
+            body = _tr(
+                f"Timed {self.minutes}-minute suspend inhibition ended; normal power policy restored.",
+                f"定时 {self.minutes} 分钟的防休眠已结束，系统已恢复默认电源策略。",
+            )
         with contextlib.suppress(Exception):
             subprocess.Popen(
                 [
@@ -867,11 +903,15 @@ def cmd_status(as_json: bool) -> int:
         return 0
 
     if info["active"]:
-        mode_cn = "防止熄屏与休眠" if info["mode"] == MODE_IDLE_SLEEP else "仅防止自动休眠"
-        rem_cn = format_remaining_cn(info["remaining_seconds"])
+        mode_desc = (
+            _tr("Prevent screen blanking & suspend", "防止熄屏与休眠")
+            if info["mode"] == MODE_IDLE_SLEEP
+            else _tr("Prevent automatic suspend only", "仅防止自动休眠")
+        )
+        rem_txt = format_remaining(info["remaining_seconds"])
         print(f"Caffeine: ACTIVE (PID {info['pid']})")
-        print(f"  Mode: {info['mode']} ({mode_cn})")
-        print(f"  Duration: {rem_cn}")
+        print(f"  Mode: {info['mode']} ({mode_desc})")
+        print(f"  Duration: {rem_txt}")
         print(
             f"  Inhibitors: session_manager={info['inhibitors']['session_manager']}, "
             f"screensaver={info['inhibitors']['screensaver']}, "
@@ -892,18 +932,31 @@ def cmd_status(as_json: bool) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="pantheon-caffeine",
-        description="Pantheon Plus Caffeine — persistent防熄屏与休眠抑制守护工具",
+        description=_tr(
+            "Pantheon Plus Caffeine — persistent idle/suspend inhibitor daemon & CLI",
+            "Pantheon Plus Caffeine — 持久防熄屏与休眠抑制守护工具",
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_on = sub.add_parser("on", help="启用或更新咖啡因模式")
-    p_on.add_argument("--minutes", type=int, default=0, help="定时分钟数（0 表示一直开启直到手动关闭）")
-    p_on.add_argument("--mode", choices=VALID_MODES, default=MODE_IDLE_SLEEP, help="抑制范围")
+    p_on = sub.add_parser("on", help=_tr("Enable or update Caffeine mode", "启用或更新咖啡因模式"))
+    p_on.add_argument(
+        "--minutes",
+        type=int,
+        default=0,
+        help=_tr("Timer in minutes (0 = stay active until disabled)", "定时分钟数（0 表示一直开启直到手动关闭）"),
+    )
+    p_on.add_argument(
+        "--mode",
+        choices=VALID_MODES,
+        default=MODE_IDLE_SLEEP,
+        help=_tr("Inhibition scope", "抑制范围"),
+    )
 
-    sub.add_parser("off", help="关闭咖啡因模式并释放所有抑制锁")
+    sub.add_parser("off", help=_tr("Disable Caffeine mode and release all inhibitors", "关闭咖啡因模式并释放所有抑制锁"))
 
-    p_status = sub.add_parser("status", help="查看当前咖啡因状态")
-    p_status.add_argument("--json", action="store_true", help="输出 JSON 格式")
+    p_status = sub.add_parser("status", help=_tr("Show current Caffeine status", "查看当前咖啡因状态"))
+    p_status.add_argument("--json", action="store_true", help=_tr("Output as JSON", "输出 JSON 格式"))
 
     p_daemon = sub.add_parser("_daemon", help=argparse.SUPPRESS)
     p_daemon.add_argument("--minutes", type=int, default=0)

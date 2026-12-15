@@ -73,8 +73,9 @@ def detect_dark_mode(theme_override: str | None = None) -> bool:
 
 def resolve_screenshot_dir() -> str:
     home = os.path.expanduser("~")
+    xdg_config = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     conf_path = os.path.join(
-        os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+        os.path.expanduser(xdg_config),
         "pantheon-plus",
         "settings.conf",
     )
@@ -434,6 +435,81 @@ class PinWindow(*_PIN_WINDOW_BASES):
         self._show_hud("100%")
 
 
+def get_active_monitor_metrics(display: Gdk.Display | None) -> tuple[int, int, float]:
+    """Return (logical_width, logical_height, scale) for the active/primary Gdk.Monitor."""
+    fallback = (1920, 1080, 1.0)
+    if display is None:
+        return fallback
+    try:
+        monitors = display.get_monitors()
+        n = monitors.get_n_items() if monitors is not None else 0
+    except Exception:
+        return fallback
+    if n <= 0:
+        return fallback
+
+    chosen = None
+    for i in range(n):
+        cand = monitors.get_item(i)
+        if cand is None:
+            continue
+        geom = cand.get_geometry()
+        if geom.x == 0 and geom.y == 0:
+            chosen = cand
+            break
+    if chosen is None:
+        chosen = monitors.get_item(0)
+    if chosen is None:
+        return fallback
+
+    geom = chosen.get_geometry()
+    mon_w = geom.width if geom.width > 0 else fallback[0]
+    mon_h = geom.height if geom.height > 0 else fallback[1]
+
+    scale = 1.0
+    if hasattr(chosen, "get_scale"):
+        try:
+            scale = float(chosen.get_scale())
+        except Exception:
+            scale = 1.0
+    elif hasattr(chosen, "get_scale_factor"):
+        try:
+            scale = float(chosen.get_scale_factor())
+        except Exception:
+            scale = 1.0
+    if scale <= 0.0:
+        scale = 1.0
+    return (mon_w, mon_h, scale)
+
+
+def compute_initial_pin_size(
+    iw: int,
+    ih: int,
+    logical_width: int,
+    logical_height: int,
+    display: Gdk.Display | None,
+) -> tuple[int, int]:
+    mon_w, mon_h, mon_scale = get_active_monitor_metrics(display)
+    max_w = max(48.0, mon_w * 0.80)
+    max_h = max(48.0, mon_h * 0.80)
+
+    if logical_width > 0 and logical_height > 0:
+        return (max(48, logical_width), max(48, logical_height))
+    if logical_width > 0 and iw > 0 and ih > 0:
+        prop_h = int(round(ih * (logical_width / iw)))
+        return (max(48, logical_width), max(48, prop_h))
+
+    if iw > 0 and ih > 0:
+        logical_w = iw / mon_scale
+        logical_h = ih / mon_scale
+        fit = min(1.0, max_w / logical_w, max_h / logical_h)
+        init_w = max(48, int(round(logical_w * fit)))
+        init_h = max(48, int(round(logical_h * fit)))
+        return (init_w, init_h)
+
+    return (max(48, int(round(min(900.0, max_w)))), max(48, int(round(min(700.0, max_h)))))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Snipaste-style GTK4 floating Pin-to-Screen window")
     parser.add_argument("image", nargs="?", default=None, help="PNG/image file path (defaults to clipboard)")
@@ -455,13 +531,6 @@ def main() -> int:
 
     im = Image.open(io.BytesIO(png_bytes))
     iw, ih = im.size
-    init_w = args.logical_width if args.logical_width > 0 else min(iw, 900)
-    init_h = args.logical_height if args.logical_height > 0 else min(ih, 700)
-    if args.logical_width <= 0 and iw > 0 and ih > 0:
-        # Preserve aspect ratio when clamping
-        scale = min(1.0, 900.0 / iw, 700.0 / ih)
-        init_w = max(48, int(round(iw * scale)))
-        init_h = max(48, int(round(ih * scale)))
 
     app = Gtk.Application(
         application_id="io.pantheon.snip.pin",
@@ -490,6 +559,9 @@ def main() -> int:
             Gtk.StyleContext.add_provider_for_display(
                 display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
             )
+        init_w, init_h = compute_initial_pin_size(
+            iw, ih, args.logical_width, args.logical_height, display
+        )
         win = PinWindow(app, png_bytes, init_w, init_h)
         win.present()
 

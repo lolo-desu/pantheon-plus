@@ -6,21 +6,34 @@
 namespace PantheonLauncher {
 
     public class LauncherWindow : Gtk.ApplicationWindow, PantheonWayland.ExtendedBehavior {
-        // Fixed transparent outer canvas guarantees 0px vertical search-bar jump on Wayland:
-        // Gala's make_centered() anchors this constant 672x500 surface at the upper-quarter
-        // pivot, while .launcher-card (valign=START) grows strictly downward inside it.
+        // Fixed-per-session transparent outer canvas guarantees 0px vertical search-bar jump
+        // on Wayland: Gala's make_centered() anchors this constant-height surface at the
+        // upper-quarter pivot while .launcher-card (valign=START) grows strictly downward.
+        // Canvas height is computed once per open from monitor geometry, measured font/widget
+        // metrics, and config.max_results, and never resizes per keystroke.
         private const int CARD_WIDTH = 640;
         private const int SHADOW_X = 16;
         private const int SHADOW_TOP = 14;
         private const int SHADOW_BOTTOM = 26;
         private const int WINDOW_WIDTH = CARD_WIDTH + SHADOW_X * 2; // 672px
-        private const int WINDOW_HEIGHT = 500;
+        private const int DEFAULT_WINDOW_HEIGHT = 500;
+        private const int FALLBACK_MONITOR_WIDTH = 1920;
+        private const int FALLBACK_MONITOR_HEIGHT = 1080;
+        private const double MAX_MONITOR_HEIGHT_FRACTION = 0.78;
+        private const int CARD_BORDER_Y = 2; // 1px top + 1px bottom on .launcher-card
+        private const int TOP_SEP_H = 2;     // 1px border-top + 1px border-bottom on .launcher-top-sep
+        private const int ROW_SEP_H = 1;     // 1px min-height on .launcher-row-sep
+        private const int CANVAS_SAFETY_PAD = 4;
 
-        // Exact 8-row fit (matching pop-launcher --max-search 8 / --max-open 8);
-        // smooth scrolling kicks in cleanly for >8 items (e.g. ~/ or find).
-        private const int MAX_VISIBLE_ROWS = 8;
-        private const int MAX_LIST_HEIGHT_SCROLL = 391; // 8*48px rows + 7*1px separators
-        private const int MAX_LIST_HEIGHT_FIT = 398;    // Full natural height for <= 8 rows inside 500px canvas
+        // Dynamic per-session layout metrics (recomputed before showing, never per keystroke)
+        private int session_canvas_height = DEFAULT_WINDOW_HEIGHT;
+        private int session_avail_list_height = 398;
+        private int visible_rows_limit = 8;
+        private int max_list_height_scroll = 391;
+        private int max_list_height_fit = 398;
+        private int cached_row_height = 48;
+        private bool row_metrics_dirty = true;
+        private GLib.Settings? interface_settings = null;
 
         private const uint FOCUS_ARM_MS = 180;
         private const uint FOCUS_DISMISS_VERIFY_MS = 80;
@@ -96,7 +109,7 @@ namespace PantheonLauncher {
                 resizable: false,
                 modal: false,
                 default_width: WINDOW_WIDTH,
-                default_height: WINDOW_HEIGHT,
+                default_height: DEFAULT_WINDOW_HEIGHT,
                 hide_on_close: !keep_open
             );
 
@@ -104,11 +117,13 @@ namespace PantheonLauncher {
             this.service = service;
             this.keep_open = keep_open;
 
-            set_size_request (WINDOW_WIDTH, WINDOW_HEIGHT);
+            set_size_request (WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
             add_css_class ("launcher-window");
             set_dark_theme (prefer_dark);
 
             build_ui ();
+            setup_font_metric_watchers ();
+            compute_session_layout ();
             setup_controllers ();
             connect_service ();
 
@@ -155,6 +170,10 @@ namespace PantheonLauncher {
             if (results_dirty || current_items.length > 0) {
                 clear_results ();
                 results_dirty = false;
+            }
+
+            if (!visible) {
+                compute_session_layout ();
             }
 
             opened_monotonic_us = get_monotonic_time ();
@@ -272,15 +291,148 @@ namespace PantheonLauncher {
             focus ();
         }
 
+        private Gdk.Rectangle get_active_monitor_geometry () {
+            var fallback = Gdk.Rectangle () {
+                x = 0,
+                y = 0,
+                width = FALLBACK_MONITOR_WIDTH,
+                height = FALLBACK_MONITOR_HEIGHT
+            };
+
+            var display = get_display ();
+            if (display == null) {
+                display = Gdk.Display.get_default ();
+            }
+            if (display == null) {
+                return fallback;
+            }
+
+            Gdk.Monitor? mon = null;
+            var surface = get_surface ();
+            if (surface != null) {
+                mon = display.get_monitor_at_surface (surface);
+            }
+
+            if (mon == null) {
+                var monitors = display.get_monitors ();
+                uint n = monitors.get_n_items ();
+                for (uint i = 0; i < n; i++) {
+                    var cand = monitors.get_item (i) as Gdk.Monitor;
+                    if (cand != null) {
+                        var g = cand.get_geometry ();
+                        if (g.x == 0 && g.y == 0) {
+                            mon = cand;
+                            break;
+                        }
+                    }
+                }
+                if (mon == null && n > 0) {
+                    mon = monitors.get_item (0) as Gdk.Monitor;
+                }
+            }
+
+            if (mon == null) {
+                return fallback;
+            }
+
+            var geom = mon.get_geometry ();
+            if (geom.width <= 0 || geom.height <= 0) {
+                return fallback;
+            }
+            return geom;
+        }
+
+        private static int measure_widget_height (Gtk.Widget widget, int for_width, int fallback_h) {
+            int min_h = 0;
+            int nat_h = 0;
+            widget.measure (Gtk.Orientation.VERTICAL, for_width, out min_h, out nat_h, null, null);
+            int measured = int.max (min_h, nat_h);
+            return (measured > 0) ? measured : fallback_h;
+        }
+
+        private void setup_font_metric_watchers () {
+            var gtk_settings = Gtk.Settings.get_default ();
+            if (gtk_settings != null) {
+                gtk_settings.notify["gtk-xft-dpi"].connect (() => {
+                    row_metrics_dirty = true;
+                });
+                gtk_settings.notify["gtk-font-name"].connect (() => {
+                    row_metrics_dirty = true;
+                });
+            }
+            var src = SettingsSchemaSource.get_default ();
+            if (src != null) {
+                var schema = src.lookup ("org.gnome.desktop.interface", true);
+                if (schema != null && schema.has_key ("text-scaling-factor")) {
+                    interface_settings = new GLib.Settings ("org.gnome.desktop.interface");
+                    interface_settings.changed["text-scaling-factor"].connect (() => {
+                        row_metrics_dirty = true;
+                    });
+                }
+            }
+        }
+
+        private int measure_probe_row_height () {
+            var probe_item = new SearchItem ();
+            probe_item.id = 0;
+            probe_item.name = "Application 启动器";
+            probe_item.description = "Description 示例说明";
+            probe_item.category_icon = new IconSource.from_name ("system-search-symbolic");
+
+            var probe_row = new ResultRow (probe_item, 0);
+            list_box.append (probe_row);
+            int row_h = measure_widget_height (probe_row, CARD_WIDTH - 2, 48);
+            list_box.remove (probe_row);
+            return int.max (row_h, 34);
+        }
+
+        private void compute_session_layout () {
+            var mon_geom = get_active_monitor_geometry ();
+            int max_canvas_h = int.max (260, (int) (mon_geom.height * MAX_MONITOR_HEIGHT_FRACTION));
+
+            int search_h = measure_widget_height (search_area, CARD_WIDTH - 2, 60);
+            if (row_metrics_dirty) {
+                cached_row_height = measure_probe_row_height ();
+                row_metrics_dirty = false;
+            }
+            int row_h = cached_row_height;
+            int chrome_h = SHADOW_TOP + SHADOW_BOTTOM + CARD_BORDER_Y + TOP_SEP_H + search_h + CANVAS_SAFETY_PAD;
+
+            int max_avail_list_h = int.max (row_h, max_canvas_h - chrome_h);
+            int max_fitting_rows = int.max (1, (max_avail_list_h + ROW_SEP_H) / (row_h + ROW_SEP_H));
+            int target_rows = config.max_results.clamp (1, 20);
+            int eff_visible_rows = int.min (target_rows, max_fitting_rows);
+
+            int exact_list_h = eff_visible_rows * row_h + int.max (0, eff_visible_rows - 1) * ROW_SEP_H;
+            int desired_canvas_h = int.min (max_canvas_h, chrome_h + exact_list_h);
+            int avail_list_h = int.max (row_h, desired_canvas_h - chrome_h);
+
+            visible_rows_limit = eff_visible_rows;
+            session_avail_list_height = avail_list_h;
+            max_list_height_scroll = int.min (avail_list_h, exact_list_h);
+            max_list_height_fit = avail_list_h;
+
+            if (desired_canvas_h != session_canvas_height) {
+                session_canvas_height = desired_canvas_h;
+                set_size_request (WINDOW_WIDTH, session_canvas_height);
+                canvas.set_size_request (WINDOW_WIDTH, session_canvas_height);
+                set_default_size (WINDOW_WIDTH, session_canvas_height);
+            }
+
+            if (scrolled.max_content_height != max_list_height_fit) {
+                scrolled.max_content_height = max_list_height_fit;
+            }
+        }
+
         private void build_ui () {
-            // 1. Constant-size transparent canvas filling the fixed 672x500 window
+            // 1. Fixed-per-session transparent canvas filling the outer shell window
             canvas = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
             canvas.add_css_class ("launcher-canvas");
             canvas.halign = Gtk.Align.FILL;
             canvas.valign = Gtk.Align.FILL;
             canvas.hexpand = true;
             canvas.vexpand = true;
-            canvas.set_size_request (WINDOW_WIDTH, WINDOW_HEIGHT);
+            canvas.set_size_request (WINDOW_WIDTH, session_canvas_height);
             set_child (canvas);
 
             // 2. Top-anchored elementary card (grows strictly downward from fixed top Y)
@@ -335,7 +487,7 @@ namespace PantheonLauncher {
             scrolled.hscrollbar_policy = Gtk.PolicyType.NEVER;
             scrolled.vscrollbar_policy = Gtk.PolicyType.AUTOMATIC;
             scrolled.propagate_natural_height = true;
-            scrolled.max_content_height = MAX_LIST_HEIGHT_FIT;
+            scrolled.max_content_height = max_list_height_fit;
             scrolled.visible = false;
 
             list_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
@@ -656,9 +808,34 @@ namespace PantheonLauncher {
                 list_box.append (row);
             }
 
-            scrolled.max_content_height = (current_items.length <= MAX_VISIBLE_ROWS)
-                ? MAX_LIST_HEIGHT_FIT
-                : MAX_LIST_HEIGHT_SCROLL;
+            int target_rows = config.max_results.clamp (1, 20);
+            int first_row_h = measure_widget_height (current_rows[0], CARD_WIDTH - 2, 48);
+            int max_fitting_rows = int.max (1, (session_avail_list_height + ROW_SEP_H) / (first_row_h + ROW_SEP_H));
+            int eff_rows = int.min (target_rows, max_fitting_rows);
+
+            int acc_h = 0;
+            int exact_rows = 0;
+            int scan_limit = int.min ((int) current_rows.length, target_rows);
+            for (int i = 0; i < scan_limit; i++) {
+                int rh = measure_widget_height (current_rows[i], CARD_WIDTH - 2, first_row_h);
+                int step = (i > 0) ? (ROW_SEP_H + rh) : rh;
+                if (exact_rows > 0 && acc_h + step > session_avail_list_height) {
+                    break;
+                }
+                acc_h += step;
+                exact_rows++;
+            }
+
+            visible_rows_limit = int.max (1, (exact_rows > 0) ? exact_rows : eff_rows);
+            max_list_height_scroll = int.min (
+                session_avail_list_height,
+                int.max (first_row_h, (exact_rows > 0) ? acc_h : (eff_rows * first_row_h + int.max (0, eff_rows - 1) * ROW_SEP_H))
+            );
+            max_list_height_fit = session_avail_list_height;
+
+            scrolled.max_content_height = ((int) current_items.length <= visible_rows_limit)
+                ? max_list_height_fit
+                : max_list_height_scroll;
 
             top_sep.visible = true;
             scrolled.visible = true;
@@ -688,7 +865,7 @@ namespace PantheonLauncher {
                 if (probe_gen != results_generation || !visible || hiding) {
                     return Source.REMOVE;
                 }
-                int limit = int.min ((int) current_rows.length, MAX_VISIBLE_ROWS);
+                int limit = int.min ((int) current_rows.length, visible_rows_limit);
                 uint[] probe_ids = {};
                 for (int i = 0; i < limit; i++) {
                     var row = current_rows[i];
@@ -775,7 +952,7 @@ namespace PantheonLauncher {
             current_rows[selected_index].set_selected (true);
 
             // Silently probe scrolled rows beyond the initial visible window when selected
-            if (selected_index >= MAX_VISIBLE_ROWS && !current_rows[selected_index].context_probed) {
+            if (selected_index >= visible_rows_limit && !current_rows[selected_index].context_probed) {
                 var row = current_rows[selected_index];
                 row.context_probed = true;
                 if (!row.item.is_notice && !is_help_item (row.item, search_entry.text.strip ())) {
@@ -977,7 +1154,7 @@ namespace PantheonLauncher {
                 return;
             }
 
-            // Scrolled row (> MAX_VISIBLE_ROWS) or triggered before idle probe ran: probe on demand
+            // Scrolled row (> visible_rows_limit) or triggered before idle probe ran: probe on demand
             if (!row.context_probed) {
                 row.context_probed = true;
                 if (is_help_item (row.item, search_entry.text.strip ())) {

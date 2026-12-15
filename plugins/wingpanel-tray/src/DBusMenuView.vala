@@ -687,7 +687,7 @@ namespace Tray {
             );
         }
 
-        private static Gtk.Image? build_item_icon (MenuNode node) {
+        private Gtk.Image? build_item_icon (MenuNode node) {
             if (node.icon_data != null && node.icon_data.get_size () > 0) {
                 try {
                     var tex = Gdk.Texture.from_bytes (node.icon_data);
@@ -718,8 +718,27 @@ namespace Tray {
                     pixel_size = 16,
                     valign = Gtk.Align.CENTER
                 };
-                bool is_fcitx_icon = node.icon_name.has_prefix ("fcitx") || node.icon_name.has_prefix ("org.fcitx.");
-                if (UserIconTheme.get_default ().apply_to_image (img, node.icon_name, 16, 2, is_fcitx_icon, is_fcitx_icon)) {
+                string icon_name = node.icon_name;
+                bool is_fcitx_icon = icon_name.has_prefix ("fcitx") || icon_name.has_prefix ("org.fcitx.");
+                int scale = img.get_scale_factor ();
+                if (scale <= 1) {
+                    int view_scale = this.get_scale_factor ();
+                    if (view_scale > scale) {
+                        scale = view_scale;
+                    }
+                }
+                if (scale < 1) {
+                    scale = 1;
+                }
+                if (UserIconTheme.get_default ().apply_to_image (img, icon_name, 16, scale, is_fcitx_icon, is_fcitx_icon)) {
+                    img.notify["scale-factor"].connect ((obj, pspec) => {
+                        unowned Gtk.Image target = (Gtk.Image) obj;
+                        int s = target.get_scale_factor ();
+                        if (s < 1) {
+                            s = 1;
+                        }
+                        UserIconTheme.get_default ().apply_to_image (target, icon_name, 16, s, is_fcitx_icon, is_fcitx_icon);
+                    });
                     return img;
                 }
             }

@@ -39,6 +39,7 @@ namespace GalaKimpanel {
         public bool vertical_default { get; set; default = false; }
         public bool dark_mode { get; set; default = false; }
         public string font_desc_str { get; set; default = "IBM Plex Sans 10.5"; }
+        public double text_scaling_factor { get; set; default = 1.0; }
 
         public int hovered_candidate { get; set; default = -1; }
         public bool hovered_prev { get; set; default = false; }
@@ -119,16 +120,7 @@ namespace GalaKimpanel {
     public class PanelRenderer : GLib.Object {
 
         public static void rounded_rect_path (Cairo.Context cr, double x, double y, double w, double h, double r) {
-            double rad = Math.fmin (r, Math.fmin (w * 0.5, h * 0.5));
-            if (rad < 0.0) {
-                rad = 0.0;
-            }
-            cr.new_sub_path ();
-            cr.arc (x + w - rad, y + rad, rad, -Math.PI * 0.5, 0.0);
-            cr.arc (x + w - rad, y + h - rad, rad, 0.0, Math.PI * 0.5);
-            cr.arc (x + rad, y + h - rad, rad, Math.PI * 0.5, Math.PI);
-            cr.arc (x + rad, y + rad, rad, Math.PI, Math.PI * 1.5);
-            cr.close_path ();
+            PantheonPlus.HiDpiUtils.rounded_rect (cr, x, y, w, h, r);
         }
 
         private static Pango.Layout create_layout (Cairo.Context cr, Pango.FontDescription font, string text) {
@@ -177,8 +169,13 @@ namespace GalaKimpanel {
             if (base_font.get_size () <= 0) {
                 base_font.set_size ((int) (10.5 * Pango.SCALE));
             }
-            var label_font = base_font.copy ();
+            double tsf = (state.text_scaling_factor > 0.0) ? state.text_scaling_factor.clamp (0.5, 3.0) : 1.0;
             double base_size = (double) base_font.get_size ();
+            if (Math.fabs (tsf - 1.0) > 0.001) {
+                base_size = Math.round (base_size * tsf);
+                base_font.set_size ((int) base_size);
+            }
+            var label_font = base_font.copy ();
             label_font.set_size ((int) Math.round (base_size * ThemePalette.LABEL_SCALE));
 
             res.base_font = base_font;
@@ -328,6 +325,13 @@ namespace GalaKimpanel {
             }
 
             if (res.has_candidates) {
+                // Derive pager button size dynamically from candidate line height
+                double line_h = max_item_h > 0.0
+                    ? max_item_h
+                    : (res.upper_h > 0.0 ? res.upper_h + ThemePalette.TEXT_PAD_Y * 2.0 : 28.0);
+                double pager_h = Math.fmax (ThemePalette.PAGER_BTN_H, Math.round (line_h * 0.68));
+                double pager_w = Math.fmax (ThemePalette.PAGER_BTN_W, Math.round (pager_h * 0.90));
+
                 if (!res.is_vertical) {
                     // Horizontal candidate bar (default Pantheon 8 style)
                     double cur_x = inner_x;
@@ -344,21 +348,21 @@ namespace GalaKimpanel {
 
                     if (res.show_pager) {
                         cur_x += ThemePalette.PAGER_LEFT_MARGIN;
-                        double pager_y = cur_y + Math.floor ((max_item_h - ThemePalette.PAGER_BTN_H) * 0.5);
+                        double pager_y = cur_y + Math.floor ((max_item_h - pager_h) * 0.5);
                         res.prev_rect = HitRect () {
                             x = cur_x,
                             y = pager_y,
-                            w = ThemePalette.PAGER_BTN_W,
-                            h = ThemePalette.PAGER_BTN_H
+                            w = pager_w,
+                            h = pager_h
                         };
-                        cur_x += ThemePalette.PAGER_BTN_W + ThemePalette.PAGER_GAP;
+                        cur_x += pager_w + ThemePalette.PAGER_GAP;
                         res.next_rect = HitRect () {
                             x = cur_x,
                             y = pager_y,
-                            w = ThemePalette.PAGER_BTN_W,
-                            h = ThemePalette.PAGER_BTN_H
+                            w = pager_w,
+                            h = pager_h
                         };
-                        cur_x += ThemePalette.PAGER_BTN_W + 2.0;
+                        cur_x += pager_w + 2.0;
                     }
 
                     double row_w = cur_x - inner_x;
@@ -370,7 +374,7 @@ namespace GalaKimpanel {
                     // Vertical candidate list
                     double col_w = Math.fmax (max_item_w, content_w);
                     if (res.show_pager) {
-                        double pager_row_w = ThemePalette.PAGER_BTN_W * 2.0 + ThemePalette.PAGER_GAP + ThemePalette.TEXT_PAD_X * 2.0;
+                        double pager_row_w = pager_w * 2.0 + ThemePalette.PAGER_GAP + ThemePalette.TEXT_PAD_X * 2.0;
                         col_w = Math.fmax (col_w, pager_row_w);
                     }
                     col_w = Math.fmax (col_w, 120.0);
@@ -391,18 +395,18 @@ namespace GalaKimpanel {
                         cur_y += 4.0;
                         double right_x = inner_x + col_w - 2.0;
                         res.next_rect = HitRect () {
-                            x = right_x - ThemePalette.PAGER_BTN_W,
+                            x = right_x - pager_w,
                             y = cur_y,
-                            w = ThemePalette.PAGER_BTN_W,
-                            h = ThemePalette.PAGER_BTN_H
+                            w = pager_w,
+                            h = pager_h
                         };
                         res.prev_rect = HitRect () {
-                            x = res.next_rect.x - ThemePalette.PAGER_GAP - ThemePalette.PAGER_BTN_W,
+                            x = res.next_rect.x - ThemePalette.PAGER_GAP - pager_w,
                             y = cur_y,
-                            w = ThemePalette.PAGER_BTN_W,
-                            h = ThemePalette.PAGER_BTN_H
+                            w = pager_w,
+                            h = pager_h
                         };
-                        cur_y += ThemePalette.PAGER_BTN_H;
+                        cur_y += pager_h;
                     }
 
                     content_w = Math.fmax (content_w, col_w);
@@ -526,12 +530,13 @@ namespace GalaKimpanel {
         private static void draw_chevron (Cairo.Context cr, HitRect rect, bool is_prev, Rgba color, double alpha) {
             double cx = rect.x + rect.w * 0.5;
             double cy = rect.y + rect.h * 0.5;
-            double dx = 1.9;
-            double dy = 3.7;
+            double scale_f = Math.fmax (1.0, rect.h / ThemePalette.PAGER_BTN_H);
+            double dx = 1.9 * scale_f;
+            double dy = 3.7 * scale_f;
 
             cr.save ();
             cr.set_source_rgba (color.r, color.g, color.b, color.a * alpha);
-            cr.set_line_width (ThemePalette.CHEVRON_STROKE);
+            cr.set_line_width (ThemePalette.CHEVRON_STROKE * Math.fmin (1.5, scale_f));
             cr.set_line_cap (Cairo.LineCap.ROUND);
             cr.set_line_join (Cairo.LineJoin.ROUND);
 

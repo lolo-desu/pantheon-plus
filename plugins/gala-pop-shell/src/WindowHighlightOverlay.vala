@@ -15,7 +15,7 @@ namespace GalaPopShell {
 
     public class WindowHighlightOverlay : Clutter.Actor {
         // Exact Alt+Tab WindowSwitcherPreview Wireframe 1 parameters
-        private const double GHOST_CORNER_RADIUS = 10.0;
+        private const double DEFAULT_CORNER_RADIUS = 10.0;
         private const double GUARD_BORDER_WIDTH = 1.1;
         private const double MAIN_BORDER_WIDTH = 2.2;
         private const double INNER_BORDER_WIDTH = 1.0;
@@ -32,6 +32,7 @@ namespace GalaPopShell {
 
         private class GhostOutlineActor : Gala.CanvasActor {
             public float monitor_scale { get; set; default = 1.0f; }
+            public double corner_radius { get; set; default = DEFAULT_CORNER_RADIUS; }
             public bool square_corners { get; set; default = false; }
             public bool minimized_style { get; set; default = false; }
 
@@ -93,7 +94,7 @@ namespace GalaPopShell {
                 var max_radius = double.min (width, height) / 2.0;
                 var outer_radius = square_corners
                     ? 0.0
-                    : double.min (GHOST_CORNER_RADIUS * scale, max_radius);
+                    : double.min (corner_radius * scale, max_radius);
 
                 // Concentric pure-line double-rim stack (100% hollow interior, ZERO fill):
                 //   1. Outer 1.1px dark contrast guard (keeps outline crisp over bright white windows)
@@ -268,6 +269,8 @@ namespace GalaPopShell {
         private ulong focus_window_id = 0;
         private ulong active_ws_changed_id = 0;
         private uint watchdog_id = 0;
+        private FileMonitor? radius_monitor = null;
+        private string radius_conf_path = "";
 
         public WindowHighlightOverlay (Gala.WindowManager wm) {
             this.wm = wm;
@@ -282,9 +285,33 @@ namespace GalaPopShell {
                 opacity = 0
             };
             add_child (ghost_actor);
+
+            radius_conf_path = PantheonPlus.SettingsConf.config_path ("gala-rounded-corners.conf");
+            reload_corner_radius ();
+            radius_monitor = PantheonPlus.SettingsConf.watch_file (radius_conf_path, reload_corner_radius, 150);
+        }
+
+        private void reload_corner_radius () {
+            double r = PantheonPlus.SettingsConf.get_double (
+                radius_conf_path,
+                "radius",
+                DEFAULT_CORNER_RADIUS,
+                0.0,
+                48.0
+            );
+            if (ghost_actor != null && Math.fabs (ghost_actor.corner_radius - r) > 0.01) {
+                ghost_actor.corner_radius = r;
+                if (visible && ghost_actor.visible) {
+                    ghost_actor.content.invalidate ();
+                }
+            }
         }
 
         public override void destroy () {
+            if (radius_monitor != null) {
+                radius_monitor.cancel ();
+                radius_monitor = null;
+            }
             clear ();
             wm = null;
             base.destroy ();

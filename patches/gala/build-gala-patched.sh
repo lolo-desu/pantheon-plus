@@ -35,7 +35,7 @@ set -euo pipefail
 #  11. GPU-accelerated macOS Genie Effect ("神奇效果") for window minimize (340ms) & unminimize
 #      (320ms) via Gala.GenieEffect (Clutter.DeformEffect 12x48 cosine S-curve mesh, outermost
 #      effect wrapping gala-rounded-corners with zero bottom clipping) + DesktopIntegration
-#      MinimizeWindow(uid, target_x, target_y) exact Dock icon targeting & persistence
+#      MinimizeWindow(uid, target_x, target_y, icon_size, has_target) exact Dock icon targeting
 #
 # Installs a user-level systemd drop-in for io.elementary.gala@wayland.service so it survives
 # package upgrades and does NOT touch system /usr/lib*/libgala.so.0 or interrupt live Wayland.

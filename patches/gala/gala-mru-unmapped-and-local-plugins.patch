@@ -15,10 +15,10 @@ index 25f30d0c..3db5c0cd 100644
                  }
  
 diff --git a/src/Misc/PluginManager.vala b/src/Misc/PluginManager.vala
-index aa2ef833..7ba88c38 100644
+index aa2ef833..7a369514 100644
 --- a/src/Misc/PluginManager.vala
 +++ b/src/Misc/PluginManager.vala
-@@ -23,7 +23,10 @@ public class Gala.PluginManager : Object {
+@@ -23,7 +23,11 @@ public class Gala.PluginManager : Object {
  
      public string? window_switcher_provider { get; private set; default = null; }
  
@@ -26,18 +26,20 @@ index aa2ef833..7ba88c38 100644
 +
      private HashTable<string,Plugin> plugins;
 +    private Gee.HashSet<string> loaded_modules;
++    private Gee.ArrayList<FileMonitor> dir_monitors;
      private File plugin_dir;
  
      private WindowManager? wm = null;
-@@ -32,6 +35,7 @@ public class Gala.PluginManager : Object {
+@@ -32,6 +36,8 @@ public class Gala.PluginManager : Object {
  
      private PluginManager () {
          plugins = new HashTable<string,Plugin> (str_hash, str_equal);
 +        loaded_modules = new Gee.HashSet<string> ();
++        dir_monitors = new Gee.ArrayList<FileMonitor> ();
          load_later_plugins = new Gee.LinkedList<PluginInfo?> ();
  
          if (!Module.supported ()) {
-@@ -39,26 +43,34 @@ public class Gala.PluginManager : Object {
+@@ -39,35 +45,50 @@ public class Gala.PluginManager : Object {
              return;
          }
  
@@ -70,14 +72,16 @@ index aa2ef833..7ba88c38 100644
  
          try {
 -            plugin_dir.monitor_directory (FileMonitorFlags.NONE, null).changed.connect ((file, other_file, type) => {
-+            dir.monitor_directory (FileMonitorFlags.NONE, null).changed.connect ((file, other_file, type) => {
++            var monitor = dir.monitor_directory (FileMonitorFlags.NONE, null);
++            monitor.changed.connect ((file, other_file, type) => {
                  if (type == FileMonitorEvent.CREATED) {
 -                    load_module (file.get_basename ());
 +                    load_module (dir, file.get_basename ());
                  }
              });
++            dir_monitors.add (monitor);
          } catch (Error e) {
-@@ -66,8 +78,13 @@ public class Gala.PluginManager : Object {
+             warning (e.message);
          }
      }
  
@@ -93,7 +97,7 @@ index aa2ef833..7ba88c38 100644
          var module = Module.open (path, ModuleFlags.LOCAL);
          if (module == null) {
              warning (Module.error ());
-@@ -93,6 +110,7 @@ public class Gala.PluginManager : Object {
+@@ -93,6 +114,7 @@ public class Gala.PluginManager : Object {
          }
  
          info.module_name = plugin_name;

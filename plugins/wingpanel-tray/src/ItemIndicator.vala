@@ -253,6 +253,7 @@ namespace Tray {
 
         private uint signal_sub_id = 0;
         private uint refresh_timeout_id = 0;
+        private ulong icon_theme_changed_id = 0;
         private bool is_registered = false;
         private bool is_ready = false;
         private bool active = false;
@@ -448,7 +449,9 @@ namespace Tray {
                 refresh_timeout_id = 0;
             }
             if (signal_sub_id != 0) {
-                connection.signal_unsubscribe (signal_sub_id);
+                if (connection != null) {
+                    connection.signal_unsubscribe (signal_sub_id);
+                }
                 signal_sub_id = 0;
             }
             if (menu_view != null) {
@@ -458,6 +461,38 @@ namespace Tray {
                 this.close ();
                 this.visible = false;
                 cooldown_until = get_monotonic_time () + 600000;
+            }
+        }
+
+        private void disconnect_theme_handler () {
+            if (icon_theme_changed_id != 0) {
+                SignalHandler.disconnect (UserIconTheme.get_default (), icon_theme_changed_id);
+                icon_theme_changed_id = 0;
+            }
+        }
+
+        public override void dispose () {
+            disconnect_theme_handler ();
+            detach_internal (false);
+            base.dispose ();
+        }
+
+        ~ItemIndicator () {
+            disconnect_theme_handler ();
+        }
+
+        private void attach_system_im_css_classes () {
+            if (!is_system_im_slot || display_box == null) {
+                return;
+            }
+            display_box.add_css_class ("system-im-indicator");
+            unowned Gtk.Widget? revealer = display_box.get_parent ();
+            if (revealer != null) {
+                revealer.add_css_class ("system-im-indicator");
+                unowned Gtk.Widget? entry = revealer.get_parent ();
+                if (entry != null) {
+                    entry.add_css_class ("system-im-indicator");
+                }
             }
         }
 
@@ -471,6 +506,16 @@ namespace Tray {
                 if (is_system_im_slot) {
                     display_box.add_css_class ("tray-im-item");
                     display_box.add_css_class ("tray-system-im");
+                    display_box.add_css_class ("system-im-indicator");
+                    display_box.notify["parent"].connect (() => {
+                        attach_system_im_css_classes ();
+                    });
+                    display_box.realize.connect (() => {
+                        attach_system_im_css_classes ();
+                    });
+                    display_box.map.connect (() => {
+                        attach_system_im_css_classes ();
+                    });
                 } else {
                     display_box.add_css_class ("tray-app-item");
                 }
@@ -483,9 +528,11 @@ namespace Tray {
                 icon_image.notify["scale-factor"].connect (() => {
                     update_icon ();
                 });
-                UserIconTheme.get_default ().changed.connect (() => {
-                    update_icon ();
-                });
+                if (icon_theme_changed_id == 0) {
+                    icon_theme_changed_id = UserIconTheme.get_default ().changed.connect (() => {
+                        update_icon ();
+                    });
+                }
                 display_box.append (icon_image);
 
                 ayatana_label = new Gtk.Label ("") {

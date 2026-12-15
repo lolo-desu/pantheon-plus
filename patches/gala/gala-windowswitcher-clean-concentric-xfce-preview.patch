@@ -602,10 +602,10 @@ index be5c6651..3f77b07f 100644
  }
 diff --git a/src/Widgets/WindowSwitcher/WindowSwitcherPreview.vala b/src/Widgets/WindowSwitcher/WindowSwitcherPreview.vala
 new file mode 100644
-index 00000000..bbfa2466
+index 00000000..58da2599
 --- /dev/null
 +++ b/src/Widgets/WindowSwitcher/WindowSwitcherPreview.vala
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,501 @@
 +/*
 + * Copyright 2026 elementary, Inc. <https://elementary.io>
 + * SPDX-License-Identifier: GPL-3.0-or-later
@@ -620,7 +620,8 @@ index 00000000..bbfa2466
 + * completely crystal-clear and untinted.
 + */
 +public class Gala.WindowSwitcherPreview : Clutter.Actor {
-+    private const double GHOST_CORNER_RADIUS = 10.0;
++    private const double DEFAULT_GHOST_CORNER_RADIUS = 10.0;
++    private const string ROUNDED_CORNERS_CONF_NAME = "gala-rounded-corners.conf";
 +    private const double GUARD_BORDER_WIDTH = 1.1;
 +    private const double MAIN_BORDER_WIDTH = 2.2;
 +    private const double INNER_BORDER_WIDTH = 1.0;
@@ -633,6 +634,7 @@ index 00000000..bbfa2466
 +
 +    private class GhostOutlineActor : CanvasActor {
 +        public float monitor_scale { get; set; default = 1.0f; }
++        public double corner_radius { get; set; default = DEFAULT_GHOST_CORNER_RADIUS; }
 +        public bool square_corners { get; set; default = false; }
 +        public bool minimized_style { get; set; default = false; }
 +
@@ -690,7 +692,7 @@ index 00000000..bbfa2466
 +            var max_radius = double.min (width, height) / 2.0;
 +            var outer_radius = square_corners
 +                ? 0.0
-+                : double.min (GHOST_CORNER_RADIUS * scale, max_radius);
++                : double.min (corner_radius * scale, max_radius);
 +
 +            // Concentric pure-line double-rim stack (100% hollow interior, ZERO fill):
 +            //   1. Outer 1px dark contrast guard (keeps outline crisp over bright white windows)
@@ -847,6 +849,9 @@ index 00000000..bbfa2466
 +    private Meta.Window? previewed_window = null;
 +    private GhostOutlineActor ghost_actor;
 +    private int last_monitor = -1;
++    private double configured_corner_radius = DEFAULT_GHOST_CORNER_RADIUS;
++    private string rounded_corners_conf_path = "";
++    private FileMonitor? rounded_corners_dir_monitor = null;
 +
 +    private ulong unmanaging_id = 0;
 +    private ulong unmanaged_id = 0;
@@ -866,9 +871,84 @@ index 00000000..bbfa2466
 +            opacity = 0
 +        };
 +        add_child (ghost_actor);
++
++        setup_rounded_corners_config ();
++    }
++
++    private void setup_rounded_corners_config () {
++        var config_dir = Environment.get_user_config_dir ();
++        rounded_corners_conf_path = Path.build_filename (config_dir, ROUNDED_CORNERS_CONF_NAME);
++        reload_corner_radius ();
++
++        try {
++            var dir_file = File.new_for_path (config_dir);
++            if (dir_file.query_exists ()) {
++                rounded_corners_dir_monitor = dir_file.monitor_directory (FileMonitorFlags.WATCH_MOVES, null);
++                rounded_corners_dir_monitor.changed.connect ((file, other_file, event_type) => {
++                    bool matches = (file != null && file.get_basename () == ROUNDED_CORNERS_CONF_NAME) ||
++                                   (other_file != null && other_file.get_basename () == ROUNDED_CORNERS_CONF_NAME);
++                    if (!matches) {
++                        return;
++                    }
++                    if (event_type == FileMonitorEvent.CHANGED ||
++                        event_type == FileMonitorEvent.CHANGES_DONE_HINT ||
++                        event_type == FileMonitorEvent.CREATED ||
++                        event_type == FileMonitorEvent.DELETED ||
++                        event_type == FileMonitorEvent.MOVED_IN ||
++                        event_type == FileMonitorEvent.RENAMED) {
++                        reload_corner_radius ();
++                    }
++                });
++            }
++        } catch (Error e) {
++            debug ("WindowSwitcherPreview: failed to monitor %s: %s", config_dir, e.message);
++        }
++    }
++
++    private void reload_corner_radius () {
++        double radius = DEFAULT_GHOST_CORNER_RADIUS;
++
++        try {
++            string contents = "";
++            if (FileUtils.test (rounded_corners_conf_path, FileTest.IS_REGULAR) &&
++                FileUtils.get_contents (rounded_corners_conf_path, out contents)) {
++                foreach (var raw_line in contents.split ("\n")) {
++                    var line = raw_line.strip ();
++                    if (line == "" || line.has_prefix ("#") || line.has_prefix (";") || line.has_prefix ("[")) {
++                        continue;
++                    }
++                    int eq = line.index_of_char ('=');
++                    if (eq <= 0) {
++                        continue;
++                    }
++                    var key = line.substring (0, eq).strip ();
++                    var val = line.substring (eq + 1).strip ();
++                    if (key == "radius") {
++                        double parsed = 0.0;
++                        if (double.try_parse (val, out parsed)) {
++                            radius = parsed.clamp (0.0, 48.0);
++                        }
++                    }
++                }
++            }
++        } catch (Error e) {
++            debug ("WindowSwitcherPreview: failed to read %s: %s", rounded_corners_conf_path, e.message);
++        }
++
++        configured_corner_radius = radius;
++        if (ghost_actor != null) {
++            ghost_actor.corner_radius = configured_corner_radius;
++            if (visible && ghost_actor.visible) {
++                ghost_actor.content.invalidate ();
++            }
++        }
 +    }
 +
 +    public override void destroy () {
++        if (rounded_corners_dir_monitor != null) {
++            rounded_corners_dir_monitor.cancel ();
++            rounded_corners_dir_monitor = null;
++        }
 +        clear ();
 +        base.destroy ();
 +    }
@@ -985,6 +1065,7 @@ index 00000000..bbfa2466
 +            : 1.0f;
 +
 +        ghost_actor.monitor_scale = scale;
++        ghost_actor.corner_radius = configured_corner_radius;
 +        ghost_actor.square_corners = previewed_window.fullscreen ||
 +            previewed_window.maximized_horizontally ||
 +            previewed_window.maximized_vertically;

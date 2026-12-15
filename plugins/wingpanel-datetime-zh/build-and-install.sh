@@ -21,7 +21,7 @@ source "${REPO_ROOT}/lib/distro.sh"
 UPSTREAM_REPO="${UPSTREAM_REPO:-https://github.com/elementary/wingpanel-indicator-datetime.git}"
 UPSTREAM_REF="${UPSTREAM_REF:-main}"
 SOURCE_DIR=""
-SET_12H=1
+SET_12H="${SET_12H:-0}"
 RESTART_PANEL=1
 
 while [[ $# -gt 0 ]]; do
@@ -34,6 +34,10 @@ while [[ $# -gt 0 ]]; do
             UPSTREAM_REF="$2"
             shift 2
             ;;
+        --12h)
+            SET_12H=1
+            shift
+            ;;
         --no-12h)
             SET_12H=0
             shift
@@ -43,11 +47,12 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         -h|--help)
-            echo "Usage: $0 [--source-dir PATH] [--ref TAG|BRANCH] [--no-12h] [--no-restart]"
+            echo "Usage: $0 [--source-dir PATH] [--ref TAG|BRANCH] [--12h|--no-12h] [--no-restart]"
+            echo "Env:   SET_12H=1 (default 0) to opt into switching system clock format to 12h"
             exit 0
             ;;
         *)
-            echo "Usage: $0 [--source-dir PATH] [--ref TAG|BRANCH] [--no-12h] [--no-restart]" >&2
+            echo "Usage: $0 [--source-dir PATH] [--ref TAG|BRANCH] [--12h|--no-12h] [--no-restart]" >&2
             exit 2
             ;;
     esac
@@ -145,6 +150,9 @@ EOF
         sudo chmod 644 /etc/pacman.d/hooks/90-wingpanel-datetime-zh.hook
     fi
 fi
+
+echo "==> Verifying installed ${TARGET_SO}..."
+python3 "${SCRIPT_DIR}/verify-format.py" "$TARGET_SO"
 
 if [[ "$SET_12H" -eq 1 ]]; then
     echo "==> Setting user time format to 12h (AccountsService + GSettings)..."

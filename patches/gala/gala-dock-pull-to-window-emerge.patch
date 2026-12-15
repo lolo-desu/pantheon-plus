@@ -1,5 +1,5 @@
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index cf0b631a..8ea3e1a7 100644
+index cf0b631a..02c30c50 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
 @@ -21,11 +21,22 @@ public class Gala.DesktopIntegration : GLib.Object {
@@ -25,7 +25,7 @@ index cf0b631a..8ea3e1a7 100644
      public DesktopIntegration (WindowManagerGala wm, WindowOverview window_overview) {
          this.wm = wm;
          this.window_overview = window_overview;
-@@ -62,6 +73,246 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -62,6 +73,256 @@ public class Gala.DesktopIntegration : GLib.Object {
          });
      }
  
@@ -172,7 +172,7 @@ index cf0b631a..8ea3e1a7 100644
 +        return best;
 +    }
 +
-+    private void prepare_and_emerge_window (Meta.Window window, float x, float y) {
++    private void prepare_and_emerge_window (Meta.Window window, float x, float y, bool continue_drag = false) {
 +        unowned var multitasking_view = wm.multitasking_view;
 +        if (multitasking_view != null && multitasking_view.opened) {
 +            multitasking_view.close ();
@@ -186,7 +186,7 @@ index cf0b631a..8ea3e1a7 100644
 +            window.change_workspace (active_ws);
 +        }
 +
-+        wm.emerge_window_from_point (window, x, y);
++        wm.emerge_window_from_point (window, x, y, continue_drag);
 +    }
 +
 +    private void on_dock_drag_cursor_moved () {
@@ -214,13 +214,13 @@ index cf0b631a..8ea3e1a7 100644
 +            uint64 target_uid = target_window != null ? target_window.get_id () : 0;
 +
 +            if (target_window == null && app_id != "") {
-+                wm.register_pending_emerge (app_id, cur_pos.x, cur_pos.y);
++                wm.register_pending_emerge (app_id, cur_pos.x, cur_pos.y, true);
 +            }
 +
 +            dock_icon_drag_pulled (app_id, target_uid, (int) cur_pos.x, (int) cur_pos.y);
 +
 +            if (target_window != null) {
-+                prepare_and_emerge_window (target_window, cur_pos.x, cur_pos.y);
++                prepare_and_emerge_window (target_window, cur_pos.x, cur_pos.y, true);
 +            }
 +        }
 +    }
@@ -241,7 +241,17 @@ index cf0b631a..8ea3e1a7 100644
 +        Graphene.Point start_pos;
 +        cursor_tracker.get_pointer (out start_pos, null);
 +
-+        var ui_scale = Utils.get_ui_scaling_factor (display, display.get_current_monitor ());
++        var monitor_index = display.get_current_monitor ();
++        if (monitor_index < 0) {
++            monitor_index = display.get_primary_monitor ();
++        }
++        // cursor_tracker.get_pointer() operates in stage coordinates:
++        // - Under logical framebuffers (Mutter 50+ / scale-monitor-framebuffer), stage coords are
++        //   already logical px and Utils.get_ui_scaling_factor() returns 1.0f (no double-scaling).
++        // - Under physical framebuffers, Utils.get_ui_scaling_factor() returns the monitor scale.
++        var ui_scale = monitor_index >= 0
++            ? Utils.get_ui_scaling_factor (display, monitor_index)
++            : 1.0f;
 +        dock_drag_start_pos = start_pos;
 +        dock_drag_threshold = (float) Utils.scale_to_int (DOCK_DRAG_PULL_THRESHOLD_PX, ui_scale);
 +        dock_drag_app_id = app_id;
@@ -273,24 +283,56 @@ index cf0b631a..8ea3e1a7 100644
          RunningApplication[] returned_apps = {};
          var apps = Gala.AppSystem.get_default ().get_running_apps ();
 diff --git a/src/WindowManager.vala b/src/WindowManager.vala
-index c3c184de..67438fa6 100644
+index c3c184de..34369932 100644
 --- a/src/WindowManager.vala
 +++ b/src/WindowManager.vala
-@@ -107,6 +107,13 @@ namespace Gala {
+@@ -107,6 +107,32 @@ namespace Gala {
          private Gee.HashSet<Meta.WindowActor> unminimizing = new Gee.HashSet<Meta.WindowActor> ();
          private Gee.HashMap<Meta.WindowActor, SizeChangeInfo> pending_size_change = new Gee.HashMap<Meta.WindowActor, SizeChangeInfo> ();
          private Gee.HashSet<Meta.WindowActor> changing_size = new Gee.HashSet<Meta.WindowActor> ();
++        private struct EmergeRequest {
++            Graphene.Point origin;
++            bool continue_drag;
++        }
++
++        private struct PendingEmergeMatch {
++            Graphene.Point origin;
++            bool continue_drag;
++            int64 created_us;
++        }
++
 +        private Gee.HashSet<Meta.WindowActor> emerging = new Gee.HashSet<Meta.WindowActor> ();
-+        private GLib.HashTable<Meta.Window, Graphene.Point?> emerge_origins =
-+            new GLib.HashTable<Meta.Window, Graphene.Point?> (direct_hash, direct_equal);
++        private GLib.HashTable<Meta.Window, EmergeRequest?> emerge_origins =
++            new GLib.HashTable<Meta.Window, EmergeRequest?> (direct_hash, direct_equal);
 +        private const int64 PENDING_EMERGE_TTL_US = 5 * 1000 * 1000;
++        private const int64 PENDING_EMERGE_DRAG_TTL_US = 1500 * 1000;
++        private const int64 DRAG_HANDOFF_MAX_WAIT_US = 180 * 1000;
++        private const uint DRAG_HANDOFF_POLL_MS = 12;
 +        private string? pending_emerge_app_id = null;
 +        private Graphene.Point pending_emerge_point = {};
++        private int64 pending_emerge_created_us = 0;
 +        private int64 pending_emerge_deadline_us = 0;
++        private bool pending_emerge_continue_drag = false;
++        private uint drag_handoff_timeout_id = 0;
++        private unowned Meta.Window? drag_handoff_window = null;
++        private bool has_active_wm_grab = false;
  
          private GLib.Settings behavior_settings;
  
-@@ -1010,6 +1017,8 @@ namespace Gala {
+@@ -297,6 +323,12 @@ namespace Gala {
+             display.window_created.connect ((window) =>
+                 InternalUtils.wait_for_window_actor_visible (window, check_window_group)
+             );
++            display.grab_op_begin.connect (() => {
++                has_active_wm_grab = true;
++            });
++            display.grab_op_end.connect (() => {
++                has_active_wm_grab = false;
++            });
+ 
+             stage.show ();
+ 
+@@ -1010,6 +1042,8 @@ namespace Gala {
          }
  
          private async void animate_minimize (Meta.WindowActor actor) {
@@ -299,7 +341,7 @@ index c3c184de..67438fa6 100644
              if (actor.get_meta_window ().window_type != NORMAL) {
                  minimize_completed (actor);
                  return;
-@@ -1052,6 +1061,160 @@ namespace Gala {
+@@ -1052,6 +1086,350 @@ namespace Gala {
              minimize_completed (actor);
          }
  
@@ -352,14 +394,145 @@ index c3c184de..67438fa6 100644
 +                || emerge_id_matches (window.get_wm_class_instance (), target_id);
 +        }
 +
-+        private Graphene.Point? consume_pending_emerge_for_window (Meta.Window window) {
++        private unowned Meta.CursorTracker? get_wm_cursor_tracker () {
++            unowned var display = get_display ();
++            if (display == null) {
++                return null;
++            }
++
++#if HAS_MUTTER48
++            unowned var compositor = display.get_compositor ();
++            if (compositor == null) {
++                return null;
++            }
++
++            return compositor.get_backend ().get_cursor_tracker ();
++#else
++            return display.get_cursor_tracker ();
++#endif
++        }
++
++        private static void unmaximize_window_for_drag (Meta.Window window) {
++#if HAS_MUTTER49
++            if (window.is_maximized ()) {
++                window.unmaximize ();
++            }
++#else
++            var max_flags = window.get_maximized ();
++            if (Meta.MaximizeFlags.HORIZONTAL in max_flags || Meta.MaximizeFlags.VERTICAL in max_flags) {
++                window.unmaximize (Meta.MaximizeFlags.HORIZONTAL | Meta.MaximizeFlags.VERTICAL);
++            }
++#endif
++        }
++
++        private static void position_window_under_cursor (Meta.Window window, float cursor_x, float cursor_y) {
++            if (!window.allows_move ()) {
++                return;
++            }
++
++            var frame = window.get_frame_rect ();
++            if (frame.width <= 0 || frame.height <= 0) {
++                return;
++            }
++
++            int grab_off_x = frame.width / 2;
++            int grab_off_y = int.min (24, frame.height / 4);
++            window.move_frame (false, (int) Math.round (cursor_x) - grab_off_x, (int) Math.round (cursor_y) - grab_off_y);
++        }
++
++        private void cancel_drag_grab_handoff (Meta.Window? only_for_window = null) {
++            if (only_for_window != null && drag_handoff_window != only_for_window) {
++                return;
++            }
++
++            if (drag_handoff_timeout_id != 0) {
++                Source.remove (drag_handoff_timeout_id);
++                drag_handoff_timeout_id = 0;
++            }
++            drag_handoff_window = null;
++        }
++
++        private void schedule_drag_grab_handoff (Meta.Window window) {
++            cancel_drag_grab_handoff ();
++            if (!window.allows_move ()) {
++                return;
++            }
++
++            drag_handoff_window = window;
++            int64 deadline_us = GLib.get_monotonic_time () + DRAG_HANDOFF_MAX_WAIT_US;
++
++            drag_handoff_timeout_id = Timeout.add (DRAG_HANDOFF_POLL_MS, () => {
++                if (drag_handoff_window != window) {
++                    drag_handoff_timeout_id = 0;
++                    return Source.REMOVE;
++                }
++
++                if (GLib.get_monotonic_time () > deadline_us) {
++                    drag_handoff_timeout_id = 0;
++                    drag_handoff_window = null;
++                    return Source.REMOVE;
++                }
++
++                unowned var cursor_tracker = get_wm_cursor_tracker ();
++                if (cursor_tracker == null) {
++                    drag_handoff_timeout_id = 0;
++                    drag_handoff_window = null;
++                    return Source.REMOVE;
++                }
++
++                Graphene.Point cur_pos;
++                Clutter.ModifierType mods;
++                cursor_tracker.get_pointer (out cur_pos, out mods);
++
++                if ((mods & Clutter.ModifierType.BUTTON1_MASK) == 0) {
++                    // User released the mouse button (quick flick up): let emerge finish cleanly.
++                    drag_handoff_timeout_id = 0;
++                    drag_handoff_window = null;
++                    return Source.REMOVE;
++                }
++
++                if (window.minimized || window.get_compositor_private () == null || !window.allows_move ()) {
++                    return Source.CONTINUE;
++                }
++
++                if (has_active_wm_grab) {
++                    return Source.CONTINUE;
++                }
++
++                position_window_under_cursor (window, cur_pos.x, cur_pos.y);
++
++                unowned var display = get_display ();
++                var timestamp = display.get_current_time ();
++#if HAS_MUTTER49
++                var sprite = Utils.get_clutter_backend_from_display (display).get_pointer_sprite (stage);
++                bool started = window.begin_grab_op (Meta.GrabOp.MOVING, sprite, timestamp, cur_pos);
++#elif HAS_MUTTER47
++                var device = Utils.get_clutter_backend_from_display (display).get_default_seat ().get_pointer ();
++                bool started = window.begin_grab_op (Meta.GrabOp.MOVING, device, null, timestamp, cur_pos);
++#else
++                var device = Clutter.get_default_backend ().get_default_seat ().get_pointer ();
++                bool started = window.begin_grab_op (Meta.GrabOp.MOVING, device, null, timestamp, cur_pos);
++#endif
++                if (started) {
++                    drag_handoff_timeout_id = 0;
++                    drag_handoff_window = null;
++                    return Source.REMOVE;
++                }
++
++                return Source.CONTINUE;
++            });
++        }
++
++        private PendingEmergeMatch? consume_pending_emerge_for_window (Meta.Window window) {
 +            if (pending_emerge_app_id == null) {
 +                return null;
 +            }
 +
 +            if (GLib.get_monotonic_time () > pending_emerge_deadline_us) {
 +                pending_emerge_app_id = null;
++                pending_emerge_created_us = 0;
 +                pending_emerge_deadline_us = 0;
++                pending_emerge_continue_drag = false;
 +                return null;
 +            }
 +
@@ -367,10 +540,16 @@ index c3c184de..67438fa6 100644
 +                return null;
 +            }
 +
-+            var origin = pending_emerge_point;
++            var match = PendingEmergeMatch () {
++                origin = pending_emerge_point,
++                continue_drag = pending_emerge_continue_drag,
++                created_us = pending_emerge_created_us
++            };
 +            pending_emerge_app_id = null;
++            pending_emerge_created_us = 0;
 +            pending_emerge_deadline_us = 0;
-+            return origin;
++            pending_emerge_continue_drag = false;
++            return match;
 +        }
 +
 +        private void reset_emerge_actor_properties (Meta.WindowActor actor) {
@@ -412,69 +591,126 @@ index c3c184de..67438fa6 100644
 +            reset_emerge_actor_properties (actor);
 +        }
 +
-+        private async void animate_emerge_visible (Meta.WindowActor actor, Graphene.Point origin) {
++        private async void animate_emerge_drag (Meta.WindowActor actor) {
++            actor.remove_all_transitions ();
++            actor.show ();
++            actor.translation_x = 0.0f;
++            actor.translation_y = 0.0f;
++            actor.set_pivot_point (0.5f, 0.08f);
++
++            emerging.add (actor);
++
++            var builder = new TransitionBuilder (actor, 220, Clutter.AnimationMode.EASE_OUT_EXPO);
++            builder.add_property_with_from ("scale-x", 0.16, 1.0);
++            builder.add_property_with_from ("scale-y", 0.16, 1.0);
++            builder.add_property_with_from ("opacity", 64U, 255U);
++
++            yield builder.run ();
++
++            emerging.remove (actor);
++            reset_emerge_actor_properties (actor);
++        }
++
++        private async void animate_emerge_visible (Meta.WindowActor actor, Graphene.Point origin, bool continue_drag) {
 +            if (actor in emerging) {
 +                end_animation (ref emerging, actor);
 +            }
 +
-+            yield animate_emerge (actor, origin);
++            if (continue_drag) {
++                yield animate_emerge_drag (actor);
++            } else {
++                yield animate_emerge (actor, origin);
++            }
 +        }
 +
-+        public void register_pending_emerge (string app_id, float origin_x, float origin_y) {
++        public void register_pending_emerge (
++            string app_id,
++            float origin_x,
++            float origin_y,
++            bool continue_drag = false
++        ) {
 +            if (app_id == "") {
 +                pending_emerge_app_id = null;
++                pending_emerge_created_us = 0;
 +                pending_emerge_deadline_us = 0;
++                pending_emerge_continue_drag = false;
 +                return;
 +            }
 +
++            var now_us = GLib.get_monotonic_time ();
 +            pending_emerge_app_id = app_id;
 +            pending_emerge_point = Graphene.Point () {
 +                x = origin_x,
 +                y = origin_y
 +            };
-+            pending_emerge_deadline_us = GLib.get_monotonic_time () + PENDING_EMERGE_TTL_US;
++            pending_emerge_created_us = now_us;
++            pending_emerge_deadline_us = now_us + PENDING_EMERGE_TTL_US;
++            pending_emerge_continue_drag = continue_drag;
 +        }
 +
-+        public void emerge_window_from_point (Meta.Window window, float origin_x, float origin_y) {
++        public void emerge_window_from_point (
++            Meta.Window window,
++            float origin_x,
++            float origin_y,
++            bool continue_drag = false
++        ) {
 +            var origin = Graphene.Point () {
 +                x = origin_x,
 +                y = origin_y
 +            };
 +            var time = get_display ().get_current_time ();
 +
++            if (continue_drag) {
++                unmaximize_window_for_drag (window);
++                position_window_under_cursor (window, origin_x, origin_y);
++            }
++
 +            if (window.minimized) {
-+                emerge_origins[window] = origin;
++                emerge_origins[window] = EmergeRequest () {
++                    origin = origin,
++                    continue_drag = continue_drag
++                };
 +                window.unminimize ();
 +                window.activate (time);
++                if (continue_drag) {
++                    schedule_drag_grab_handoff (window);
++                }
 +                return;
 +            }
 +
 +            window.activate (time);
++            if (continue_drag) {
++                schedule_drag_grab_handoff (window);
++            }
 +
 +            unowned var actor = window.get_compositor_private () as Meta.WindowActor;
 +            if (actor != null) {
-+                animate_emerge_visible.begin (actor, origin);
++                animate_emerge_visible.begin (actor, origin, continue_drag);
 +            }
 +        }
 +
          public override void unminimize (Meta.WindowActor actor) {
              animate_unminimize.begin (actor);
          }
-@@ -1059,7 +1222,22 @@ namespace Gala {
+@@ -1059,7 +1437,26 @@ namespace Gala {
          private async void animate_unminimize (Meta.WindowActor actor) {
              actor.show ();
  
 -            if (actor.meta_window.window_type != NORMAL) {
 +            unowned var window = actor.meta_window;
-+            Graphene.Point? emerge_origin = null;
++            EmergeRequest? emerge_req = null;
 +            if (emerge_origins.contains (window)) {
-+                emerge_origin = emerge_origins[window];
++                emerge_req = emerge_origins[window];
 +                emerge_origins.remove (window);
 +            }
 +
-+            if (emerge_origin != null) {
++            if (emerge_req != null) {
 +                unminimizing.add (actor);
-+                yield animate_emerge (actor, emerge_origin);
++                if (emerge_req.continue_drag) {
++                    yield animate_emerge_drag (actor);
++                } else {
++                    yield animate_emerge (actor, emerge_req.origin);
++                }
 +                unminimizing.remove (actor);
 +                unminimize_completed (actor);
 +                return;
@@ -484,13 +720,31 @@ index c3c184de..67438fa6 100644
                  unminimize_completed (actor);
                  return;
              }
-@@ -1119,6 +1297,23 @@ namespace Gala {
+@@ -1119,6 +1516,45 @@ namespace Gala {
  
              mapping.add (actor);
  
-+            Graphene.Point? emerge_origin = consume_pending_emerge_for_window (window);
-+            if (emerge_origin != null) {
-+                if (window.maximized_vertically || window.maximized_horizontally) {
++            PendingEmergeMatch? pending_emerge = consume_pending_emerge_for_window (window);
++            if (pending_emerge != null) {
++                bool handoff_drag = false;
++                if (pending_emerge.continue_drag &&
++                    GLib.get_monotonic_time () - pending_emerge.created_us <= PENDING_EMERGE_DRAG_TTL_US
++                ) {
++                    unowned var cursor_tracker = get_wm_cursor_tracker ();
++                    if (cursor_tracker != null) {
++                        Graphene.Point cur_pos;
++                        Clutter.ModifierType mods;
++                        cursor_tracker.get_pointer (out cur_pos, out mods);
++                        if ((mods & Clutter.ModifierType.BUTTON1_MASK) != 0 && window.allows_move ()) {
++                            unmaximize_window_for_drag (window);
++                            position_window_under_cursor (window, cur_pos.x, cur_pos.y);
++                            schedule_drag_grab_handoff (window);
++                            handoff_drag = true;
++                        }
++                    }
++                }
++
++                if (!handoff_drag && (window.maximized_vertically || window.maximized_horizontally)) {
 +                    var outer_rect = window.get_frame_rect ();
 +                    actor.set_position (outer_rect.x, outer_rect.y);
 +                }
@@ -499,7 +753,11 @@ index c3c184de..67438fa6 100644
 +                    dim_parent_window (window);
 +                }
 +
-+                yield animate_emerge (actor, emerge_origin);
++                if (handoff_drag) {
++                    yield animate_emerge_drag (actor);
++                } else {
++                    yield animate_emerge (actor, pending_emerge.origin);
++                }
 +                mapping.remove (actor);
 +                map_completed (actor);
 +                return;
@@ -508,15 +766,16 @@ index c3c184de..67438fa6 100644
              switch (window.window_type) {
                  case Meta.WindowType.NORMAL:
                      if (window.maximized_vertically || window.maximized_horizontally) {
-@@ -1163,6 +1358,7 @@ namespace Gala {
+@@ -1163,6 +1599,8 @@ namespace Gala {
          }
  
          public override void destroy (Meta.WindowActor actor) {
++            cancel_drag_grab_handoff (actor.meta_window);
 +            emerge_origins.remove (actor.meta_window);
              actor.remove_all_transitions ();
  
              animate_destroy.begin (actor);
-@@ -1239,6 +1435,8 @@ namespace Gala {
+@@ -1239,6 +1677,8 @@ namespace Gala {
              actor.remove_all_transitions ();
              actor.opacity = 255U;
              actor.set_scale (1.0, 1.0);
@@ -525,7 +784,7 @@ index c3c184de..67438fa6 100644
              actor.rotation_angle_x = 0.0;
              actor.set_pivot_point (0.0f, 0.0f);
  
-@@ -1250,6 +1448,7 @@ namespace Gala {
+@@ -1250,6 +1690,7 @@ namespace Gala {
                  size_change_completed (actor);
              }
  

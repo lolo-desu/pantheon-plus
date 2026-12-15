@@ -6,7 +6,6 @@
 
 set -euo pipefail
 
-ICON_THEME="${ICON_THEME:-elementary-pantheon-milo}"
 IDLE_DELAY="${IDLE_DELAY:-300}"
 
 if ! command -v gsettings >/dev/null 2>&1; then
@@ -23,21 +22,79 @@ has_key() {
     has_schema "$schema" && gsettings list-keys "$schema" 2>/dev/null | grep -qx "$key"
 }
 
-echo "==> Applying system & Pantheon fonts & dark-mode defaults..."
-gsettings set org.gnome.desktop.interface font-name 'IBM Plex Sans 10'
-gsettings set org.gnome.desktop.interface document-font-name 'IBM Plex Sans 10'
-gsettings set org.gnome.desktop.interface monospace-font-name 'Maple Mono NF CN 10'
+has_writable_key() {
+    local schema="$1" key="$2"
+    has_key "$schema" "$key" && [[ "$(gsettings writable "$schema" "$key" 2>/dev/null || echo false)" == "true" ]]
+}
+
+has_font() {
+    local family="$1"
+    command -v fc-list >/dev/null 2>&1 \
+        && fc-list : family 2>/dev/null | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -Fixq "$family"
+}
+
+pick_font() {
+    local fallback="$1"
+    shift
+    local cand
+    for cand in "$@"; do
+        if has_font "$cand"; then
+            printf '%s' "$cand"
+            return 0
+        fi
+    done
+    printf '%s' "$fallback"
+}
+
+icon_theme_exists() {
+    local theme="$1"
+    local xdg_data="${XDG_DATA_HOME:-$HOME/.local/share}"
+    [[ -d "${xdg_data}/icons/${theme}" || -d "/usr/share/icons/${theme}" || -d "/usr/local/share/icons/${theme}" ]]
+}
+
+resolve_icon_theme() {
+    if [[ -n "${ICON_THEME:-}" ]]; then
+        printf '%s' "$ICON_THEME"
+        return 0
+    fi
+    local current=""
+    current="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'" || true)"
+    if [[ "$current" == "elementary-pantheon-milo" || "$current" == "elementary-pantheon-plus" ]] && icon_theme_exists "$current"; then
+        printf '%s' "$current"
+        return 0
+    fi
+    local cand
+    for cand in elementary-pantheon-milo elementary-pantheon-plus elementary; do
+        if icon_theme_exists "$cand"; then
+            printf '%s' "$cand"
+            return 0
+        fi
+    done
+    printf 'elementary'
+}
+
+ICON_THEME="$(resolve_icon_theme)"
+UI_FONT_FAMILY="${UI_FONT_FAMILY:-$(pick_font "Sans" "IBM Plex Sans" "Inter" "Noto Sans" "DejaVu Sans")}"
+MONO_FONT_FAMILY="${MONO_FONT_FAMILY:-$(pick_font "Monospace" "Maple Mono NF CN" "IBM Plex Mono" "JetBrains Mono" "Noto Sans Mono" "DejaVu Sans Mono")}"
+UI_FONT="${UI_FONT:-${UI_FONT_FAMILY} 10}"
+MONO_FONT="${MONO_FONT:-${MONO_FONT_FAMILY} 10}"
+TITLEBAR_FONT="${TITLEBAR_FONT:-${UI_FONT_FAMILY} Bold 11}"
+
+echo "==> Applying system & Pantheon fonts (${UI_FONT}, ${MONO_FONT}) & dark-mode defaults..."
+gsettings set org.gnome.desktop.interface font-name "$UI_FONT"
+gsettings set org.gnome.desktop.interface document-font-name "$UI_FONT"
+gsettings set org.gnome.desktop.interface monospace-font-name "$MONO_FONT"
 gsettings set org.gnome.desktop.interface font-hinting 'slight'
-gsettings set org.gnome.desktop.wm.preferences titlebar-font 'IBM Plex Sans Bold 11'
+gsettings set org.gnome.desktop.wm.preferences titlebar-font "$TITLEBAR_FONT"
 gsettings set org.gnome.desktop.wm.preferences button-layout ':minimize,maximize,close'
 gsettings set org.gnome.desktop.wm.preferences audible-bell false
 
 if has_schema io.elementary.terminal.settings; then
-    gsettings set io.elementary.terminal.settings font 'Maple Mono NF CN 10'
+    gsettings set io.elementary.terminal.settings font "$MONO_FONT"
 fi
 
 if has_schema io.elementary.code.settings; then
-    gsettings set io.elementary.code.settings font 'Maple Mono NF CN 10'
+    gsettings set io.elementary.code.settings font "$MONO_FONT"
     gsettings set io.elementary.code.settings use-system-font true
     gsettings set io.elementary.code.settings style-scheme 'elementary-dark'
     gsettings set io.elementary.code.settings prefer-dark-style true
@@ -60,15 +117,19 @@ if has_key org.gnome.desktop.session idle-delay; then
 fi
 
 echo "==> Configuring single-tap Super -> Multitasking Overview & primary-only workspaces..."
-if has_schema org.gnome.mutter; then
+if has_writable_key org.gnome.mutter overlay-key; then
     gsettings set org.gnome.mutter overlay-key 'Super_L'
+fi
+if has_writable_key org.gnome.mutter workspaces-only-on-primary; then
     gsettings set org.gnome.mutter workspaces-only-on-primary true
 fi
-if has_key org.gnome.mutter.wayland xwayland-scaling-factor; then
+if has_writable_key org.gnome.mutter.wayland xwayland-scaling-factor; then
     # Keep Mutter's native auto HiDPI XWayland scaling (2x on 1.25x fractional displays)
     # for razor-sharp Fcitx5 ClassicUI text; cursor tracking is handled by gala-kimpanel
     # or input/fcitx5-xwayland-scale/build-fcitx5-xwayland-scale.sh
     gsettings set org.gnome.mutter.wayland xwayland-scaling-factor 0.0
+elif has_writable_key org.gnome.mutter xwayland-scaling-factor; then
+    gsettings set org.gnome.mutter xwayland-scaling-factor 0.0
 fi
 if has_schema io.elementary.desktop.wm.behavior; then
     gsettings set io.elementary.desktop.wm.behavior overlay-action \

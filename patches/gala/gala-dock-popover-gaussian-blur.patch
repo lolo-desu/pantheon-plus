@@ -1,5 +1,5 @@
 diff --git a/src/Misc/BlurManager.vala b/src/Misc/BlurManager.vala
-index 594b754..792fa13 100644
+index 594b7549..c03c735d 100644
 --- a/src/Misc/BlurManager.vala
 +++ b/src/Misc/BlurManager.vala
 @@ -4,17 +4,45 @@
@@ -56,7 +56,7 @@ index 594b754..792fa13 100644
  
      private static BlurManager instance;
  
-@@ -32,7 +60,20 @@ public class Gala.BlurManager : Object {
+@@ -32,76 +60,664 @@ public class Gala.BlurManager : Object {
  
      public WindowManager wm { get; construct; }
  
@@ -74,12 +74,17 @@ index 594b754..792fa13 100644
 +    private uint dock_popover_clip_radius = 11;
 +    private uint dock_popover_arm_timeout_id = 0;
 +    private uint dock_popover_reopen_timeout_id = 0;
++    private ulong window_entered_monitor_id = 0;
 +    private unowned Meta.Window? active_dock_popover = null;
  
      private BlurManager (WindowManager wm) {
          Object (wm: wm);
-@@ -42,33 +83,210 @@ public class Gala.BlurManager : Object {
-         wm.get_display ().window_created.connect ((window) => {
+     }
+ 
+     construct {
+-        wm.get_display ().window_created.connect ((window) => {
++        unowned var display = wm.get_display ();
++        display.window_created.connect ((window) => {
              window.notify["mutter-hints"].connect ((obj, pspec) => parse_mutter_hints ((Meta.Window) obj));
              parse_mutter_hints (window);
 +
@@ -91,9 +96,27 @@ index 594b754..792fa13 100644
 +                try_attach_armed_dock_popover (window);
 +            });
          });
-     }
- 
++
++        window_entered_monitor_id = display.window_entered_monitor.connect ((monitor, window) => {
++            var blur_data = blurred_windows[window];
++            if (blur_data == null || blur_data.actor_destroyed) {
++                return;
++            }
++
++            blur_data.blur_effect.monitor_scale = get_window_ui_scale (window);
++            update_blur_geometry (blur_data);
++        });
++    }
++
 +    ~BlurManager () {
++        if (window_entered_monitor_id != 0) {
++            unowned var display = wm.get_display ();
++            if (display != null && SignalHandler.is_connected (display, window_entered_monitor_id)) {
++                SignalHandler.disconnect (display, window_entered_monitor_id);
++            }
++            window_entered_monitor_id = 0;
++        }
++
 +        cancel_dock_popover_timers ();
 +        clear_pending_popover_watches ();
 +
@@ -185,8 +208,27 @@ index 594b754..792fa13 100644
 +        }
 +    }
 +
-+    private static bool rect_meets_popover_min_size (Mtk.Rectangle rect) {
-+        return rect.width >= DOCK_POPOVER_MIN_WIDTH && rect.height >= DOCK_POPOVER_MIN_HEIGHT;
++    private static float get_window_ui_scale (Meta.Window window) {
++        unowned var display = window.display;
++        if (display == null) {
++            return 1.0f;
++        }
++
++        var monitor_index = window.get_monitor ();
++        if (monitor_index < 0) {
++            monitor_index = display.get_primary_monitor ();
++        }
++        if (monitor_index < 0) {
++            return 1.0f;
++        }
++
++        return Utils.get_ui_scaling_factor (display, monitor_index);
++    }
++
++    private static bool rect_meets_popover_min_size (Meta.Window window, Mtk.Rectangle rect) {
++        var ui_scale = get_window_ui_scale (window);
++        return rect.width >= Utils.scale_to_int (DOCK_POPOVER_MIN_WIDTH, ui_scale) &&
++            rect.height >= Utils.scale_to_int (DOCK_POPOVER_MIN_HEIGHT, ui_scale);
 +    }
 +
 +    private static uint compute_target_opacity (BlurData blur_data) {
@@ -215,8 +257,8 @@ index 594b754..792fa13 100644
 +
 +        blur_data.actor.opacity = compute_target_opacity (blur_data);
 +        update_blur_visibility (blur_data);
-+    }
-+
+     }
+ 
      /**
       * Blurs the given region of the given window.
       */
@@ -229,10 +271,11 @@ index 594b754..792fa13 100644
              return;
          }
  
++        var ui_scale = get_window_ui_scale (window);
          var blur_data = blurred_windows[window];
          if (blur_data == null) {
 -            var blur_effect = new BackgroundBlurEffect (BLUR_RADIUS, (int) clip_radius, 1.0f);
-+            var blur_effect = new BackgroundBlurEffect (BLUR_RADIUS, (float) clip_radius, 1.0f);
++            var blur_effect = new BackgroundBlurEffect (BLUR_RADIUS, (float) clip_radius, ui_scale);
  
              var blurred_actor = new Clutter.Actor ();
              blurred_actor.add_effect (blur_effect);
@@ -276,9 +319,11 @@ index 594b754..792fa13 100644
 +
 +            if (blur_data.clip_radius != clip_radius) {
 +                blur_data.actor.remove_effect (blur_data.blur_effect);
-+                blur_data.blur_effect = new BackgroundBlurEffect (BLUR_RADIUS, (float) clip_radius, 1.0f);
++                blur_data.blur_effect = new BackgroundBlurEffect (BLUR_RADIUS, (float) clip_radius, ui_scale);
 +                blur_data.actor.add_effect (blur_data.blur_effect);
 +                blur_data.clip_radius = clip_radius;
++            } else if (Math.fabsf (blur_data.blur_effect.monitor_scale - ui_scale) > 1e-4f) {
++                blur_data.blur_effect.monitor_scale = ui_scale;
 +            }
 +        }
 +
@@ -294,9 +339,14 @@ index 594b754..792fa13 100644
          var buffer_rect = window.get_buffer_rect ();
          var frame_rect = window.get_frame_rect ();
          var x_shadow_size = frame_rect.x - buffer_rect.x;
-@@ -77,31 +295,382 @@ public class Gala.BlurManager : Object {
-         var monitor_scale = Utils.get_ui_scaling_factor (window.display, window.get_monitor ());
+         var y_shadow_size = frame_rect.y - buffer_rect.y;
+ 
+-        var monitor_scale = Utils.get_ui_scaling_factor (window.display, window.get_monitor ());
++        var monitor_scale = get_window_ui_scale (window);
          var inverse_monitor_scale = 1.0f / monitor_scale;
++        if (Math.fabsf (blur_data.blur_effect.monitor_scale - monitor_scale) > 1e-4f) {
++            blur_data.blur_effect.monitor_scale = monitor_scale;
++        }
  
 -        blur_data.actor.set_position (
 -            Utils.scale_to_int (x_shadow_size, inverse_monitor_scale) + left,
@@ -431,13 +481,14 @@ index 594b754..792fa13 100644
 +
 +        uint target_opacity = compute_target_opacity (blur_data);
 +        var duration = animate_open ? Utils.get_animation_duration (DOCK_POPOVER_OPEN_ANIM_MS) : 0U;
++        float lift_px = DOCK_POPOVER_MORPH_LIFT_PX * get_window_ui_scale (window);
 +
 +        blur_data.actor.remove_all_transitions ();
 +
 +        if (duration > 0U && (!was_already_blurred || was_closing)) {
 +            if (!was_already_blurred) {
 +                blur_data.actor.set_scale (DOCK_POPOVER_MORPH_MIN_SCALE, DOCK_POPOVER_MORPH_MIN_SCALE);
-+                blur_data.actor.translation_y = DOCK_POPOVER_MORPH_LIFT_PX;
++                blur_data.actor.translation_y = lift_px;
 +                blur_data.actor.opacity = 0U;
 +            }
 +
@@ -478,11 +529,12 @@ index 594b754..792fa13 100644
 +        blur_data.actor.remove_all_transitions ();
 +        blur_data.actor.set_pivot_point (0.5f, 1.0f);
 +
++        float lift_px = DOCK_POPOVER_MORPH_LIFT_PX * get_window_ui_scale (window);
 +        blur_data.actor.save_easing_state ();
 +        blur_data.actor.set_easing_duration (duration);
 +        blur_data.actor.set_easing_mode (Clutter.AnimationMode.EASE_IN_QUAD);
 +        blur_data.actor.set_scale (DOCK_POPOVER_MORPH_MIN_SCALE, DOCK_POPOVER_MORPH_MIN_SCALE);
-+        blur_data.actor.translation_y = DOCK_POPOVER_MORPH_LIFT_PX;
++        blur_data.actor.translation_y = lift_px;
 +        blur_data.actor.opacity = 0U;
 +        blur_data.actor.restore_easing_state ();
 +
@@ -514,7 +566,7 @@ index 594b754..792fa13 100644
 +        }
 +
 +        var frame_rect = window.get_frame_rect ();
-+        if (rect_meets_popover_min_size (frame_rect)) {
++        if (rect_meets_popover_min_size (window, frame_rect)) {
 +            attach_dock_popover_blur (window, true);
 +            return;
 +        }
@@ -544,7 +596,7 @@ index 594b754..792fa13 100644
 +            }
 +
 +            remove_pending_popover_watch (w);
-+            if (rect_meets_popover_min_size (rect)) {
++            if (rect_meets_popover_min_size (w, rect)) {
 +                attach_dock_popover_blur (w, true);
 +            }
 +        });
@@ -610,7 +662,7 @@ index 594b754..792fa13 100644
 +                continue;
 +            }
 +
-+            if (!rect_meets_popover_min_size (window.get_frame_rect ())) {
++            if (!rect_meets_popover_min_size (window, window.get_frame_rect ())) {
 +                continue;
 +            }
 +
@@ -646,7 +698,7 @@ index 594b754..792fa13 100644
 +
 +                foreach (weak Meta.Window w in wm.get_display ().list_all_windows ()) {
 +                    var data = blurred_windows[w];
-+                    if (data != null && data.is_dock_popover && data.closing && rect_meets_popover_min_size (w.get_frame_rect ())) {
++                    if (data != null && data.is_dock_popover && data.closing && rect_meets_popover_min_size (w, w.get_frame_rect ())) {
 +                        attach_dock_popover_blur (w, true);
 +                        break;
 +                    }
@@ -691,7 +743,7 @@ index 594b754..792fa13 100644
      }
  
      private void on_size_changed (Meta.Window window) {
-@@ -110,7 +679,11 @@ public class Gala.BlurManager : Object {
+@@ -110,7 +726,11 @@ public class Gala.BlurManager : Object {
              return;
          }
  
@@ -705,10 +757,10 @@ index 594b754..792fa13 100644
  
      //X11 only
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index 8ea3e1a7..c94b9737 100644
+index 02c30c50..047e0523 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
-@@ -313,6 +313,27 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -323,6 +323,27 @@ public class Gala.DesktopIntegration : GLib.Object {
          window.@delete (wm.get_display ().get_current_time ());
      }
  
