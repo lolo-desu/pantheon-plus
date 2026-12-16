@@ -301,10 +301,10 @@ index 00000000..60da69aa
 +    }
 +}
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index 0c7a3726..80c892eb 100644
+index e9777bdb..1e3efb73 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
-@@ -537,6 +537,25 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -699,6 +699,25 @@ public class Gala.DesktopIntegration : GLib.Object {
          window.@delete (wm.get_display ().get_current_time ());
      }
  
@@ -331,10 +331,10 @@ index 0c7a3726..80c892eb 100644
          bool active,
          uint left,
 diff --git a/src/WindowManager.vala b/src/WindowManager.vala
-index 295cbb08..30cabeec 100644
+index 41c2fd88..48ec1015 100644
 --- a/src/WindowManager.vala
 +++ b/src/WindowManager.vala
-@@ -131,6 +131,15 @@ namespace Gala {
+@@ -137,6 +137,15 @@ namespace Gala {
          private Gee.HashSet<Meta.Window> emerge_suppress_size_change = new Gee.HashSet<Meta.Window> ();
          private GLib.HashTable<Meta.Window, EmergeRequest> emerge_origins =
              new GLib.HashTable<Meta.Window, EmergeRequest> (direct_hash, direct_equal);
@@ -350,7 +350,7 @@ index 295cbb08..30cabeec 100644
          private const int64 PENDING_EMERGE_TTL_US = 5 * 1000 * 1000;
          private const uint PENDING_EMERGE_PREVIEW_TTL_MS = 3500;
          private const int64 PENDING_EMERGE_DRAG_TTL_US = 1500 * 1000;
-@@ -345,6 +354,9 @@ namespace Gala {
+@@ -354,6 +363,9 @@ namespace Gala {
              display.grab_op_end.connect (() => {
                  has_active_wm_grab = false;
              });
@@ -360,7 +360,7 @@ index 295cbb08..30cabeec 100644
  
              stage.show ();
  
-@@ -1058,50 +1070,166 @@ namespace Gala {
+@@ -1067,50 +1079,166 @@ namespace Gala {
              changing_size.remove (actor);
          }
  
@@ -551,7 +551,7 @@ index 295cbb08..30cabeec 100644
              actor.set_pivot_point (0.0f, 0.0f);
              minimizing.remove (actor);
              minimize_completed (actor);
-@@ -1658,6 +1786,8 @@ namespace Gala {
+@@ -1797,6 +1925,8 @@ namespace Gala {
              }
  
              if (emerge_req != null) {
@@ -559,8 +559,8 @@ index 295cbb08..30cabeec 100644
 +                genie_targets.remove (window);
                  unminimizing.add (actor);
                  if (emerge_req.has_rect) {
-                     apply_drop_target_rect (window, emerge_req.target_rect);
-@@ -1677,24 +1807,54 @@ namespace Gala {
+                     var start_rect = emerge_req.preview_rect;
+@@ -1824,24 +1954,54 @@ namespace Gala {
                  return;
              }
  
@@ -623,7 +623,7 @@ index 295cbb08..30cabeec 100644
              unminimizing.remove (actor);
              unminimize_completed (actor);
          }
-@@ -1856,6 +2016,8 @@ namespace Gala {
+@@ -2012,6 +2172,8 @@ namespace Gala {
          public override void destroy (Meta.WindowActor actor) {
              cancel_drag_grab_handoff (actor.meta_window);
              discard_emerge_origin (actor.meta_window);
@@ -632,7 +632,7 @@ index 295cbb08..30cabeec 100644
              actor.remove_all_transitions ();
  
              animate_destroy.begin (actor);
-@@ -1936,6 +2098,7 @@ namespace Gala {
+@@ -2092,6 +2254,7 @@ namespace Gala {
                  return;
              }
  
@@ -640,7 +640,7 @@ index 295cbb08..30cabeec 100644
              actor.remove_all_transitions ();
              actor.opacity = 255U;
              actor.set_scale (1.0, 1.0);
-@@ -1948,6 +2111,8 @@ namespace Gala {
+@@ -2104,6 +2267,8 @@ namespace Gala {
          }
  
          public override void kill_window_effects (Meta.WindowActor actor) {

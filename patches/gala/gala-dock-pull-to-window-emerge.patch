@@ -1,8 +1,8 @@
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index cf0b631a..5ee2c4f2 100644
+index cf0b631a..5ec8e6be 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
-@@ -21,11 +21,29 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -21,11 +21,33 @@ public class Gala.DesktopIntegration : GLib.Object {
      public signal void windows_changed ();
      public signal void active_workspace_changed ();
      public signal void workspace_removed (int index);
@@ -11,7 +11,11 @@ index cf0b631a..5ee2c4f2 100644
 +
 +    private const uint DOCK_DRAG_FAILSAFE_TIMEOUT_SECONDS = 20;
 +    private const int DOCK_DRAG_PULL_THRESHOLD_PX = 84;
-+    private const int DOCK_DRAG_CANCEL_ZONE_PX = 64;
++    private const int DOCK_DRAG_CORNER_W_PX = 120;
++    private const int DOCK_DRAG_CORNER_H_PX = 120;
++    private const int DOCK_DRAG_EDGE_BAND_PX = 28;
++    private const int DOCK_DRAG_CANCEL_BOTTOM_BAND_PX = 56;
++    private const int DOCK_DRAG_SNAP_PREVIEW_INSET_PX = 6;
 +    private const uint DOCK_DRAG_RELEASE_POLL_MS = 16;
 +    private const int DROP_WINDOW_MARGIN_PX = 24;
  
@@ -32,7 +36,7 @@ index cf0b631a..5ee2c4f2 100644
      public DesktopIntegration (WindowManagerGala wm, WindowOverview window_overview) {
          this.wm = wm;
          this.window_overview = window_overview;
-@@ -62,6 +80,463 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -62,6 +84,621 @@ public class Gala.DesktopIntegration : GLib.Object {
          });
      }
  
@@ -197,29 +201,153 @@ index cf0b631a..5ee2c4f2 100644
 +        return best;
 +    }
 +
-+    private bool is_in_cancel_zone (float cursor_x, float cursor_y, out int mon_idx, out float ui_scale) {
++    private int resolve_monitor_for_point (float px, float py) {
 +        unowned var display = wm.get_display ();
-+        mon_idx = display.get_monitor_index_for_rect ({
-+            (int) Math.roundf (cursor_x),
-+            (int) Math.roundf (cursor_y),
++        int mon_idx = display.get_monitor_index_for_rect ({
++            (int) Math.roundf (px),
++            (int) Math.roundf (py),
 +            1,
 +            1
 +        });
++        if (mon_idx < 0) {
++            int n_monitors = display.get_n_monitors ();
++            int best_idx = -1;
++            double best_dist = double.MAX;
++            for (int i = 0; i < n_monitors; i++) {
++                var g = display.get_monitor_geometry (i);
++                double cx = ((double) px).clamp ((double) g.x, (double) (g.x + g.width));
++                double cy = ((double) py).clamp ((double) g.y, (double) (g.y + g.height));
++                double dx = (double) px - cx;
++                double dy = (double) py - cy;
++                double dist = dx * dx + dy * dy;
++                if (dist < best_dist) {
++                    best_dist = dist;
++                    best_idx = i;
++                }
++            }
++            mon_idx = best_idx;
++        }
 +        if (mon_idx < 0) {
 +            mon_idx = display.get_current_monitor ();
 +        }
 +        if (mon_idx < 0) {
 +            mon_idx = display.get_primary_monitor ();
 +        }
++        return mon_idx;
++    }
 +
-+        var mon_geom = display.get_monitor_geometry (mon_idx);
++    private void evaluate_dock_drag_zone (
++        float cursor_x,
++        float cursor_y,
++        out int mon_idx,
++        out float ui_scale,
++        out Mtk.Rectangle work_area,
++        out DockPullSnapZone snap_zone,
++        out Mtk.Rectangle snap_rect,
++        out bool in_cancel_zone
++    ) {
++        unowned var display = wm.get_display ();
++        mon_idx = resolve_monitor_for_point (cursor_x, cursor_y);
++
++        var mon = display.get_monitor_geometry (mon_idx);
++        unowned var active_ws = display.get_workspace_manager ().get_active_workspace ();
++        work_area = active_ws != null
++            ? active_ws.get_work_area_for_monitor (mon_idx)
++            : mon;
++        if (work_area.width <= 0 || work_area.height <= 0) {
++            work_area = mon;
++        }
++
 +        ui_scale = mon_idx >= 0
 +            ? Utils.get_ui_scaling_factor (display, mon_idx)
 +            : 1.0f;
 +
-+        float cancel_y = (float) (mon_geom.y + mon_geom.height)
-+            - (float) Utils.scale_to_int (DOCK_DRAG_CANCEL_ZONE_PX, ui_scale);
-+        return cursor_y >= cancel_y;
++        int corner_w = int.min (Utils.scale_to_int (DOCK_DRAG_CORNER_W_PX, ui_scale), mon.width / 4);
++        int corner_h = int.min (Utils.scale_to_int (DOCK_DRAG_CORNER_H_PX, ui_scale), mon.height / 4);
++        int edge_band = Utils.scale_to_int (DOCK_DRAG_EDGE_BAND_PX, ui_scale);
++        int cancel_bottom_band = Utils.scale_to_int (DOCK_DRAG_CANCEL_BOTTOM_BAND_PX, ui_scale);
++
++        int half_w = work_area.width / 2;
++        int right_w = work_area.width - half_w;
++        int half_h = work_area.height / 2;
++        int bottom_h = work_area.height - half_h;
++
++        in_cancel_zone = false;
++        snap_zone = DockPullSnapZone.NONE;
++        snap_rect = {};
++
++        // Priority order: Corners BEFORE Edges, and Bottom-Center Cancel ONLY between corners
++        if (cursor_x <= (float) (mon.x + corner_w) && cursor_y <= (float) (mon.y + corner_h)) {
++            snap_zone = DockPullSnapZone.TOP_LEFT;
++            snap_rect = { work_area.x, work_area.y, half_w, half_h };
++        } else if (cursor_x >= (float) (mon.x + mon.width - corner_w) && cursor_y <= (float) (mon.y + corner_h)) {
++            snap_zone = DockPullSnapZone.TOP_RIGHT;
++            snap_rect = { work_area.x + half_w, work_area.y, right_w, half_h };
++        } else if (cursor_x <= (float) (mon.x + corner_w) && cursor_y >= (float) (mon.y + mon.height - corner_h)) {
++            snap_zone = DockPullSnapZone.BOTTOM_LEFT;
++            snap_rect = { work_area.x, work_area.y + half_h, half_w, bottom_h };
++        } else if (cursor_x >= (float) (mon.x + mon.width - corner_w) && cursor_y >= (float) (mon.y + mon.height - corner_h)) {
++            snap_zone = DockPullSnapZone.BOTTOM_RIGHT;
++            snap_rect = { work_area.x + half_w, work_area.y + half_h, right_w, bottom_h };
++        } else if (
++            cursor_y >= (float) (mon.y + mon.height - cancel_bottom_band) &&
++            cursor_x > (float) (mon.x + corner_w) &&
++            cursor_x < (float) (mon.x + mon.width - corner_w)
++        ) {
++            in_cancel_zone = true;
++        } else if (cursor_y <= (float) (work_area.y + edge_band)) {
++            snap_zone = DockPullSnapZone.MAXIMIZE;
++            snap_rect = work_area;
++        } else if (cursor_x <= (float) (mon.x + edge_band)) {
++            snap_zone = DockPullSnapZone.LEFT;
++            snap_rect = { work_area.x, work_area.y, half_w, work_area.height };
++        } else if (cursor_x >= (float) (mon.x + mon.width - edge_band)) {
++            snap_zone = DockPullSnapZone.RIGHT;
++            snap_rect = { work_area.x + half_w, work_area.y, right_w, work_area.height };
++        }
++    }
++
++    private static Mtk.Rectangle inset_snap_preview_rect (Mtk.Rectangle snap_rect, float ui_scale) {
++        int inset = Utils.scale_to_int (DOCK_DRAG_SNAP_PREVIEW_INSET_PX, ui_scale);
++        return {
++            snap_rect.x + inset,
++            snap_rect.y + inset,
++            int.max (64, snap_rect.width - inset * 2),
++            int.max (48, snap_rect.height - inset * 2)
++        };
++    }
++
++    private void update_preview_for_cursor (float cursor_x, float cursor_y) {
++        if (dock_drag_preview == null) {
++            return;
++        }
++
++        dock_drag_preview.update_cursor_position (cursor_x, cursor_y);
++
++        int mon_idx;
++        float ui_scale;
++        Mtk.Rectangle work_area;
++        DockPullSnapZone snap_zone;
++        Mtk.Rectangle snap_rect;
++        bool in_cancel;
++        evaluate_dock_drag_zone (
++            cursor_x,
++            cursor_y,
++            out mon_idx,
++            out ui_scale,
++            out work_area,
++            out snap_zone,
++            out snap_rect,
++            out in_cancel
++        );
++
++        if (snap_zone != DockPullSnapZone.NONE) {
++            dock_drag_preview.set_cancel_zone_hint (false);
++            dock_drag_preview.morph_to_rect (snap_zone, inset_snap_preview_rect (snap_rect, ui_scale));
++        } else {
++            dock_drag_preview.morph_to_floating ();
++            dock_drag_preview.set_cancel_zone_hint (in_cancel);
++        }
 +    }
 +
 +    private Mtk.Rectangle compute_drop_window_rect (int mon_idx, float drop_x, float drop_y, float ui_scale) {
@@ -295,13 +423,33 @@ index cf0b631a..5ee2c4f2 100644
 +
 +        int mon_idx;
 +        float ui_scale;
-+        if (is_in_cancel_zone (cur_pos.x, cur_pos.y, out mon_idx, out ui_scale)) {
++        Mtk.Rectangle work_area;
++        DockPullSnapZone snap_zone;
++        Mtk.Rectangle snap_rect;
++        bool in_cancel;
++        evaluate_dock_drag_zone (
++            cur_pos.x,
++            cur_pos.y,
++            out mon_idx,
++            out ui_scale,
++            out work_area,
++            out snap_zone,
++            out snap_rect,
++            out in_cancel
++        );
++
++        if (in_cancel) {
 +            preview.play_cancel_collapse ();
 +            return;
 +        }
 +
 +        var preview_rect = preview.get_card_rect ();
-+        var target_rect = compute_drop_window_rect (mon_idx, cur_pos.x, cur_pos.y, ui_scale);
++        bool maximize = snap_zone == DockPullSnapZone.MAXIMIZE;
++        bool snapped = snap_zone != DockPullSnapZone.NONE;
++        Mtk.Rectangle target_rect = snapped
++            ? snap_rect
++            : compute_drop_window_rect (mon_idx, cur_pos.x, cur_pos.y, ui_scale);
++
 +        var target_window = resolve_dock_drag_target (app_id, preferred_uid);
 +        uint64 target_uid = target_window != null ? target_window.get_id () : 0;
 +        int drop_x = (int) Math.roundf (cur_pos.x);
@@ -310,10 +458,26 @@ index cf0b631a..5ee2c4f2 100644
 +        if (target_window != null) {
 +            dock_icon_drag_released (app_id, target_uid, drop_x, drop_y);
 +            prepare_window_workspace (target_window);
-+            wm.emerge_window_from_rect (target_window, preview_rect, target_rect, preview);
++            wm.emerge_window_from_rect (
++                target_window,
++                preview_rect,
++                target_rect,
++                preview,
++                maximize,
++                snapped,
++                mon_idx
++            );
 +        } else {
 +            if (app_id != "") {
-+                wm.register_pending_emerge_rect (app_id, preview_rect, target_rect, preview);
++                wm.register_pending_emerge_rect (
++                    app_id,
++                    preview_rect,
++                    target_rect,
++                    preview,
++                    maximize,
++                    snapped,
++                    mon_idx
++                );
 +            } else {
 +                preview.play_cancel_collapse ();
 +            }
@@ -385,12 +549,7 @@ index cf0b631a..5ee2c4f2 100644
 +                return;
 +            }
 +
-+            dock_drag_preview.update_cursor_position (cur_pos.x, cur_pos.y);
-+
-+            int mon_idx;
-+            float ui_scale;
-+            bool in_cancel = is_in_cancel_zone (cur_pos.x, cur_pos.y, out mon_idx, out ui_scale);
-+            dock_drag_preview.set_cancel_zone_hint (in_cancel);
++            update_preview_for_cursor (cur_pos.x, cur_pos.y);
 +            return;
 +        }
 +
@@ -405,15 +564,18 @@ index cf0b631a..5ee2c4f2 100644
 +            var target_window = resolve_dock_drag_target (app_id, preferred_uid);
 +            uint64 target_uid = target_window != null ? target_window.get_id () : 0;
 +
-+            int mon_idx;
-+            float ui_scale;
-+            is_in_cancel_zone (cur_pos.x, cur_pos.y, out mon_idx, out ui_scale);
-+            var mon_geom = wm.get_display ().get_monitor_geometry (mon_idx);
++            int mon_idx = resolve_monitor_for_point (cur_pos.x, cur_pos.y);
++            unowned var display = wm.get_display ();
++            var mon_geom = display.get_monitor_geometry (mon_idx);
++            float ui_scale = mon_idx >= 0
++                ? Utils.get_ui_scaling_factor (display, mon_idx)
++                : 1.0f;
 +
 +            dock_drag_preview = new DockPullPreviewActor (app_id, target_window, mon_geom, ui_scale);
 +            wm.ui_group.add_child (dock_drag_preview);
 +            dock_drag_preview.update_cursor_position (cur_pos.x, cur_pos.y);
 +            dock_drag_preview.play_bloom ();
++            update_preview_for_cursor (cur_pos.x, cur_pos.y);
 +
 +            if (wm.stage != null) {
 +                dock_drag_stage_event_handler_id = wm.stage.captured_event.connect (on_dock_drag_stage_event);
@@ -498,52 +660,351 @@ index cf0b631a..5ee2c4f2 100644
          var apps = Gala.AppSystem.get_default ().get_running_apps ();
 diff --git a/src/Widgets/DockPullPreviewActor.vala b/src/Widgets/DockPullPreviewActor.vala
 new file mode 100644
-index 00000000..7b4d3661
+index 00000000..1f05d6cf
 --- /dev/null
 +++ b/src/Widgets/DockPullPreviewActor.vala
-@@ -0,0 +1,748 @@
+@@ -0,0 +1,1148 @@
 +/*
 + * Copyright 2026 pantheon-plus contributors
 + * SPDX-License-Identifier: GPL-3.0-or-later
 + *
-+ * Dock-matched dark/light frosted glass pull-preview card with a protruding
-+ * bottom 52px app icon and layered drop shadows. Follows the cursor while a
-+ * Dock icon is dragged upward, collapses cleanly in the cancel zone, and
-+ * cross-morphs into a comfortable fixed-size real window on mouse release.
++ * Minimalist Dock-matched dark/light frosted glass pull-preview rectangle
++ * with GPU 9-slice chrome & elevation shadow, live BackgroundBlurEffect,
++ * and a 52px app icon that protrudes from the bottom center while floating
++ * and transitions to the exact center when magnetically snapped to any of
++ * the 7 screen edge/corner tiling zones.
 + */
 +
 +namespace Gala {
++    public enum DockPullSnapZone {
++        NONE,
++        MAXIMIZE,
++        LEFT,
++        RIGHT,
++        TOP_LEFT,
++        TOP_RIGHT,
++        BOTTOM_LEFT,
++        BOTTOM_RIGHT
++    }
++
 +    public class DockPullPreviewActor : Clutter.Actor {
 +        private const int ICON_SIZE_LOGICAL = 52;
 +        private const int ICON_OVERLAP_LOGICAL = 32;
-+        private const int ICON_PROTRUDE_LOGICAL = ICON_SIZE_LOGICAL - ICON_OVERLAP_LOGICAL;
 +        private const double CORNER_RADIUS_LOGICAL = 12.0;
 +        private const int CARD_SHADOW_PAD_LOGICAL = 32;
 +        private const int ICON_SHADOW_PAD_LOGICAL = 22;
 +
++        private const int CHROME_TEX_W_LOGICAL = 128;
++        private const int CHROME_TEX_H_LOGICAL = 160;
++        private const int CHROME_SLICE_X_LOGICAL = 20;
++        private const int CHROME_SLICE_Y_LOGICAL = 24;
++
++        private const int SHADOW_TEX_W_LOGICAL = 160;
++        private const int SHADOW_TEX_H_LOGICAL = 176;
++        private const int SHADOW_SLICE_X_LOGICAL = 60;
++        private const int SHADOW_SLICE_TOP_LOGICAL = 64;
++        private const int SHADOW_SLICE_BOTTOM_LOGICAL = 56;
++
 +        private const uint BLOOM_SCALE_DURATION_MS = 320;
 +        private const uint BLOOM_OPACITY_DURATION_MS = 110;
++        private const uint SNAP_MORPH_DURATION_MS = 220;
++        private const uint UNSNAP_MORPH_DURATION_MS = 200;
 +        private const uint CANCEL_COLLAPSE_DURATION_MS = 200;
 +        private const uint MORPH_FADE_DURATION_MS = 160;
++        public const uint SNAP_FADE_DURATION_MS = 180;
 +        private const double MIN_BLOOM_SCALE = 0.24;
++        private const double CANCEL_HINT_SCALE = 0.90;
 +
-+        private class CardShadowCanvas : CanvasActor {
-+            public int card_w { get; construct; }
-+            public int card_h { get; construct; }
++        /**
++         * Zero-churn 9-slice Clutter.Content backed by a tiny Cairo-rendered
++         * Cogl.Texture2D. Redraws only on theme or scale change so resizing
++         * across 2560x1440+ monitors during 144Hz snap morphs allocates zero
++         * per-frame Cairo bitmaps while preserving razor-sharp 1px borders,
++         * specular bevels, and exact circular 12px rounded corners.
++         */
++        private class NineSliceContent : GLib.Object, Clutter.Content {
++            public int tex_width { get; construct; }
++            public int tex_height { get; construct; }
++            public float slice_left { get; construct; }
++            public float slice_right { get; construct; }
++            public float slice_top { get; construct; }
++            public float slice_bottom { get; construct; }
++            public bool skip_center { get; construct; }
++
++            private float scale_factor = 1.0f;
++            private unowned Clutter.Actor? attached_actor = null;
++            private Cogl.Context? cogl_context = null;
++            private Cogl.Pipeline? pipeline = null;
++            private Cogl.Texture? texture = null;
++            private bool dirty = true;
++
++            public signal void draw (Cairo.Context ctx, int width, int height);
++
++            public NineSliceContent (
++                int tex_width,
++                int tex_height,
++                float slice_left,
++                float slice_right,
++                float slice_top,
++                float slice_bottom,
++                bool skip_center = false
++            ) {
++                Object (
++                    tex_width: tex_width,
++                    tex_height: tex_height,
++                    slice_left: slice_left,
++                    slice_right: slice_right,
++                    slice_top: slice_top,
++                    slice_bottom: slice_bottom,
++                    skip_center: skip_center
++                );
++            }
++
++            public override void attached (Clutter.Actor actor) {
++                attached_actor = actor;
++#if HAS_MUTTER47
++                cogl_context = actor.context.get_backend ().get_cogl_context ();
++#else
++                cogl_context = Clutter.get_default_backend ().get_cogl_context ();
++#endif
++                pipeline = new Cogl.Pipeline (cogl_context);
++                pipeline.set_layer_null_texture (0);
++                pipeline.set_layer_filters (0, Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
++                pipeline.set_layer_wrap_mode (0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
++
++                float rscale = actor.get_resource_scale ();
++                if (rscale > 0.0f) {
++                    scale_factor = rscale;
++                }
++                dirty = true;
++            }
++
++            public override void detached (Clutter.Actor actor) {
++                if (attached_actor == actor) {
++                    attached_actor = null;
++                }
++                cogl_context = null;
++                pipeline = null;
++                texture = null;
++                dirty = true;
++            }
++
++            public void set_scale_factor (float new_scale) {
++                if (new_scale > 0.0f && Math.fabsf (new_scale - scale_factor) > 0.001f) {
++                    scale_factor = new_scale;
++                    invalidate ();
++                }
++            }
++
++            public void invalidate () {
++                dirty = true;
++                texture = null;
++                if (attached_actor != null) {
++                    attached_actor.queue_redraw ();
++                }
++            }
++
++            public void invalidate_size () { }
++
++            public bool get_preferred_size (out float out_width, out float out_height) {
++                out_width = (float) tex_width;
++                out_height = (float) tex_height;
++                return tex_width > 0 && tex_height > 0;
++            }
++
++            private void rebuild_texture () {
++                if (cogl_context == null || pipeline == null || tex_width <= 0 || tex_height <= 0) {
++                    return;
++                }
++
++                int real_w = int.max (1, (int) Math.ceilf ((float) tex_width * scale_factor));
++                int real_h = int.max (1, (int) Math.ceilf ((float) tex_height * scale_factor));
++
++#if HAS_MUTTER51
++                var bitmap = new Cogl.Bitmap.with_size (cogl_context, real_w, real_h, Cogl.PixelFormat.ARGB32_NATIVE);
++#else
++                var bitmap = new Cogl.Bitmap.with_size (cogl_context, real_w, real_h, Cogl.PixelFormat.CAIRO_ARGB32_COMPAT);
++#endif
++                unowned Cogl.Buffer? buffer = bitmap.get_buffer ();
++                if (buffer == null) {
++                    return;
++                }
++
++                buffer.set_update_hint (Cogl.BufferUpdateHint.STATIC);
++                void* data = buffer.map (Cogl.BufferAccess.READ_WRITE, Cogl.BufferMapHint.DISCARD);
++                Cairo.ImageSurface surface;
++                bool mapped;
++                if (data != null) {
++                    surface = new Cairo.ImageSurface.for_data (
++                        (uchar[]) data,
++                        Cairo.Format.ARGB32,
++                        real_w,
++                        real_h,
++                        bitmap.get_rowstride ()
++                    );
++                    mapped = true;
++                } else {
++                    surface = new Cairo.ImageSurface (Cairo.Format.ARGB32, real_w, real_h);
++                    mapped = false;
++                }
++
++                surface.set_device_scale (scale_factor, scale_factor);
++                var cr = new Cairo.Context (surface);
++                draw (cr, tex_width, tex_height);
++                surface.flush ();
++
++                if (mapped) {
++                    buffer.unmap ();
++                } else {
++                    int size = surface.get_stride () * real_h;
++                    buffer.set_data (0, surface.get_data (), size);
++                }
++
++                texture = new Cogl.Texture2D.from_bitmap (bitmap);
++                pipeline.set_layer_texture (0, texture);
++                dirty = false;
++            }
++
++            public void paint_content (Clutter.Actor actor, Clutter.PaintNode root, Clutter.PaintContext paint_context) {
++                if (pipeline == null || cogl_context == null) {
++                    return;
++                }
++
++                if (dirty || texture == null) {
++                    rebuild_texture ();
++                }
++                if (texture == null) {
++                    return;
++                }
++
++                float w = actor.width;
++                float h = actor.height;
++                if (w <= 0.5f || h <= 0.5f) {
++                    return;
++                }
++
++                uint8 paint_op = actor.get_paint_opacity ();
++                if (paint_op == 0) {
++                    return;
++                }
++
++                float op_f = (float) paint_op / 255.0f;
++                var alpha = Cogl.Color.from_4f (1.0f, 1.0f, 1.0f, op_f);
++                alpha.premultiply ();
++                pipeline.set_color (alpha);
++
++                float sl = float.min (slice_left, w * 0.5f);
++                float sr = float.min (slice_right, w * 0.5f);
++                float st = float.min (slice_top, h * 0.5f);
++                float sb = float.min (slice_bottom, h * 0.5f);
++
++                float u_l = (sl / (float) tex_width).clamp (0.0f, 0.5f);
++                float u_r = (1.0f - sr / (float) tex_width).clamp (0.5f, 1.0f);
++                float v_t = (st / (float) tex_height).clamp (0.0f, 0.5f);
++                float v_b = (1.0f - sb / (float) tex_height).clamp (0.5f, 1.0f);
++
++                float[] xs = { 0.0f, sl, w - sr, w };
++                float[] ys = { 0.0f, st, h - sb, h };
++                float[] us = { 0.0f, u_l, u_r, 1.0f };
++                float[] vs = { 0.0f, v_t, v_b, 1.0f };
++
++                var node = new Clutter.PipelineNode (pipeline);
++                for (int row = 0; row < 3; row++) {
++                    float y1 = ys[row];
++                    float y2 = ys[row + 1];
++                    if (y2 - y1 <= 0.01f) {
++                        continue;
++                    }
++                    for (int col = 0; col < 3; col++) {
++                        if (skip_center && row == 1 && col == 1) {
++                            continue;
++                        }
++                        float x1 = xs[col];
++                        float x2 = xs[col + 1];
++                        if (x2 - x1 <= 0.01f) {
++                            continue;
++                        }
++                        Clutter.ActorBox rect = { x1, y1, x2, y2 };
++                        node.add_texture_rectangle (rect, us[col], vs[row], us[col + 1], vs[row + 1]);
++                    }
++                }
++                root.add_child (node);
++            }
++        }
++
++        private class NineSliceActor : Clutter.Actor {
++            protected NineSliceContent slice_content;
++
++            protected void init_slice_content (
++                int tex_w,
++                int tex_h,
++                float slice_l,
++                float slice_r,
++                float slice_t,
++                float slice_b,
++                bool skip_center = false
++            ) {
++                slice_content = new NineSliceContent (
++                    tex_w,
++                    tex_h,
++                    slice_l,
++                    slice_r,
++                    slice_t,
++                    slice_b,
++                    skip_center
++                );
++                slice_content.draw.connect ((ctx, w, h) => {
++                    draw_slice (ctx, w, h);
++                });
++                content = slice_content;
++            }
++
++            public override void allocate (Clutter.ActorBox box) {
++                base.allocate (box);
++                if (slice_content != null) {
++                    slice_content.set_scale_factor (get_resource_scale ());
++                }
++            }
++
++            public override void resource_scale_changed () {
++                base.resource_scale_changed ();
++                if (slice_content != null) {
++                    slice_content.set_scale_factor (get_resource_scale ());
++                }
++            }
++
++            public void redraw () {
++                if (slice_content != null) {
++                    slice_content.invalidate ();
++                }
++            }
++
++            protected virtual void draw_slice (Cairo.Context ctx, int width, int height) { }
++        }
++
++        private class CardShadowCanvas : NineSliceActor {
 +            public int pad { get; construct; }
 +            public float ui_scale { get; construct; }
 +
-+            public CardShadowCanvas (int card_w, int card_h, int pad, float ui_scale) {
-+                Object (card_w: card_w, card_h: card_h, pad: pad, ui_scale: ui_scale);
++            public CardShadowCanvas (int pad, float ui_scale) {
++                Object (pad: pad, ui_scale: ui_scale);
++                int tex_w = Utils.scale_to_int (SHADOW_TEX_W_LOGICAL, ui_scale);
++                int tex_h = Utils.scale_to_int (SHADOW_TEX_H_LOGICAL, ui_scale);
++                float sx = (float) Utils.scale_to_int (SHADOW_SLICE_X_LOGICAL, ui_scale);
++                float st = (float) Utils.scale_to_int (SHADOW_SLICE_TOP_LOGICAL, ui_scale);
++                float sb = (float) Utils.scale_to_int (SHADOW_SLICE_BOTTOM_LOGICAL, ui_scale);
++                init_slice_content (tex_w, tex_h, sx, sx, st, sb, true);
 +            }
 +
-+            protected override void draw (Cairo.Context ctx, int width, int height) {
++            protected override void draw_slice (Cairo.Context ctx, int width, int height) {
 +                ctx.save ();
 +                ctx.set_operator (Cairo.Operator.CLEAR);
 +                ctx.paint ();
 +                ctx.restore ();
 +
-+                if (width <= 0 || height <= 0) {
++                int card_w = width - pad * 2;
++                int card_h = height - pad * 2;
++                if (card_w <= 0 || card_h <= 0) {
 +                    return;
 +                }
 +
@@ -590,14 +1051,19 @@ index 00000000..7b4d3661
 +            }
 +        }
 +
-+        private class CardChromeCanvas : CanvasActor {
++        private class CardChromeCanvas : NineSliceActor {
 +            public float ui_scale { get; construct; }
 +
 +            public CardChromeCanvas (float ui_scale) {
 +                Object (ui_scale: ui_scale);
++                int tex_w = Utils.scale_to_int (CHROME_TEX_W_LOGICAL, ui_scale);
++                int tex_h = Utils.scale_to_int (CHROME_TEX_H_LOGICAL, ui_scale);
++                float sx = (float) Utils.scale_to_int (CHROME_SLICE_X_LOGICAL, ui_scale);
++                float sy = (float) Utils.scale_to_int (CHROME_SLICE_Y_LOGICAL, ui_scale);
++                init_slice_content (tex_w, tex_h, sx, sx, sy, sy, false);
 +            }
 +
-+            protected override void draw (Cairo.Context ctx, int width, int height) {
++            protected override void draw_slice (Cairo.Context ctx, int width, int height) {
 +                ctx.save ();
 +                ctx.set_operator (Cairo.Operator.CLEAR);
 +                ctx.paint ();
@@ -613,7 +1079,7 @@ index 00000000..7b4d3661
 +                double outer_r = CORNER_RADIUS_LOGICAL * ui_scale;
 +                double card_r = double.max (1.0, outer_r - half_stroke);
 +
-+                // 1. Dock-matched frosted glass fill
++                // 1. Clean Dock-matched frosted glass fill (no titlebar, no header strip, no text)
 +                ctx.save ();
 +                ctx.set_operator (Cairo.Operator.SOURCE);
 +                Drawing.Utilities.cairo_rounded_rectangle (
@@ -636,50 +1102,9 @@ index 00000000..7b4d3661
 +                    glass_fill.add_color_stop_rgba (1.0, 238.0 / 255.0, 240.0 / 255.0, 244.0 / 255.0, 0.62);
 +                }
 +                ctx.set_source (glass_fill);
-+                ctx.fill_preserve ();
-+
-+                // 2. Minimalist floating-window chrome hint clipped inside the rounded card
-+                ctx.save ();
-+                ctx.clip ();
-+                ctx.set_operator (Cairo.Operator.OVER);
-+
-+                double header_h = 26.0 * ui_scale;
-+                if (is_dark) {
-+                    ctx.set_source_rgba (1.0, 1.0, 1.0, 0.035);
-+                } else {
-+                    ctx.set_source_rgba (1.0, 1.0, 1.0, 0.24);
-+                }
-+                ctx.rectangle (0.0, 0.0, width, header_h);
 +                ctx.fill ();
 +
-+                // Subtle hairline separating header hint from glass body
-+                ctx.set_line_width (stroke);
-+                if (is_dark) {
-+                    ctx.set_source_rgba (1.0, 1.0, 1.0, 0.065);
-+                } else {
-+                    ctx.set_source_rgba (0.0, 0.0, 0.0, 0.06);
-+                }
-+                ctx.move_to (stroke, header_h + half_stroke);
-+                ctx.line_to (width - stroke, header_h + half_stroke);
-+                ctx.stroke ();
-+
-+                // 3 tiny muted titlebar dots at top-left
-+                double dot_r = 3.0 * ui_scale;
-+                double dot_y = header_h * 0.5;
-+                double[] dot_xs = { 14.0 * ui_scale, 26.0 * ui_scale, 38.0 * ui_scale };
-+                if (is_dark) {
-+                    ctx.set_source_rgba (1.0, 1.0, 1.0, 0.22);
-+                } else {
-+                    ctx.set_source_rgba (0.0, 0.0, 0.0, 0.16);
-+                }
-+                foreach (double dot_x in dot_xs) {
-+                    ctx.new_sub_path ();
-+                    ctx.arc (dot_x, dot_y, dot_r, 0.0, Math.PI * 2.0);
-+                    ctx.fill ();
-+                }
-+                ctx.restore ();
-+
-+                // 3. 4-edge specular inset bevel (top 0.36, sides 0.09, bottom 0.22 in dark mode)
++                // 2. 4-edge specular inset bevel (top 0.36, sides 0.09, bottom 0.22 in dark mode)
 +                ctx.set_operator (Cairo.Operator.OVER);
 +                double inset = stroke * 1.5;
 +                double inner_r = double.max (1.0, outer_r - inset);
@@ -710,7 +1135,7 @@ index 00000000..7b4d3661
 +                    ctx.stroke ();
 +                }
 +
-+                // 4. Crisp 1px outer border
++                // 3. Crisp 1px outer border
 +                Drawing.Utilities.cairo_rounded_rectangle (
 +                    ctx,
 +                    half_stroke,
@@ -757,7 +1182,7 @@ index 00000000..7b4d3661
 +                ctx.save ();
 +                ctx.set_operator (Cairo.Operator.OVER);
 +
-+                // Soft diffused ambient shadow directly beneath the protruding 52px icon
++                // Soft diffused ambient shadow directly beneath the 52px icon
 +                double ambient_y = cy + 6.0 * ui_scale;
 +                double ambient_outer = base_r + 14.0 * ui_scale;
 +                var ambient = new Cairo.Pattern.radial (cx, ambient_y, base_r * 0.18, cx, ambient_y, ambient_outer);
@@ -787,17 +1212,44 @@ index 00000000..7b4d3661
 +        public int card_width { get; private set; }
 +        public int card_height { get; private set; }
 +        public float ui_scale { get; private set; default = 1.0f; }
++        public DockPullSnapZone current_snap_zone { get; private set; default = DockPullSnapZone.NONE; }
++
++        private int icon_px;
++        private int overlap_px;
++        private int card_shadow_pad;
++        private int icon_shadow_pad;
++
++        private float cur_x = 0.0f;
++        private float cur_y = 0.0f;
++        private float cur_w = 0.0f;
++        private float cur_h = 0.0f;
++        private float cur_icon_t = 0.0f; // 0.0 = floating protruding bottom, 1.0 = snapped exact center
++
++        private float last_cursor_x = 0.0f;
++        private float last_cursor_y = 0.0f;
++
++        private Mtk.Rectangle current_snap_preview_rect = {};
++        private Clutter.Timeline? morph_timeline = null;
++        private float morph_from_x = 0.0f;
++        private float morph_from_y = 0.0f;
++        private float morph_from_w = 0.0f;
++        private float morph_from_h = 0.0f;
++        private float morph_from_icon_t = 0.0f;
++        private float morph_to_x = 0.0f;
++        private float morph_to_y = 0.0f;
++        private float morph_to_w = 0.0f;
++        private float morph_to_h = 0.0f;
++        private float morph_to_icon_t = 0.0f;
 +
 +        private CardShadowCanvas card_shadow_actor;
 +        private Clutter.Actor blur_actor;
 +        private BackgroundBlurEffect blur_effect;
 +        private CardChromeCanvas card_chrome_actor;
-+        private Gala.Text title_actor;
 +        private IconShadowCanvas icon_shadow_actor;
 +        private Gala.Icon icon_actor;
 +
 +        private ulong style_scheme_handler_id = 0;
-+        private bool bloom_opacity_done = false;
++        private bool bloom_done = false;
 +        private bool in_cancel_hint = false;
 +        private bool dismissing = false;
 +        private bool destroyed_flag = false;
@@ -819,79 +1271,44 @@ index 00000000..7b4d3661
 +            card_width = Utils.scale_to_int ((int) Math.round (card_w_logical), this.ui_scale);
 +            card_height = Utils.scale_to_int ((int) Math.round (card_h_logical), this.ui_scale);
 +
-+            int protrude_px = Utils.scale_to_int (ICON_PROTRUDE_LOGICAL, this.ui_scale);
-+            int icon_px = Utils.scale_to_int (ICON_SIZE_LOGICAL, this.ui_scale);
-+            int overlap_px = Utils.scale_to_int (ICON_OVERLAP_LOGICAL, this.ui_scale);
-+            int card_shadow_pad = Utils.scale_to_int (CARD_SHADOW_PAD_LOGICAL, this.ui_scale);
-+            int icon_shadow_pad = Utils.scale_to_int (ICON_SHADOW_PAD_LOGICAL, this.ui_scale);
++            icon_px = Utils.scale_to_int (ICON_SIZE_LOGICAL, this.ui_scale);
++            overlap_px = Utils.scale_to_int (ICON_OVERLAP_LOGICAL, this.ui_scale);
++            card_shadow_pad = Utils.scale_to_int (CARD_SHADOW_PAD_LOGICAL, this.ui_scale);
++            icon_shadow_pad = Utils.scale_to_int (ICON_SHADOW_PAD_LOGICAL, this.ui_scale);
 +
 +            reactive = false;
 +            clip_to_allocation = false;
-+            set_size (card_width, card_height + protrude_px);
-+            set_pivot_point (0.5f, 0.85f);
++            set_pivot_point (0.5f, 0.90f);
 +
-+            // 1. Soft elevation shadow behind card (interior punched out for clean blur)
-+            card_shadow_actor = new CardShadowCanvas (card_width, card_height, card_shadow_pad, this.ui_scale) {
++            // 1. Soft elevation shadow behind card (9-slice, interior punched out for clean blur)
++            card_shadow_actor = new CardShadowCanvas (card_shadow_pad, this.ui_scale) {
 +                reactive = false
 +            };
-+            card_shadow_actor.set_position (-card_shadow_pad, -card_shadow_pad);
-+            card_shadow_actor.set_size (card_width + card_shadow_pad * 2, card_height + card_shadow_pad * 2);
 +            add_child (card_shadow_actor);
 +
-+            // 2. Real Dock-matched Gaussian blur strictly sized to the frosted card rectangle
++            // 2. Real Dock-matched Gaussian blur strictly sized to the frosted rectangle
 +            blur_actor = new Clutter.Actor () {
 +                reactive = false
 +            };
-+            blur_actor.set_position (0.0f, 0.0f);
-+            blur_actor.set_size (card_width, card_height);
 +            blur_effect = new BackgroundBlurEffect (12, (float) CORNER_RADIUS_LOGICAL, this.ui_scale);
 +            blur_actor.add_effect (blur_effect);
 +            add_child (blur_actor);
 +
-+            // 3. Frosted glass card chrome (tint, minimalist header hint, 4-edge bevel, 1px border)
++            // 3. Clean frosted glass card chrome (9-slice: tint, 4-edge bevel, 1px border — zero titlebar/text)
 +            card_chrome_actor = new CardChromeCanvas (this.ui_scale) {
 +                reactive = false
 +            };
-+            card_chrome_actor.set_position (0.0f, 0.0f);
-+            card_chrome_actor.set_size (card_width, card_height);
 +            add_child (card_chrome_actor);
 +
-+            // 4. Subtle centered app display name in upper/center area above protruding icon
-+            GLib.Icon resolved_icon;
-+            string display_name;
-+            resolve_app_visuals (app_id, target_window, out resolved_icon, out display_name);
-+
-+            int title_margin_x = Utils.scale_to_int (20, this.ui_scale);
-+            int title_top = Utils.scale_to_int (28, this.ui_scale);
-+            int title_bottom = int.max (title_top + 24, card_height - overlap_px - Utils.scale_to_int (10, this.ui_scale));
-+            int title_h = Utils.scale_to_int (26, this.ui_scale);
-+            float title_y = (float) title_top + (float) (title_bottom - title_top - title_h) * 0.5f;
-+
-+            title_actor = new Gala.Text () {
-+                text = display_name,
-+                ellipsize = Pango.EllipsizeMode.END,
-+                line_alignment = Pango.Alignment.CENTER,
-+                reactive = false,
-+                shadow_offset_y = 1.0f * this.ui_scale,
-+                shadow_blur_radius = 2
-+            };
-+            title_actor.set_position (title_margin_x, Math.roundf (title_y));
-+            title_actor.set_size (int.max (40, card_width - title_margin_x * 2), title_h);
-+            update_title_theme ();
-+            add_child (title_actor);
-+
-+            // 5. Soft drop shadow underneath protruding 52px app icon (cast over card + desktop)
-+            float icon_x = Math.roundf ((card_width - icon_px) * 0.5f);
-+            float icon_y = (float) (card_height - overlap_px);
-+
++            // 4. Soft drop shadow underneath 52px app icon
 +            icon_shadow_actor = new IconShadowCanvas (icon_px, icon_shadow_pad, this.ui_scale) {
 +                reactive = false
 +            };
-+            icon_shadow_actor.set_position (icon_x - icon_shadow_pad, icon_y - icon_shadow_pad);
 +            icon_shadow_actor.set_size (icon_px + icon_shadow_pad * 2, icon_px + icon_shadow_pad * 2);
 +            add_child (icon_shadow_actor);
 +
-+            // 6. Protruding bottom 52px app icon
++            // 5. 52px app icon (bottom-protruding when floating, exact-centered when snapped)
++            var resolved_icon = resolve_app_icon (app_id, target_window);
 +            icon_actor = new Gala.Icon (ICON_SIZE_LOGICAL, this.ui_scale) {
 +                reactive = false
 +            };
@@ -899,8 +1316,9 @@ index 00000000..7b4d3661
 +            if (icon_actor.content == null) {
 +                icon_actor.gicon = new GLib.ThemedIcon ("application-x-executable");
 +            }
-+            icon_actor.set_position (icon_x, icon_y);
 +            add_child (icon_actor);
++
++            apply_preview_geometry (0.0f, 0.0f, (float) card_width, (float) card_height, 0.0f);
 +
 +            // Sync blur_actor opacity with container so BackgroundBlurEffect ramps radius cleanly
 +            notify["opacity"].connect (() => {
@@ -912,9 +1330,8 @@ index 00000000..7b4d3661
 +
 +            unowned var style_manager = Drawing.StyleManager.get_instance ();
 +            style_scheme_handler_id = style_manager.notify["prefers-color-scheme"].connect (() => {
-+                update_title_theme ();
-+                card_shadow_actor.content.invalidate ();
-+                card_chrome_actor.content.invalidate ();
++                card_shadow_actor.redraw ();
++                card_chrome_actor.redraw ();
 +                icon_shadow_actor.content.invalidate ();
 +            });
 +        }
@@ -925,8 +1342,17 @@ index 00000000..7b4d3661
 +            return false;
 +        }
 +
++        private void stop_morph_timeline () {
++            if (morph_timeline != null) {
++                morph_timeline.stop ();
++                morph_timeline = null;
++            }
++        }
++
 +        public override void destroy () {
 +            destroyed_flag = true;
++            stop_morph_timeline ();
++
 +            if (style_scheme_handler_id != 0) {
 +                unowned var style_manager = Drawing.StyleManager.get_instance ();
 +                if (SignalHandler.is_connected (style_manager, style_scheme_handler_id)) {
@@ -938,50 +1364,7 @@ index 00000000..7b4d3661
 +            base.destroy ();
 +        }
 +
-+        private void update_title_theme () {
-+            var is_dark = Drawing.StyleManager.get_instance ().prefers_color_scheme == Drawing.StyleManager.ColorScheme.DARK;
-+#if HAS_MUTTER47
-+            if (is_dark) {
-+                title_actor.color = { 255, 255, 255, 224 };
-+                title_actor.shadow_color = { 0, 0, 0, 128 };
-+            } else {
-+                title_actor.color = { 32, 34, 40, 220 };
-+                title_actor.shadow_color = { 255, 255, 255, 110 };
-+            }
-+#else
-+            if (is_dark) {
-+                title_actor.color = { 255, 255, 255, 224 };
-+                title_actor.shadow_color = { 0, 0, 0, 128 };
-+            } else {
-+                title_actor.color = { 32, 34, 40, 220 };
-+                title_actor.shadow_color = { 255, 255, 255, 110 };
-+            }
-+#endif
-+        }
-+
-+        private static string humanize_app_id (string app_id) {
-+            string clean = app_id.strip ();
-+            if (clean.ascii_down ().has_suffix (".desktop")) {
-+                clean = clean.slice (0, clean.length - 8);
-+            }
-+
-+            int last_dot = clean.last_index_of_char ('.');
-+            if (last_dot >= 0 && last_dot + 1 < clean.length) {
-+                clean = clean.substring (last_dot + 1);
-+            }
-+
-+            return clean;
-+        }
-+
-+        private static void resolve_app_visuals (
-+            string app_id,
-+            Meta.Window? target_window,
-+            out GLib.Icon icon,
-+            out string display_name
-+        ) {
-+            icon = new GLib.ThemedIcon ("application-x-executable");
-+            display_name = "";
-+
++        private static GLib.Icon resolve_app_icon (string app_id, Meta.Window? target_window) {
 +            if (app_id != "") {
 +                unowned var app_system = Gala.AppSystem.get_default ();
 +                unowned var app = app_system.lookup_app (app_id);
@@ -989,83 +1372,220 @@ index 00000000..7b4d3661
 +                    app = app_system.lookup_app (app_id + ".desktop");
 +                }
 +
-+                if (app != null) {
-+                    if (app.icon != null) {
-+                        icon = app.icon;
-+                    }
-+                    if (app.name != null && app.name != "") {
-+                        display_name = app.name;
-+                    }
++                if (app != null && app.icon != null) {
++                    return app.icon;
 +                }
 +
-+                if (display_name == "") {
-+                    var desktop_id = app_id.ascii_down ().has_suffix (".desktop") ? app_id : app_id + ".desktop";
-+                    var desktop_info = new GLib.DesktopAppInfo (desktop_id);
-+                    if (desktop_info != null) {
-+                        var desktop_icon = desktop_info.get_icon ();
-+                        if (desktop_icon != null) {
-+                            icon = desktop_icon;
-+                        }
-+                        var desktop_name = desktop_info.get_display_name ();
-+                        if (desktop_name != null && desktop_name != "") {
-+                            display_name = desktop_name;
-+                        }
++                var desktop_id = app_id.ascii_down ().has_suffix (".desktop") ? app_id : app_id + ".desktop";
++                var desktop_info = new GLib.DesktopAppInfo (desktop_id);
++                if (desktop_info != null) {
++                    var desktop_icon = desktop_info.get_icon ();
++                    if (desktop_icon != null) {
++                        return desktop_icon;
 +                    }
 +                }
 +            }
 +
 +            if (target_window != null) {
-+                if (display_name == "") {
-+                    unowned string? win_title = target_window.get_title ();
-+                    if (win_title != null && win_title != "") {
-+                        display_name = win_title;
-+                    } else {
-+                        unowned string? wm_class = target_window.get_wm_class ();
-+                        if (wm_class != null && wm_class != "") {
-+                            display_name = wm_class;
-+                        }
-+                    }
-+                }
-+
-+                if (app_id == "") {
-+                    var win_icon = Utils.get_icon_for_window (target_window);
-+                    if (win_icon != null) {
-+                        icon = win_icon;
-+                    }
++                var win_icon = Utils.get_icon_for_window (target_window);
++                if (win_icon != null) {
++                    return win_icon;
 +                }
 +            }
 +
-+            if (display_name == "" && app_id != "") {
-+                display_name = humanize_app_id (app_id);
-+            }
++            return new GLib.ThemedIcon ("application-x-executable");
 +        }
 +
-+        public void update_cursor_position (float cursor_x, float cursor_y) {
-+            if (dismissing) {
++        private void compute_floating_origin (float cursor_x, float cursor_y, out float fx, out float fy) {
++            // Anchor so the protruding bottom 52px app icon stays centered under the cursor
++            fx = Math.roundf (cursor_x - (float) card_width * 0.5f);
++            fy = Math.roundf (cursor_y - (float) card_height + 6.0f * ui_scale);
++        }
++
++        private void apply_preview_geometry (float px, float py, float pw, float ph, float icon_t) {
++            cur_x = px;
++            cur_y = py;
++            cur_w = float.max (64.0f, pw);
++            cur_h = float.max (48.0f, ph);
++            cur_icon_t = icon_t.clamp (0.0f, 1.0f);
++
++            float rx = Math.roundf (cur_x);
++            float ry = Math.roundf (cur_y);
++            float rw = Math.roundf (cur_w);
++            float rh = Math.roundf (cur_h);
++
++            x = rx;
++            y = ry;
++            set_size (rw, rh);
++
++            card_shadow_actor.set_position (-card_shadow_pad, -card_shadow_pad);
++            card_shadow_actor.set_size (rw + card_shadow_pad * 2, rh + card_shadow_pad * 2);
++
++            blur_actor.set_position (0.0f, 0.0f);
++            blur_actor.set_size (rw, rh);
++
++            card_chrome_actor.set_position (0.0f, 0.0f);
++            card_chrome_actor.set_size (rw, rh);
++
++            float icon_x = Math.roundf ((rw - (float) icon_px) * 0.5f);
++            float float_icon_y = rh - (float) overlap_px;
++            float snap_icon_y = (rh - (float) icon_px) * 0.5f;
++            float icon_y = Math.roundf (float_icon_y + (snap_icon_y - float_icon_y) * cur_icon_t);
++
++            icon_shadow_actor.set_position (icon_x - icon_shadow_pad, icon_y - icon_shadow_pad);
++            icon_actor.set_position (icon_x, icon_y);
++        }
++
++        private void start_geometry_morph (
++            float target_x,
++            float target_y,
++            float target_w,
++            float target_h,
++            float target_icon_t,
++            uint duration_ms
++        ) {
++            stop_morph_timeline ();
++
++            if (!Meta.Prefs.get_gnome_animations () || duration_ms == 0) {
++                apply_preview_geometry (target_x, target_y, target_w, target_h, target_icon_t);
 +                return;
 +            }
 +
-+            // Anchor so the protruding bottom 52px app icon stays centered under the cursor
-+            x = Math.roundf (cursor_x - (float) card_width * 0.5f);
-+            y = Math.roundf (cursor_y - (float) card_height + 6.0f * ui_scale);
++            morph_from_x = cur_x;
++            morph_from_y = cur_y;
++            morph_from_w = cur_w;
++            morph_from_h = cur_h;
++            morph_from_icon_t = cur_icon_t;
++
++            morph_to_x = target_x;
++            morph_to_y = target_y;
++            morph_to_w = target_w;
++            morph_to_h = target_h;
++            morph_to_icon_t = target_icon_t;
++
++            var tl = new Clutter.Timeline.for_actor (this, duration_ms) {
++                progress_mode = Clutter.AnimationMode.EASE_OUT_EXPO
++            };
++            morph_timeline = tl;
++
++            tl.new_frame.connect (() => {
++                if (destroyed_flag || morph_timeline != tl) {
++                    return;
++                }
++                float p = (float) tl.get_progress ();
++                apply_preview_geometry (
++                    morph_from_x + (morph_to_x - morph_from_x) * p,
++                    morph_from_y + (morph_to_y - morph_from_y) * p,
++                    morph_from_w + (morph_to_w - morph_from_w) * p,
++                    morph_from_h + (morph_to_h - morph_from_h) * p,
++                    morph_from_icon_t + (morph_to_icon_t - morph_from_icon_t) * p
++                );
++            });
++
++            tl.completed.connect (() => {
++                if (morph_timeline != tl) {
++                    return;
++                }
++                morph_timeline = null;
++                if (!destroyed_flag) {
++                    apply_preview_geometry (
++                        morph_to_x,
++                        morph_to_y,
++                        morph_to_w,
++                        morph_to_h,
++                        morph_to_icon_t
++                    );
++                }
++            });
++
++            tl.start ();
++        }
++
++        public void update_cursor_position (float cursor_x, float cursor_y) {
++            if (dismissing || destroyed_flag) {
++                return;
++            }
++
++            last_cursor_x = cursor_x;
++            last_cursor_y = cursor_y;
++
++            if (current_snap_zone == DockPullSnapZone.NONE) {
++                float fx, fy;
++                compute_floating_origin (cursor_x, cursor_y, out fx, out fy);
++                if (morph_timeline != null) {
++                    // Continuously retarget floating destination while unsnapping so card tracks cursor with zero jump
++                    morph_to_x = fx;
++                    morph_to_y = fy;
++                } else {
++                    apply_preview_geometry (fx, fy, (float) card_width, (float) card_height, 0.0f);
++                }
++            }
++        }
++
++        public void morph_to_rect (DockPullSnapZone zone, Mtk.Rectangle preview_rect) {
++            if (dismissing || destroyed_flag || zone == DockPullSnapZone.NONE) {
++                return;
++            }
++
++            if (current_snap_zone == zone &&
++                current_snap_preview_rect.x == preview_rect.x &&
++                current_snap_preview_rect.y == preview_rect.y &&
++                current_snap_preview_rect.width == preview_rect.width &&
++                current_snap_preview_rect.height == preview_rect.height
++            ) {
++                return;
++            }
++
++            current_snap_zone = zone;
++            current_snap_preview_rect = preview_rect;
++
++            start_geometry_morph (
++                (float) preview_rect.x,
++                (float) preview_rect.y,
++                (float) preview_rect.width,
++                (float) preview_rect.height,
++                1.0f,
++                SNAP_MORPH_DURATION_MS
++            );
++        }
++
++        public void morph_to_floating () {
++            if (dismissing || destroyed_flag || current_snap_zone == DockPullSnapZone.NONE) {
++                return;
++            }
++
++            current_snap_zone = DockPullSnapZone.NONE;
++            current_snap_preview_rect = {};
++
++            float fx, fy;
++            compute_floating_origin (last_cursor_x, last_cursor_y, out fx, out fy);
++
++            start_geometry_morph (
++                fx,
++                fy,
++                (float) card_width,
++                (float) card_height,
++                0.0f,
++                UNSNAP_MORPH_DURATION_MS
++            );
 +        }
 +
 +        public Mtk.Rectangle get_card_rect () {
-+            // Compute the current on-screen bounding box of the frosted card accounting
-+            // for any in-progress bloom scale around pivot_point (0.5, 0.85).
++            // Compute the current on-screen bounding box of the frosted rectangle accounting
++            // for any in-progress bloom or cancel-hint scale around pivot_point.
 +            float px, py;
 +            get_pivot_point (out px, out py);
 +
 +            double sx = scale_x > 0.01 ? scale_x : 1.0;
 +            double sy = scale_y > 0.01 ? scale_y : 1.0;
 +
-+            double anchor_x = (double) x + (double) width * (double) px;
-+            double anchor_y = (double) y + (double) height * (double) py;
++            double anchor_x = (double) cur_x + (double) cur_w * (double) px;
++            double anchor_y = (double) cur_y + (double) cur_h * (double) py;
 +
-+            double vis_x = anchor_x + (0.0 - (double) width * (double) px) * sx;
-+            double vis_y = anchor_y + (0.0 - (double) height * (double) py) * sy;
-+            double vis_w = (double) card_width * sx;
-+            double vis_h = (double) card_height * sy;
++            double vis_x = anchor_x + (0.0 - (double) cur_w * (double) px) * sx;
++            double vis_y = anchor_y + (0.0 - (double) cur_h * (double) py) * sy;
++            double vis_w = (double) cur_w * sx;
++            double vis_h = (double) cur_h * sy;
 +
 +            return {
 +                (int) Math.round (vis_x),
@@ -1077,16 +1597,16 @@ index 00000000..7b4d3661
 +
 +        public void play_bloom () {
 +            dismissing = false;
-+            bloom_opacity_done = false;
++            bloom_done = false;
 +            in_cancel_hint = false;
 +
 +            remove_all_transitions ();
-+            set_pivot_point (0.5f, 0.85f);
++            set_pivot_point (0.5f, 0.90f);
 +
 +            if (!Meta.Prefs.get_gnome_animations ()) {
 +                set_scale (1.0, 1.0);
 +                opacity = 255U;
-+                bloom_opacity_done = true;
++                bloom_done = true;
 +                return;
 +            }
 +
@@ -1110,6 +1630,14 @@ index 00000000..7b4d3661
 +            };
 +            scale_group.add_transition (sx_trans);
 +            scale_group.add_transition (sy_trans);
++            scale_group.stopped.connect ((is_finished) => {
++                if (is_finished && !dismissing) {
++                    bloom_done = true;
++                    if (in_cancel_hint) {
++                        apply_cancel_hint_visuals (true);
++                    }
++                }
++            });
 +            add_transition ("dock-pull-bloom-scale", scale_group);
 +
 +            var op_trans = new Clutter.PropertyTransition ("opacity") {
@@ -1118,14 +1646,6 @@ index 00000000..7b4d3661
 +                remove_on_complete = true,
 +                interval = new Clutter.Interval.with_values (typeof (uint), 0U, 255U)
 +            };
-+            op_trans.stopped.connect ((is_finished) => {
-+                if (is_finished && !dismissing) {
-+                    bloom_opacity_done = true;
-+                    if (in_cancel_hint) {
-+                        apply_cancel_hint_opacity (true);
-+                    }
-+                }
-+            });
 +            add_transition ("dock-pull-bloom-opacity", op_trans);
 +        }
 +
@@ -1135,29 +1655,44 @@ index 00000000..7b4d3661
 +            }
 +
 +            in_cancel_hint = in_cancel_zone;
-+            if (!bloom_opacity_done) {
++            if (!bloom_done) {
 +                return;
 +            }
 +
-+            apply_cancel_hint_opacity (in_cancel_zone);
++            apply_cancel_hint_visuals (in_cancel_zone);
 +        }
 +
-+        private void apply_cancel_hint_opacity (bool dimmed) {
++        private void apply_cancel_hint_visuals (bool dimmed) {
 +            uint target_opacity = dimmed ? 175U : 255U;
++            double target_scale = dimmed ? CANCEL_HINT_SCALE : 1.0;
 +            remove_transition ("dock-pull-cancel-hint");
 +
 +            if (!Meta.Prefs.get_gnome_animations ()) {
 +                opacity = target_opacity;
++                set_scale (target_scale, target_scale);
 +                return;
 +            }
 +
-+            var op_trans = new Clutter.PropertyTransition ("opacity") {
-+                duration = 100,
-+                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
-+                remove_on_complete = true,
-+                interval = new Clutter.Interval.with_values (typeof (uint), (uint) opacity, target_opacity)
++            var group = new Clutter.TransitionGroup () {
++                duration = 110,
++                remove_on_complete = true
 +            };
-+            add_transition ("dock-pull-cancel-hint", op_trans);
++            group.add_transition (new Clutter.PropertyTransition ("opacity") {
++                duration = 110,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
++                interval = new Clutter.Interval.with_values (typeof (uint), (uint) opacity, target_opacity)
++            });
++            group.add_transition (new Clutter.PropertyTransition ("scale-x") {
++                duration = 110,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
++                interval = new Clutter.Interval.with_values (typeof (double), scale_x, target_scale)
++            });
++            group.add_transition (new Clutter.PropertyTransition ("scale-y") {
++                duration = 110,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
++                interval = new Clutter.Interval.with_values (typeof (double), scale_y, target_scale)
++            });
++            add_transition ("dock-pull-cancel-hint", group);
 +        }
 +
 +        private void finish_destroy () {
@@ -1178,6 +1713,7 @@ index 00000000..7b4d3661
 +            }
 +            dismissing = true;
 +
++            stop_morph_timeline ();
 +            remove_all_transitions ();
 +            if (!Meta.Prefs.get_gnome_animations ()) {
 +                finish_destroy ();
@@ -1215,6 +1751,7 @@ index 00000000..7b4d3661
 +            }
 +            dismissing = true;
 +
++            stop_morph_timeline ();
 +            remove_all_transitions ();
 +            if (!Meta.Prefs.get_gnome_animations ()) {
 +                finish_destroy ();
@@ -1248,13 +1785,38 @@ index 00000000..7b4d3661
 +            });
 +            add_transition ("dock-pull-morph-fade", group);
 +        }
++
++        public void play_snap_fade_out (uint duration_ms = SNAP_FADE_DURATION_MS) {
++            if (dismissing || destroyed_flag) {
++                return;
++            }
++            dismissing = true;
++
++            stop_morph_timeline ();
++            remove_all_transitions ();
++            if (!Meta.Prefs.get_gnome_animations () || duration_ms == 0) {
++                finish_destroy ();
++                return;
++            }
++
++            var op_trans = new Clutter.PropertyTransition ("opacity") {
++                duration = duration_ms,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
++                remove_on_complete = true,
++                interval = new Clutter.Interval.with_values (typeof (uint), (uint) opacity, 0U)
++            };
++            op_trans.stopped.connect (() => {
++                finish_destroy ();
++            });
++            add_transition ("dock-pull-snap-fade", op_trans);
++        }
 +    }
 +}
 diff --git a/src/WindowManager.vala b/src/WindowManager.vala
-index 13fb5e52..295cbb08 100644
+index 13fb5e52..41c2fd88 100644
 --- a/src/WindowManager.vala
 +++ b/src/WindowManager.vala
-@@ -108,6 +108,48 @@ namespace Gala {
+@@ -108,6 +108,57 @@ namespace Gala {
          private Gee.HashMap<Meta.WindowActor, SizeChangeInfo> pending_size_change = new Gee.HashMap<Meta.WindowActor, SizeChangeInfo> ();
          private Gee.HashSet<Meta.WindowActor> changing_size = new Gee.HashSet<Meta.WindowActor> ();
  
@@ -1262,6 +1824,9 @@ index 13fb5e52..295cbb08 100644
 +            public Graphene.Point origin;
 +            public bool continue_drag = false;
 +            public bool has_rect = false;
++            public bool maximize = false;
++            public bool snapped = false;
++            public int target_monitor = -1;
 +            public Mtk.Rectangle preview_rect = {};
 +            public Mtk.Rectangle target_rect = {};
 +            public DockPullPreviewActor? preview_actor = null;
@@ -1271,6 +1836,9 @@ index 13fb5e52..295cbb08 100644
 +            public Graphene.Point origin;
 +            public bool continue_drag = false;
 +            public bool has_rect = false;
++            public bool maximize = false;
++            public bool snapped = false;
++            public int target_monitor = -1;
 +            public Mtk.Rectangle preview_rect = {};
 +            public Mtk.Rectangle target_rect = {};
 +            public DockPullPreviewActor? preview_actor = null;
@@ -1289,6 +1857,9 @@ index 13fb5e52..295cbb08 100644
 +        private string? pending_emerge_app_id = null;
 +        private Graphene.Point pending_emerge_point = {};
 +        private bool pending_emerge_has_rect = false;
++        private bool pending_emerge_maximize = false;
++        private bool pending_emerge_snapped = false;
++        private int pending_emerge_target_monitor = -1;
 +        private Mtk.Rectangle pending_emerge_preview_rect = {};
 +        private Mtk.Rectangle pending_emerge_target_rect = {};
 +        private DockPullPreviewActor? pending_emerge_preview_actor = null;
@@ -1303,7 +1874,7 @@ index 13fb5e52..295cbb08 100644
          private GLib.Settings behavior_settings;
  
          private Gee.Map<Meta.Window, WindowGroup> overridden_window_group = new Gee.HashMap<Meta.Window, WindowGroup> ();
-@@ -297,6 +339,12 @@ namespace Gala {
+@@ -297,6 +348,12 @@ namespace Gala {
              display.window_created.connect ((window) =>
                  InternalUtils.wait_for_window_actor_visible (window, check_window_group)
              );
@@ -1316,7 +1887,7 @@ index 13fb5e52..295cbb08 100644
  
              stage.show ();
  
-@@ -899,7 +947,12 @@ namespace Gala {
+@@ -899,7 +956,12 @@ namespace Gala {
          // must wait for size_changed to get updated frame_rect
          // as which_change is not passed to size_changed, save it as instance variable
          public override void size_change (Meta.WindowActor actor, Meta.SizeChange which_change, Mtk.Rectangle old_frame_rect, Mtk.Rectangle old_buffer_rect) {
@@ -1330,7 +1901,7 @@ index 13fb5e52..295cbb08 100644
                  size_change_completed (actor);
                  return;
              }
-@@ -1010,6 +1063,8 @@ namespace Gala {
+@@ -1010,6 +1072,8 @@ namespace Gala {
          }
  
          private async void animate_minimize (Meta.WindowActor actor) {
@@ -1339,7 +1910,7 @@ index 13fb5e52..295cbb08 100644
              if (actor.get_meta_window ().window_type != NORMAL) {
                  minimize_completed (actor);
                  return;
-@@ -1052,6 +1107,542 @@ namespace Gala {
+@@ -1052,6 +1116,672 @@ namespace Gala {
              minimize_completed (actor);
          }
  
@@ -1423,7 +1994,27 @@ index 13fb5e52..295cbb08 100644
 +#endif
 +        }
 +
-+        private static void apply_drop_target_rect (Meta.Window window, Mtk.Rectangle target_rect) {
++        private static void maximize_window_both (Meta.Window window) {
++            if (!window.can_maximize ()) {
++                return;
++            }
++#if HAS_MUTTER49
++            if (!window.is_maximized ()) {
++                window.maximize ();
++            }
++#else
++            var max_flags = window.get_maximized ();
++            if (!(Meta.MaximizeFlags.HORIZONTAL in max_flags && Meta.MaximizeFlags.VERTICAL in max_flags)) {
++                window.maximize (Meta.MaximizeFlags.BOTH);
++            }
++#endif
++        }
++
++        private static void apply_drop_target_rect (Meta.Window window, Mtk.Rectangle target_rect, int target_monitor = -1) {
++            if (target_monitor >= 0 && window.get_monitor () != target_monitor) {
++                window.move_to_monitor (target_monitor);
++            }
++
 +            if (window.allows_resize () && window.allows_move ()) {
 +                window.move_resize_frame (false, target_rect.x, target_rect.y, target_rect.width, target_rect.height);
 +            } else if (window.allows_move ()) {
@@ -1433,6 +2024,47 @@ index 13fb5e52..295cbb08 100644
 +                int cx = target_rect.x + (target_rect.width - w) / 2;
 +                int cy = target_rect.y + (target_rect.height - h) / 2;
 +                window.move_frame (false, cx, cy);
++            }
++        }
++
++        private static void apply_drop_maximize (Meta.Window window, Mtk.Rectangle work_area, int target_monitor) {
++            if (!window.can_maximize ()) {
++                unmaximize_window_for_drag (window);
++                apply_drop_target_rect (window, work_area, target_monitor);
++                return;
++            }
++
++            bool needs_monitor_move = target_monitor >= 0 && window.get_monitor () != target_monitor;
++            if (needs_monitor_move) {
++                unmaximize_window_for_drag (window);
++                window.move_to_monitor (target_monitor);
++            }
++
++            if (window.allows_move ()) {
++                var frame = window.get_frame_rect ();
++                bool outside_wa = frame.width <= 0 || frame.height <= 0 ||
++                    frame.x < work_area.x || frame.x >= work_area.x + work_area.width ||
++                    frame.y < work_area.y || frame.y >= work_area.y + work_area.height;
++                if (needs_monitor_move || outside_wa) {
++                    int w = frame.width > 0 ? int.min (frame.width, work_area.width) : work_area.width;
++                    int h = frame.height > 0 ? int.min (frame.height, work_area.height) : work_area.height;
++                    int nx = work_area.x + int.max (0, (work_area.width - w) / 2);
++                    int ny = work_area.y + int.max (0, (work_area.height - h) / 2);
++                    window.move_frame (false, nx, ny);
++                }
++            }
++
++            maximize_window_both (window);
++        }
++
++        private static void dismiss_emerge_preview (DockPullPreviewActor? preview, bool snapped) {
++            if (preview == null) {
++                return;
++            }
++            if (snapped) {
++                preview.play_snap_fade_out (180);
++            } else {
++                preview.play_morph_fade_out ();
 +            }
 +        }
 +
@@ -1457,7 +2089,7 @@ index 13fb5e52..295cbb08 100644
 +                if (req.preview_actor != null) {
 +                    var preview = req.preview_actor;
 +                    req.preview_actor = null;
-+                    preview.play_morph_fade_out ();
++                    dismiss_emerge_preview (preview, req.snapped || req.maximize);
 +                }
 +                emerge_origins.remove (window);
 +            }
@@ -1483,6 +2115,9 @@ index 13fb5e52..295cbb08 100644
 +            pending_emerge_deadline_us = 0;
 +            pending_emerge_continue_drag = false;
 +            pending_emerge_has_rect = false;
++            pending_emerge_maximize = false;
++            pending_emerge_snapped = false;
++            pending_emerge_target_monitor = -1;
 +        }
 +
 +        private void cancel_drag_grab_handoff (Meta.Window? only_for_window = null) {
@@ -1585,6 +2220,9 @@ index 13fb5e52..295cbb08 100644
 +                origin = pending_emerge_point,
 +                continue_drag = pending_emerge_continue_drag,
 +                has_rect = pending_emerge_has_rect,
++                maximize = pending_emerge_maximize,
++                snapped = pending_emerge_snapped,
++                target_monitor = pending_emerge_target_monitor,
 +                preview_rect = pending_emerge_preview_rect,
 +                target_rect = pending_emerge_target_rect,
 +                preview_actor = pending_emerge_preview_actor,
@@ -1633,10 +2271,47 @@ index 13fb5e52..295cbb08 100644
 +            reset_emerge_actor_properties (actor);
 +        }
 +
++        private async void animate_emerge_maximize (Meta.WindowActor actor) {
++            actor.remove_all_transitions ();
++            actor.show ();
++            actor.translation_x = 0.0f;
++            actor.translation_y = 0.0f;
++            actor.set_scale (1.0, 1.0);
++            actor.set_pivot_point (0.5f, 0.5f);
++
++            unowned var window = actor.meta_window;
++
++            if (!Meta.Prefs.get_gnome_animations ()) {
++                emerge_suppress_size_change.remove (window);
++                reset_emerge_actor_properties (actor);
++                return;
++            }
++
++            emerging.add (actor);
++
++            var builder = new TransitionBuilder (actor, 220, Clutter.AnimationMode.EASE_OUT_QUAD);
++            builder.add_property_with_from ("opacity", 100U, 255U);
++
++            yield builder.run ();
++
++            emerging.remove (actor);
++            emerge_suppress_size_change.remove (window);
++            reset_emerge_actor_properties (actor);
++        }
++
++        private async void animate_emerge_maximize_visible (Meta.WindowActor actor) {
++            if (actor in emerging) {
++                end_animation (ref emerging, actor);
++            }
++
++            yield animate_emerge_maximize (actor);
++        }
++
 +        private async void animate_emerge_from_rect (
 +            Meta.WindowActor actor,
 +            Mtk.Rectangle preview_rect,
-+            Mtk.Rectangle target_rect
++            Mtk.Rectangle target_rect,
++            uint duration_ms = 340
 +        ) {
 +            actor.remove_all_transitions ();
 +            actor.show ();
@@ -1672,9 +2347,15 @@ index 13fb5e52..295cbb08 100644
 +            double start_sx = ((double) preview_rect.width / (double) int.max (dst_w, 1)).clamp (0.12, 1.0);
 +            double start_sy = ((double) preview_rect.height / (double) int.max (dst_h, 1)).clamp (0.12, 1.0);
 +
++            if (!Meta.Prefs.get_gnome_animations ()) {
++                emerge_suppress_size_change.remove (window);
++                reset_emerge_actor_properties (actor);
++                return;
++            }
++
 +            emerging.add (actor);
 +
-+            var builder = new TransitionBuilder (actor, 340, Clutter.AnimationMode.EASE_OUT_EXPO);
++            var builder = new TransitionBuilder (actor, duration_ms, Clutter.AnimationMode.EASE_OUT_EXPO);
 +            builder.add_property_with_from ("scale-x", start_sx, 1.0);
 +            builder.add_property_with_from ("scale-y", start_sy, 1.0);
 +            builder.add_property_with_from ("translation-x", dx, 0.0f);
@@ -1723,13 +2404,14 @@ index 13fb5e52..295cbb08 100644
 +        private async void animate_emerge_from_rect_visible (
 +            Meta.WindowActor actor,
 +            Mtk.Rectangle preview_rect,
-+            Mtk.Rectangle target_rect
++            Mtk.Rectangle target_rect,
++            uint duration_ms = 340
 +        ) {
 +            if (actor in emerging) {
 +                end_animation (ref emerging, actor);
 +            }
 +
-+            yield animate_emerge_from_rect (actor, preview_rect, target_rect);
++            yield animate_emerge_from_rect (actor, preview_rect, target_rect, duration_ms);
 +        }
 +
 +        public void register_pending_emerge (
@@ -1760,7 +2442,10 @@ index 13fb5e52..295cbb08 100644
 +            string app_id,
 +            Mtk.Rectangle preview_rect,
 +            Mtk.Rectangle target_rect,
-+            DockPullPreviewActor? preview_actor = null
++            DockPullPreviewActor? preview_actor = null,
++            bool maximize = false,
++            bool snapped = false,
++            int target_monitor = -1
 +        ) {
 +            clear_pending_emerge (true);
 +
@@ -1778,6 +2463,9 @@ index 13fb5e52..295cbb08 100644
 +                y = (float) preview_rect.y + (float) preview_rect.height * 0.5f
 +            };
 +            pending_emerge_has_rect = true;
++            pending_emerge_maximize = maximize;
++            pending_emerge_snapped = snapped;
++            pending_emerge_target_monitor = target_monitor;
 +            pending_emerge_preview_rect = preview_rect;
 +            pending_emerge_target_rect = target_rect;
 +            pending_emerge_preview_actor = preview_actor;
@@ -1796,13 +2484,20 @@ index 13fb5e52..295cbb08 100644
 +            Meta.Window window,
 +            Mtk.Rectangle preview_rect,
 +            Mtk.Rectangle target_rect,
-+            DockPullPreviewActor? preview_actor = null
++            DockPullPreviewActor? preview_actor = null,
++            bool maximize = false,
++            bool snapped = false,
++            int target_monitor = -1
 +        ) {
 +            var time = get_display ().get_current_time ();
 +
 +            emerge_suppress_size_change.add (window);
-+            unmaximize_window_for_drag (window);
-+            apply_drop_target_rect (window, target_rect);
++            if (maximize) {
++                apply_drop_maximize (window, target_rect, target_monitor);
++            } else {
++                unmaximize_window_for_drag (window);
++                apply_drop_target_rect (window, target_rect, target_monitor);
++            }
 +
 +            if (window.minimized) {
 +                discard_emerge_origin (window);
@@ -1814,6 +2509,9 @@ index 13fb5e52..295cbb08 100644
 +                    },
 +                    continue_drag = false,
 +                    has_rect = true,
++                    maximize = maximize,
++                    snapped = snapped,
++                    target_monitor = target_monitor,
 +                    preview_rect = preview_rect,
 +                    target_rect = target_rect,
 +                    preview_actor = preview_actor
@@ -1824,13 +2522,16 @@ index 13fb5e52..295cbb08 100644
 +            }
 +
 +            window.activate (time);
-+            if (preview_actor != null) {
-+                preview_actor.play_morph_fade_out ();
-+            }
++            dismiss_emerge_preview (preview_actor, snapped || maximize);
 +
 +            unowned var actor = window.get_compositor_private () as Meta.WindowActor;
 +            if (actor != null) {
-+                animate_emerge_from_rect_visible.begin (actor, preview_rect, target_rect);
++                if (maximize) {
++                    animate_emerge_maximize_visible.begin (actor);
++                } else {
++                    uint morph_ms = snapped ? 260U : 340U;
++                    animate_emerge_from_rect_visible.begin (actor, preview_rect, target_rect, morph_ms);
++                }
 +            } else {
 +                emerge_suppress_size_change.remove (window);
 +            }
@@ -1882,7 +2583,7 @@ index 13fb5e52..295cbb08 100644
          public override void unminimize (Meta.WindowActor actor) {
              animate_unminimize.begin (actor);
          }
-@@ -1059,7 +1650,34 @@ namespace Gala {
+@@ -1059,7 +1789,42 @@ namespace Gala {
          private async void animate_unminimize (Meta.WindowActor actor) {
              actor.show ();
  
@@ -1897,13 +2598,21 @@ index 13fb5e52..295cbb08 100644
 +            if (emerge_req != null) {
 +                unminimizing.add (actor);
 +                if (emerge_req.has_rect) {
-+                    apply_drop_target_rect (window, emerge_req.target_rect);
++                    var start_rect = emerge_req.preview_rect;
 +                    if (emerge_req.preview_actor != null) {
 +                        var preview = emerge_req.preview_actor;
 +                        emerge_req.preview_actor = null;
-+                        preview.play_morph_fade_out ();
++                        start_rect = preview.get_card_rect ();
++                        dismiss_emerge_preview (preview, emerge_req.snapped || emerge_req.maximize);
 +                    }
-+                    yield animate_emerge_from_rect (actor, emerge_req.preview_rect, emerge_req.target_rect);
++                    if (emerge_req.maximize) {
++                        apply_drop_maximize (window, emerge_req.target_rect, emerge_req.target_monitor);
++                        yield animate_emerge_maximize (actor);
++                    } else {
++                        apply_drop_target_rect (window, emerge_req.target_rect, emerge_req.target_monitor);
++                        uint morph_ms = emerge_req.snapped ? 260U : 340U;
++                        yield animate_emerge_from_rect (actor, start_rect, emerge_req.target_rect, morph_ms);
++                    }
 +                } else if (emerge_req.continue_drag) {
 +                    yield animate_emerge_drag (actor);
 +                } else {
@@ -1918,7 +2627,7 @@ index 13fb5e52..295cbb08 100644
                  unminimize_completed (actor);
                  return;
              }
-@@ -1119,6 +1737,70 @@ namespace Gala {
+@@ -1119,6 +1884,79 @@ namespace Gala {
  
              mapping.add (actor);
  
@@ -1930,20 +2639,29 @@ index 13fb5e52..295cbb08 100644
 +                    }
 +
 +                    emerge_suppress_size_change.add (window);
-+                    unmaximize_window_for_drag (window);
-+                    apply_drop_target_rect (window, pending_emerge.target_rect);
 +
 +                    if (window.window_type == Meta.WindowType.MODAL_DIALOG || window.window_type == Meta.WindowType.DIALOG) {
 +                        dim_parent_window (window);
 +                    }
 +
++                    var start_rect = pending_emerge.preview_rect;
 +                    if (pending_emerge.preview_actor != null) {
 +                        var preview = pending_emerge.preview_actor;
 +                        pending_emerge.preview_actor = null;
-+                        preview.play_morph_fade_out ();
++                        start_rect = preview.get_card_rect ();
++                        dismiss_emerge_preview (preview, pending_emerge.snapped || pending_emerge.maximize);
 +                    }
 +
-+                    yield animate_emerge_from_rect (actor, pending_emerge.preview_rect, pending_emerge.target_rect);
++                    if (pending_emerge.maximize) {
++                        apply_drop_maximize (window, pending_emerge.target_rect, pending_emerge.target_monitor);
++                        yield animate_emerge_maximize (actor);
++                    } else {
++                        unmaximize_window_for_drag (window);
++                        apply_drop_target_rect (window, pending_emerge.target_rect, pending_emerge.target_monitor);
++                        uint morph_ms = pending_emerge.snapped ? 260U : 340U;
++                        yield animate_emerge_from_rect (actor, start_rect, pending_emerge.target_rect, morph_ms);
++                    }
++
 +                    mapping.remove (actor);
 +                    map_completed (actor);
 +                    return;
@@ -1989,7 +2707,7 @@ index 13fb5e52..295cbb08 100644
              switch (window.window_type) {
                  case Meta.WindowType.NORMAL:
                      if (window.maximized_vertically || window.maximized_horizontally) {
-@@ -1172,6 +1854,8 @@ namespace Gala {
+@@ -1172,6 +2010,8 @@ namespace Gala {
          }
  
          public override void destroy (Meta.WindowActor actor) {
@@ -1998,7 +2716,7 @@ index 13fb5e52..295cbb08 100644
              actor.remove_all_transitions ();
  
              animate_destroy.begin (actor);
-@@ -1255,6 +1939,7 @@ namespace Gala {
+@@ -1255,6 +2095,7 @@ namespace Gala {
              actor.remove_all_transitions ();
              actor.opacity = 255U;
              actor.set_scale (1.0, 1.0);
@@ -2006,7 +2724,7 @@ index 13fb5e52..295cbb08 100644
              actor.translation_y = 0.0f;
              actor.rotation_angle_x = 0.0;
              actor.set_pivot_point (0.0f, 0.0f);
-@@ -1267,6 +1952,7 @@ namespace Gala {
+@@ -1267,6 +2108,7 @@ namespace Gala {
                  size_change_completed (actor);
              }
  
