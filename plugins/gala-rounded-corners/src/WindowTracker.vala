@@ -198,7 +198,11 @@ namespace GalaRoundedCorners {
             // smooth uniform corners with floating windows (and Gala's WindowClone ShadowEffect).
             bool in_overview = config.round_in_overview && manager.overview_active;
             bool is_fullscreen = window.is_fullscreen ();
+#if HAS_MUTTER14
+            bool is_maximized = window.get_maximized () != 0 ||
+#else
             bool is_maximized = window.is_maximized () ||
+#endif
                 window.maximized_horizontally ||
                 window.maximized_vertically;
             bool is_tiled = window.get_tile_match () != null;
@@ -436,12 +440,20 @@ namespace GalaRoundedCorners {
                 scan_ui_group_for_overview ();
             }
 
+#if HAS_MUTTER14
+            comp_wg = display.get_window_group ();
+            if (comp_wg != null && comp_wg != wm.window_group) {
+                comp_wg_added_id = comp_wg.child_added.connect (on_window_group_child_added);
+            }
+            comp_top_wg = display.get_top_window_group ();
+#else
             unowned Meta.Compositor compositor = display.get_compositor ();
             comp_wg = compositor.get_window_group ();
             if (comp_wg != null && comp_wg != wm.window_group) {
                 comp_wg_added_id = comp_wg.child_added.connect (on_window_group_child_added);
             }
             comp_top_wg = compositor.get_top_window_group ();
+#endif
             if (comp_top_wg != null && comp_top_wg != wm.window_group && comp_top_wg != comp_wg) {
                 comp_top_wg_added_id = comp_top_wg.child_added.connect (on_window_group_child_added);
             }
@@ -648,7 +660,11 @@ namespace GalaRoundedCorners {
         }
 
         private void scan_all_window_actors () {
+#if HAS_MUTTER14
+            foreach (unowned Meta.WindowActor actor in display.get_window_actors ()) {
+#else
             foreach (unowned Meta.WindowActor actor in display.get_compositor ().get_window_actors ()) {
+#endif
                 track_window_actor (actor);
             }
         }

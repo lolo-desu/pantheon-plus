@@ -1326,8 +1326,8 @@ index 0000000..a397861
 +            return;
 +        }
 +
-+        var drag_icon = new Gtk.DragIcon.get_for_drag (drag);
-+        if (drag_icon.get_child () == null && icon_paintable != null) {
++        unowned var drag_icon = Gtk.DragIcon.get_for_drag (drag) as Gtk.DragIcon;
++        if (drag_icon != null && drag_icon.get_child () == null && icon_paintable != null) {
 +            Gtk.DragIcon.set_from_paintable (drag, icon_paintable, icon_hot_x, icon_hot_y);
 +        }
 +
@@ -3297,7 +3297,7 @@ index 0000000..fd1f72c
 +                    48,
 +                    get_scale_factor (),
 +                    get_direction (),
-+                    Gtk.IconLookupFlags.NONE
++                    (Gtk.IconLookupFlags) 0
 +                );
 +            }
 +            if (paintable == null) {

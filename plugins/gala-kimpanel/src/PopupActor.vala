@@ -280,7 +280,11 @@ namespace GalaKimpanel {
                     (int) Math.round ((double) spot_w * inv),
                     (int) Math.round ((double) spot_h * inv)
                 };
+#if HAS_MUTTER14
+                var stage_rect = proto;
+#else
                 var stage_rect = focus_win.protocol_to_stage_rect (proto);
+#endif
 
                 var win_actor = focus_win.get_compositor_private () as Clutter.Actor;
                 if (win_actor != null) {
@@ -295,9 +299,11 @@ namespace GalaKimpanel {
             }
 
             Mtk.Rectangle abs_rect = { spot_x, spot_y, spot_w, spot_h };
+#if !HAS_MUTTER14
             if (focus_win != null) {
                 return focus_win.protocol_to_stage_rect (abs_rect);
             }
+#endif
             return abs_rect;
         }
 

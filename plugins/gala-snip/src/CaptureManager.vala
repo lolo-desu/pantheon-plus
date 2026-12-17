@@ -186,12 +186,20 @@ namespace GalaSnip {
 
                 Clutter.Content? content = null;
                 try {
+#if HAS_MUTTER14
+                    content = stage.paint_to_content (
+                        geom,
+                        scale,
+                        Clutter.PaintFlag.NO_CURSORS | Clutter.PaintFlag.CLEAR
+                    );
+#else
                     content = stage.paint_to_content (
                         geom,
                         scale,
                         null,
                         Clutter.PaintFlag.NO_CURSORS | Clutter.PaintFlag.CLEAR
                     );
+#endif
                 } catch (GLib.Error e) {
                     warning ("gala-snip: paint_to_content failed for monitor %d: %s", i, e.message);
                     continue;

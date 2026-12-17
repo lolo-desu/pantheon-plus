@@ -94,17 +94,26 @@ run() {
     fi
 }
 
-gtk4_needs_spinner_fix() {
+gtk4_atleast() {
+    local req="$1"
     if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists gtk4 2>/dev/null; then
-        pkg-config --atleast-version=4.24 gtk4 2>/dev/null
+        pkg-config --atleast-version="$req" gtk4 2>/dev/null
         return $?
     fi
     local gtk4_ver=""
     gtk4_ver="$(detect_installed_pkg_version gtk4 libgtk-4-1 2>/dev/null || true)"
-    if [[ -n "$gtk4_ver" ]] && printf '4.24\n%s\n' "$gtk4_ver" | sort -V -C 2>/dev/null; then
+    if [[ -n "$gtk4_ver" ]] && printf '%s\n%s\n' "$req" "$gtk4_ver" | sort -V -C 2>/dev/null; then
         return 0
     fi
     return 1
+}
+
+gtk4_needs_spinner_fix() {
+    gtk4_atleast 4.24
+}
+
+gtk4_supports_css_root() {
+    gtk4_atleast 4.16
 }
 
 has_systemd_user() {
@@ -204,7 +213,16 @@ install_theme() {
         fi
     else
         echo "  GTK < 4.24 (or not detected): installing base gtk.css without GTK 4.24 spinner workaround"
-        run install -Dm644 "${REPO_ROOT}/theme/gtk-4.0/gtk.css" "$gtk4_dst"
+        if gtk4_supports_css_root; then
+            run install -Dm644 "${REPO_ROOT}/theme/gtk-4.0/gtk.css" "$gtk4_dst"
+        elif [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] install ${REPO_ROOT}/theme/gtk-4.0/gtk.css -> ${gtk4_dst} (stripping GTK 4.16+ :root rule)"
+        else
+            echo "  GTK < 4.16 detected: stripping CSS :root rule for compatibility"
+            sed '/^:root[[:space:]]*{/,/^}/d' "${REPO_ROOT}/theme/gtk-4.0/gtk.css" > "${gtk4_dst}.tmp"
+            install -Dm644 "${gtk4_dst}.tmp" "$gtk4_dst"
+            rm -f "${gtk4_dst}.tmp"
+        fi
         if [[ -f "$gtk4_fix_dst" ]]; then
             run rm -f "$gtk4_fix_dst"
         fi
@@ -365,5 +383,5 @@ fi
 echo
 echo "==> pantheon-plus finished!"
 if [[ "$DO_PLUGINS" -eq 1 || "$DO_PATCHES" -eq 1 ]]; then
-    echo "NOTE: Gala was not restarted to protect your live Wayland session. Re-login or reboot to activate Gala binary & plugin changes."
+    echo "NOTE: Gala was not restarted to protect your live Wayland/X11 session. Re-login or reboot to activate Gala binary & plugin changes."
 fi

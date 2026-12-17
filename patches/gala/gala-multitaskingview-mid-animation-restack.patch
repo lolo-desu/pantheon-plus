@@ -46,7 +46,42 @@ diff --git a/src/WindowListModel.vala b/src/WindowListModel.vala
 index d709ce81..5b3ddc50 100644
 --- a/src/WindowListModel.vala
 +++ b/src/WindowListModel.vala
-@@ -146,12 +146,19 @@ public class Gala.WindowListModel : Object, ListModel {
+@@ -83,5 +83,8 @@ public class Gala.WindowListModel : Object, ListModel {
+     private void on_window_created (Meta.Window window) {
+         window.unmanaging.connect (on_window_unmanaging);
++        window.notify["window-type"].connect ((obj, pspec) => check_window ((Meta.Window) obj));
++        window.notify["mutter-hints"].connect ((obj, pspec) => check_window ((Meta.Window) obj));
++        window.notify["skip-taskbar"].connect ((obj, pspec) => check_window ((Meta.Window) obj));
+         InternalUtils.wait_for_window_actor_visible (window, (actor) => check_window (actor.meta_window));
+     }
+ 
+@@ -132,6 +135,25 @@ public class Gala.WindowListModel : Object, ListModel {
+         if (normal_filter && !Utils.get_window_is_normal (window)) {
+             return false;
+         }
++
++        if (normal_filter) {
++            unowned var shell_clients = ShellClientsManager.get_instance ();
++            if (shell_clients != null && shell_clients.is_shell_window (window)) {
++                return false;
++            }
++
++            unowned var gtk_id = window.get_gtk_application_id ();
++            if (gtk_id != null && (gtk_id.ascii_casecmp ("io.elementary.dock") == 0 ||
++                gtk_id.ascii_casecmp ("org.elementary.wingpanel") == 0)) {
++                return false;
++            }
++
++            unowned var wm_class = window.get_wm_class ();
++            if (wm_class != null && (wm_class.ascii_casecmp ("io.elementary.dock") == 0 ||
++                wm_class.ascii_casecmp ("io.elementary.wingpanel") == 0)) {
++                return false;
++            }
++        }
+ 
+         if (not_transient_filter && window.find_root_ancestor () != window) {
+             return false;
+@@ -146,12 +168,19 @@ public class Gala.WindowListModel : Object, ListModel {
  
      public void sort () {
          if (sort_mode == STACKING) {

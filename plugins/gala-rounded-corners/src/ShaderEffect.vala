@@ -599,7 +599,11 @@ namespace GalaRoundedCorners {
             float snap_x2 = ((float) px2 / view_scale) + view_x - stage_ax;
             float snap_y2 = ((float) py2 / view_scale) + view_y - stage_ay;
 
+#if HAS_MUTTER14
+            unowned Cogl.Context? cogl_ctx = Clutter.get_default_backend ().get_cogl_context ();
+#else
             unowned Cogl.Context? cogl_ctx = actor.get_context ().get_backend ().get_cogl_context ();
+#endif
             unowned FboSlot? slot = (cogl_ctx != null) ? ensure_gpu_slot (cogl_ctx, tex_w, tex_h) : null;
             if (slot == null || slot.fb == null || slot.pipeline == null) {
                 add_direct_actor_node (node, actor);
@@ -698,7 +702,11 @@ namespace GalaRoundedCorners {
             }
 
             var layer_node = new Clutter.LayerNode.to_framebuffer (slot.fb, slot.pipeline);
+#if HAS_MUTTER14
+            layer_node.set_name ("GalaRoundedCornersLayer");
+#else
             layer_node.set_static_name ("GalaRoundedCornersLayer");
+#endif
             Clutter.ActorBox dst_box = { snap_x1, snap_y1, snap_x2, snap_y2 };
             layer_node.add_rectangle (dst_box);
 

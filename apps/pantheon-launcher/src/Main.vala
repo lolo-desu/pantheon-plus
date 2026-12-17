@@ -462,8 +462,8 @@ window.launcher-window.launcher-dark button.launcher-context-item:hover {
             if (settings != null) {
                 var prop = settings.get_class ().find_property ("gtk-interface-color-scheme");
                 if (prop != null) {
-                    var scheme = prefer_dark ? Gtk.InterfaceColorScheme.DARK : Gtk.InterfaceColorScheme.LIGHT;
-                    settings.set ("gtk-interface-color-scheme", scheme);
+                    // GTK_INTERFACE_COLOR_SCHEME_DARK = 2, LIGHT = 3 (GTK 4.20+); keep GTK 4.14 build compat
+                    settings.set ("gtk-interface-color-scheme", prefer_dark ? 2 : 3);
                 } else {
                     settings.set ("gtk-application-prefer-dark-theme", prefer_dark);
                 }

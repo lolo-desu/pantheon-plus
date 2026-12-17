@@ -182,9 +182,14 @@ def notify(title: str, body: str) -> None:
 
 
 def copy_png_bytes(png_bytes: bytes) -> bool:
+    cmd = (
+        ["wl-copy", "-t", "image/png"]
+        if os.environ.get("WAYLAND_DISPLAY")
+        else ["xclip", "-selection", "clipboard", "-t", "image/png"]
+    )
     try:
         proc = subprocess.Popen(
-            ["wl-copy", "-t", "image/png"],
+            cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -209,10 +214,15 @@ def load_image_bytes(path: str | None) -> bytes | None:
         im.save(buf, format="PNG")
         return buf.getvalue()
 
-    # Fallback: read image/png from Wayland clipboard
+    # Fallback: read image/png from Wayland or X11 clipboard
+    paste_cmd = (
+        ["wl-paste", "-t", "image/png"]
+        if os.environ.get("WAYLAND_DISPLAY")
+        else ["xclip", "-selection", "clipboard", "-t", "image/png", "-o"]
+    )
     try:
         res = subprocess.run(
-            ["wl-paste", "-t", "image/png"],
+            paste_cmd,
             capture_output=True,
             timeout=2,
             check=True,

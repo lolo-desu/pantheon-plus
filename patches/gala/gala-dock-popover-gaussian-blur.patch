@@ -184,16 +184,16 @@ index 594b7549..c03c735d 100644
 +    }
 +
 +    private static bool is_dock_popover_window (Meta.Window window) {
-+        if (window.window_type == Meta.WindowType.TOOLTIP || window.window_type == Meta.WindowType.DND) {
++        if (window.window_type == Meta.WindowType.TOOLTIP || window.window_type == Meta.WindowType.DND ||
++            window.window_type == Meta.WindowType.DOCK) {
 +            return false;
 +        }
 +
 +        unowned var parent = window.get_transient_for ();
-+        if (parent == null || parent == window) {
-+            return false;
-+        }
-+
-+        if (!is_dock_window (parent)) {
++        bool from_parent = (parent != null && parent != window && is_dock_window (parent));
++        // X11 GdkX11Popup omits WM_TRANSIENT_FOR; match WM_CLASS on the popup itself.
++        bool from_self = is_dock_window (window);
++        if (!from_parent && !from_self) {
 +            return false;
 +        }
 +

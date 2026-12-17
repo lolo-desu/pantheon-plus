@@ -46,7 +46,14 @@ namespace GalaSnip {
         private static void copy_via_wl_copy_async (string mime, uint8[] data) {
             try {
                 var launcher = new SubprocessLauncher (SubprocessFlags.STDIN_PIPE | SubprocessFlags.STDOUT_SILENCE | SubprocessFlags.STDERR_SILENCE);
-                var proc = launcher.spawnv ({ "wl-copy", "--type", mime });
+                string? wl_display = Environment.get_variable ("WAYLAND_DISPLAY");
+                string[] argv;
+                if (wl_display != null && wl_display.length > 0) {
+                    argv = { "wl-copy", "--type", mime };
+                } else {
+                    argv = { "xclip", "-selection", "clipboard", "-t", mime };
+                }
+                var proc = launcher.spawnv (argv);
                 var stdin_stream = proc.get_stdin_pipe ();
                 if (stdin_stream != null) {
                     var bytes = new Bytes (data);
@@ -55,12 +62,12 @@ namespace GalaSnip {
                             stdin_stream.write_bytes_async.end (res);
                             stdin_stream.close_async.begin (Priority.DEFAULT, null);
                         } catch (GLib.Error e) {
-                            warning ("gala-snip: wl-copy stdin write failed: %s", e.message);
+                            warning ("gala-snip: clipboard helper stdin write failed: %s", e.message);
                         }
                     });
                 }
             } catch (GLib.Error e) {
-                warning ("gala-snip: wl-copy fallback spawn failed: %s", e.message);
+                warning ("gala-snip: clipboard helper fallback spawn failed: %s", e.message);
             }
         }
 

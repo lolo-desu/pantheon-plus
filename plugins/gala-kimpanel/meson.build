@@ -94,16 +94,20 @@ c_flags = [
 shared_vapi_dir = meson.current_source_dir() / '..' / '..' / 'vapi' / ('mutter-' + mutter_api)
 local_vapi_dir = meson.current_source_dir() / 'vapi'
 mutter_vapi_name = 'libmutter-' + mutter_api + '.vapi'
+has_usr_local_vapi = fs.exists('/usr/local/share/vala/vapi' / mutter_vapi_name)
 has_system_vapi = (
     fs.exists('/usr/share/vala/vapi' / mutter_vapi_name)
-    or fs.exists('/usr/local/share/vala/vapi' / mutter_vapi_name)
+    or has_usr_local_vapi
 )
 
-vala_flags = ['--define=HAS_MUTTER' + mutter_api, '--hide-internal']
+vala_flags = ['--define=HAS_MUTTER' + mutter_api, '--pkg=posix', '--hide-internal']
 if mutter_api.to_int() >= 16
     vala_flags += ['--define=HAS_MUTTER48']
 endif
-if not has_system_vapi and fs.exists(shared_vapi_dir / mutter_vapi_name)
+if has_usr_local_vapi
+    vala_flags += ['--vapidir=/usr/local/share/vala/vapi']
+    message('Using /usr/local/share/vala/vapi Mutter ' + mutter_api + ' VAPIs')
+elif not has_system_vapi and fs.exists(shared_vapi_dir / mutter_vapi_name)
     vala_flags += ['--vapidir=' + shared_vapi_dir]
     message('Using shared bundled Mutter ' + mutter_api + ' VAPIs from ' + shared_vapi_dir)
 elif not has_system_vapi and fs.exists(local_vapi_dir / mutter_vapi_name)
@@ -151,6 +155,7 @@ shared_module('kimpanel',
         gio_dep,
         gio_unix_dep,
         gee_dep,
+        dependency('gdk-pixbuf-2.0'),
         cairo_dep,
         pango_dep,
         pangocairo_dep,

@@ -108,13 +108,21 @@ namespace GalaSnip {
             reactive = true;
             clip_to_allocation = false;
 
+#if HAS_MUTTER14
+            Clutter.Color scrim_col = { 0, 0, 0, 102 }; // rgba(0, 0, 0, 0.40)
+#else
             Cogl.Color scrim_col = { 0, 0, 0, 102 }; // rgba(0, 0, 0, 0.40)
+#endif
             scrim_top = make_quad (scrim_col);
             scrim_bottom = make_quad (scrim_col);
             scrim_left = make_quad (scrim_col);
             scrim_right = make_quad (scrim_col);
 
+#if HAS_MUTTER14
+            Clutter.Color border_col = { 54, 137, 230, 255 }; // #3689e6 Blueberry 500
+#else
             Cogl.Color border_col = { 54, 137, 230, 255 }; // #3689e6 Blueberry 500
+#endif
             border_top = make_quad (border_col);
             border_bottom = make_quad (border_col);
             border_left = make_quad (border_col);
@@ -135,7 +143,11 @@ namespace GalaSnip {
             });
         }
 
+#if HAS_MUTTER14
+        private static Clutter.Actor make_quad (Clutter.Color col) {
+#else
         private static Clutter.Actor make_quad (Cogl.Color col) {
+#endif
             var a = new Clutter.Actor ();
             a.background_color = col;
             a.reactive = false;
@@ -231,7 +243,7 @@ namespace GalaSnip {
             active = true;
             state = SessionState.IDLE;
             has_sel = false;
-            set_cursor_type (Clutter.CursorType.CROSSHAIR);
+            apply_cursor (SnipCursor.CROSSHAIR);
 
             // 5. Read current pointer immediately so smart window hover appears at frame 0
             Graphene.Point ptr;
@@ -298,7 +310,7 @@ namespace GalaSnip {
                 modal_proxy = null;
             }
 
-            set_cursor_type (Clutter.CursorType.DEFAULT);
+            apply_cursor (SnipCursor.DEFAULT);
 
             detector.clear ();
             backdrop_actors.remove_range (0, backdrop_actors.length);
@@ -432,9 +444,15 @@ namespace GalaSnip {
 
             // 2. Crisp selection border strips (Blueberry 500 for active, Blueberry 300 for hover preview)
             bool is_hover_preview = (!has_sel && state == SessionState.IDLE);
+#if HAS_MUTTER14
+            Clutter.Color bcol = is_hover_preview
+                ? Clutter.Color () { red = 100, green = 186, blue = 255, alpha = 255 } // #64baff
+                : Clutter.Color () { red = 54, green = 137, blue = 230, alpha = 255 }; // #3689e6
+#else
             Cogl.Color bcol = is_hover_preview
                 ? Cogl.Color () { red = 100, green = 186, blue = 255, alpha = 255 } // #64baff
                 : Cogl.Color () { red = 54, green = 137, blue = 230, alpha = 255 }; // #3689e6
+#endif
             float bw = is_hover_preview ? 2.0f : 1.5f;
 
             border_top.background_color = bcol;
@@ -614,23 +632,79 @@ namespace GalaSnip {
             return sx >= x1 && sx <= x2 && sy >= y1 && sy <= y2;
         }
 
-        private static Clutter.CursorType cursor_for_handle (ResizeHandle h) {
+        private enum SnipCursor {
+            DEFAULT,
+            CROSSHAIR,
+            POINTER,
+            MOVE,
+            GRABBING,
+            NW_RESIZE,
+            N_RESIZE,
+            NE_RESIZE,
+            E_RESIZE,
+            SE_RESIZE,
+            S_RESIZE,
+            SW_RESIZE,
+            W_RESIZE
+        }
+
+        private void apply_cursor (SnipCursor cursor) {
+#if HAS_MUTTER14
+            Meta.Cursor mc;
+            switch (cursor) {
+                case SnipCursor.CROSSHAIR: mc = Meta.Cursor.CROSSHAIR; break;
+                case SnipCursor.POINTER:   mc = Meta.Cursor.POINTING_HAND; break;
+                case SnipCursor.MOVE:      mc = Meta.Cursor.MOVE_OR_RESIZE_WINDOW; break;
+                case SnipCursor.GRABBING:  mc = Meta.Cursor.DND_IN_DRAG; break;
+                case SnipCursor.NW_RESIZE: mc = Meta.Cursor.NW_RESIZE; break;
+                case SnipCursor.N_RESIZE:  mc = Meta.Cursor.NORTH_RESIZE; break;
+                case SnipCursor.NE_RESIZE: mc = Meta.Cursor.NE_RESIZE; break;
+                case SnipCursor.E_RESIZE:  mc = Meta.Cursor.EAST_RESIZE; break;
+                case SnipCursor.SE_RESIZE: mc = Meta.Cursor.SE_RESIZE; break;
+                case SnipCursor.S_RESIZE:  mc = Meta.Cursor.SOUTH_RESIZE; break;
+                case SnipCursor.SW_RESIZE: mc = Meta.Cursor.SW_RESIZE; break;
+                case SnipCursor.W_RESIZE:  mc = Meta.Cursor.WEST_RESIZE; break;
+                default:                   mc = Meta.Cursor.DEFAULT; break;
+            }
+            wm.get_display ().set_cursor (mc);
+#else
+            Clutter.CursorType ct;
+            switch (cursor) {
+                case SnipCursor.CROSSHAIR: ct = Clutter.CursorType.CROSSHAIR; break;
+                case SnipCursor.POINTER:   ct = Clutter.CursorType.POINTER; break;
+                case SnipCursor.MOVE:      ct = Clutter.CursorType.MOVE; break;
+                case SnipCursor.GRABBING:  ct = Clutter.CursorType.GRABBING; break;
+                case SnipCursor.NW_RESIZE: ct = Clutter.CursorType.NW_RESIZE; break;
+                case SnipCursor.N_RESIZE:  ct = Clutter.CursorType.N_RESIZE; break;
+                case SnipCursor.NE_RESIZE: ct = Clutter.CursorType.NE_RESIZE; break;
+                case SnipCursor.E_RESIZE:  ct = Clutter.CursorType.E_RESIZE; break;
+                case SnipCursor.SE_RESIZE: ct = Clutter.CursorType.SE_RESIZE; break;
+                case SnipCursor.S_RESIZE:  ct = Clutter.CursorType.S_RESIZE; break;
+                case SnipCursor.SW_RESIZE: ct = Clutter.CursorType.SW_RESIZE; break;
+                case SnipCursor.W_RESIZE:  ct = Clutter.CursorType.W_RESIZE; break;
+                default:                   ct = Clutter.CursorType.DEFAULT; break;
+            }
+            set_cursor_type (ct);
+#endif
+        }
+
+        private static SnipCursor cursor_for_handle (ResizeHandle h) {
             switch (h) {
-                case ResizeHandle.NW: return Clutter.CursorType.NW_RESIZE;
-                case ResizeHandle.N:  return Clutter.CursorType.N_RESIZE;
-                case ResizeHandle.NE: return Clutter.CursorType.NE_RESIZE;
-                case ResizeHandle.E:  return Clutter.CursorType.E_RESIZE;
-                case ResizeHandle.SE: return Clutter.CursorType.SE_RESIZE;
-                case ResizeHandle.S:  return Clutter.CursorType.S_RESIZE;
-                case ResizeHandle.SW: return Clutter.CursorType.SW_RESIZE;
-                case ResizeHandle.W:  return Clutter.CursorType.W_RESIZE;
-                default:              return Clutter.CursorType.CROSSHAIR;
+                case ResizeHandle.NW: return SnipCursor.NW_RESIZE;
+                case ResizeHandle.N:  return SnipCursor.N_RESIZE;
+                case ResizeHandle.NE: return SnipCursor.NE_RESIZE;
+                case ResizeHandle.E:  return SnipCursor.E_RESIZE;
+                case ResizeHandle.SE: return SnipCursor.SE_RESIZE;
+                case ResizeHandle.S:  return SnipCursor.S_RESIZE;
+                case ResizeHandle.SW: return SnipCursor.SW_RESIZE;
+                case ResizeHandle.W:  return SnipCursor.W_RESIZE;
+                default:              return SnipCursor.CROSSHAIR;
             }
         }
 
         private void update_cursor_for_hover (double sx, double sy) {
             if (state == SessionState.FLASHING) {
-                set_cursor_type (Clutter.CursorType.DEFAULT);
+                apply_cursor (SnipCursor.DEFAULT);
                 return;
             }
             if (state == SessionState.SELECTED) {
@@ -638,20 +712,20 @@ namespace GalaSnip {
                 double local_sy = sy - (double) capture.stage_y;
                 if (toolbar.contains_stage_card (local_sx, local_sy)) {
                     var act = toolbar.hit_test_stage (local_sx, local_sy);
-                    set_cursor_type (act != ToolbarAction.NONE ? Clutter.CursorType.POINTER : Clutter.CursorType.DEFAULT);
+                    apply_cursor (act != ToolbarAction.NONE ? SnipCursor.POINTER : SnipCursor.DEFAULT);
                     return;
                 }
                 var h = hit_test_handles (sx, sy);
                 if (h != ResizeHandle.NONE) {
-                    set_cursor_type (cursor_for_handle (h));
+                    apply_cursor (cursor_for_handle (h));
                     return;
                 }
                 if (point_inside_selection (sx, sy)) {
-                    set_cursor_type (Clutter.CursorType.MOVE);
+                    apply_cursor (SnipCursor.MOVE);
                     return;
                 }
             }
-            set_cursor_type (Clutter.CursorType.CROSSHAIR);
+            apply_cursor (SnipCursor.CROSSHAIR);
         }
 
         // ---- Action Executors ----
@@ -700,7 +774,7 @@ namespace GalaSnip {
             for (int i = 0; i < 8; i++) {
                 handles[i].visible = false;
             }
-            set_cursor_type (Clutter.CursorType.DEFAULT);
+            apply_cursor (SnipCursor.DEFAULT);
 
             Mtk.Rectangle mon;
             float sc;
@@ -898,7 +972,7 @@ namespace GalaSnip {
                     active_handle = ResizeHandle.NONE;
                     hovered_handle = ResizeHandle.NONE;
                     update_idle_hover (mouse_x, mouse_y);
-                    set_cursor_type (Clutter.CursorType.CROSSHAIR);
+                    apply_cursor (SnipCursor.CROSSHAIR);
                     sync_visuals ();
                 } else {
                     close ();
@@ -933,7 +1007,7 @@ namespace GalaSnip {
                     orig_x2 = sel_x2;
                     orig_y2 = sel_y2;
                     state = SessionState.RESIZING;
-                    set_cursor_type (cursor_for_handle (h));
+                    apply_cursor (cursor_for_handle (h));
                     sync_visuals ();
                     return Clutter.EVENT_STOP;
                 }
@@ -961,7 +1035,7 @@ namespace GalaSnip {
                     drag_start_x = mouse_x;
                     drag_start_y = mouse_y;
                     state = SessionState.MOVING;
-                    set_cursor_type (Clutter.CursorType.GRABBING);
+                    apply_cursor (SnipCursor.GRABBING);
                     sync_visuals ();
                     return Clutter.EVENT_STOP;
                 }
@@ -971,7 +1045,7 @@ namespace GalaSnip {
                 drag_start_x = mouse_x;
                 drag_start_y = mouse_y;
                 state = SessionState.DRAGGING_NEW;
-                set_cursor_type (Clutter.CursorType.CROSSHAIR);
+                apply_cursor (SnipCursor.CROSSHAIR);
                 sync_visuals ();
                 return Clutter.EVENT_STOP;
             }

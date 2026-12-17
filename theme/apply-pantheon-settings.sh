@@ -142,6 +142,10 @@ fi
 echo "==> Clearing Super+Space input-source conflict..."
 gsettings set org.gnome.desktop.wm.keybindings switch-input-source "[]"
 gsettings set org.gnome.desktop.wm.keybindings switch-input-source-backward "[]"
+if has_schema io.elementary.desktop.wm.keybindings; then
+    gsettings set io.elementary.desktop.wm.keybindings switch-input-source "[]"
+    gsettings set io.elementary.desktop.wm.keybindings switch-input-source-backward "[]"
+fi
 
 echo "==> Applying built-in Super shortcuts (Q / W / E / D / Space) & clearing screenshot conflicts..."
 # 1. Super+Q -> Close Window
@@ -215,44 +219,23 @@ if has_schema io.elementary.desktop.wm.keybindings; then
 fi
 
 echo "==> Applying custom Super shortcuts (Space / T / Return / V / Shift+S)..."
-CUSTOM_BASE="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings"
-gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "[
-  '${CUSTOM_BASE}/custom0/',
-  '${CUSTOM_BASE}/custom1/',
-  '${CUSTOM_BASE}/custom2/',
-  '${CUSTOM_BASE}/custom3/',
-  '${CUSTOM_BASE}/custom4/'
-]"
-
-set_custom() {
-    local idx="$1" name="$2" binding="$3" command="$4"
-    local schema="org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:${CUSTOM_BASE}/custom${idx}/"
-    gsettings set "$schema" name "$name"
-    gsettings set "$schema" binding "$binding"
-    gsettings set "$schema" command "$command"
-}
-
-# 5. Super+T -> Terminal
-set_custom 0 'Terminal (Super+T)' '<Super>t' 'io.elementary.terminal'
-# 6. Super+Return -> Terminal
-set_custom 1 'Terminal (Super+Enter)' '<Super>Return' 'io.elementary.terminal'
-# 7. Super+V -> Clipboard Manager
-set_custom 2 'Clipboard Manager' '<Super>v' "${HOME}/.local/bin/pantheon-clip-ui"
 # 8. Super+Shift+S -> Snipaste Screenshot (compositor-native trigger w/ fallback)
 if [[ -x "/usr/local/bin/pantheon-snip-trigger" ]]; then
     SNIP_CMD='/usr/local/bin/pantheon-snip-trigger'
 else
     SNIP_CMD="${HOME}/.local/bin/pantheon-snip"
 fi
-set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' "$SNIP_CMD"
-# 9. Super+Space -> Pop!_OS-style Pantheon Launcher
-set_custom 4 'Pantheon Launcher (Super+Space)' '<Super>space' '/usr/local/bin/pantheon-launcher-trigger'
 
 # Pantheon 8's active shortcut daemon uses io.elementary.settings-daemon.applications.
-# NOTE: pantheon-settings-daemon 8.5.0 has an upstream OOB bug where it indexes the
-# application-shortcuts array by the flat GrabAccelerators result index; each tuple
-# MUST contain strictly ONE accelerator in its `as` list or settings-daemon segfaults.
+# NOTE:
+#  1. pantheon-settings-daemon 8.5.0 has an upstream OOB bug where it indexes the
+#     application-shortcuts array by the flat GrabAccelerators result index; each tuple
+#     MUST contain strictly ONE accelerator in its `as` list or settings-daemon segfaults.
+#  2. If org.gnome.settings-daemon.plugins.media-keys custom-keybindings is also populated,
+#     io.elementary.settings-daemon migrates and appends duplicates on next login, so clear
+#     custom-keybindings when application-shortcuts is available.
 if has_key io.elementary.settings-daemon.applications application-shortcuts; then
+    gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "[]"
     gsettings set io.elementary.settings-daemon.applications application-shortcuts "[
       (1, '/usr/local/bin/pantheon-launcher-trigger', @a{sv} {}, ['<Super>space']),
       (1, 'io.elementary.terminal', {}, ['<Super>t']),
@@ -264,6 +247,34 @@ if has_key io.elementary.settings-daemon.applications application-shortcuts; the
       (1, 'io.elementary.settings', {}, ['<Super>i']),
       (1, 'io.elementary.monitor', {}, ['<Control><Shift>Escape'])
     ]"
+else
+    CUSTOM_BASE="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings"
+    gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "[
+      '${CUSTOM_BASE}/custom0/',
+      '${CUSTOM_BASE}/custom1/',
+      '${CUSTOM_BASE}/custom2/',
+      '${CUSTOM_BASE}/custom3/',
+      '${CUSTOM_BASE}/custom4/'
+    ]"
+
+    set_custom() {
+        local idx="$1" name="$2" binding="$3" command="$4"
+        local schema="org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:${CUSTOM_BASE}/custom${idx}/"
+        gsettings set "$schema" name "$name"
+        gsettings set "$schema" binding "$binding"
+        gsettings set "$schema" command "$command"
+    }
+
+    # 5. Super+T -> Terminal
+    set_custom 0 'Terminal (Super+T)' '<Super>t' 'io.elementary.terminal'
+    # 6. Super+Return -> Terminal
+    set_custom 1 'Terminal (Super+Enter)' '<Super>Return' 'io.elementary.terminal'
+    # 7. Super+V -> Clipboard Manager
+    set_custom 2 'Clipboard Manager' '<Super>v' "${HOME}/.local/bin/pantheon-clip-ui"
+    # 8. Super+Shift+S -> Snipaste Screenshot
+    set_custom 3 'Snipaste Screenshot' '<Super><Shift>s' "$SNIP_CMD"
+    # 9. Super+Space -> Pop!_OS-style Pantheon Launcher
+    set_custom 4 'Pantheon Launcher (Super+Space)' '<Super>space' '/usr/local/bin/pantheon-launcher-trigger'
 fi
 
 echo "==> Done! Active summary:"

@@ -504,9 +504,14 @@ def notify(title: str, body: str) -> None:
 
 
 def copy_bytes_to_clipboard(data: bytes, mime: str) -> bool:
+    cmd = (
+        ["wl-copy", "-t", mime]
+        if os.environ.get("WAYLAND_DISPLAY")
+        else ["xclip", "-selection", "clipboard", "-t", mime]
+    )
     try:
         proc = subprocess.Popen(
-            ["wl-copy", "-t", mime],
+            cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

@@ -605,5 +605,9 @@ public:
 
 } // namespace fcitx
 
+#ifdef FCITX_ADDON_FACTORY_V2_BACKWARDS
 FCITX_ADDON_FACTORY_V2_BACKWARDS(ibusxwaylandscale,
                                  fcitx::IBusXWaylandScaleFactory);
+#else
+FCITX_ADDON_FACTORY(fcitx::IBusXWaylandScaleFactory);
+#endif
