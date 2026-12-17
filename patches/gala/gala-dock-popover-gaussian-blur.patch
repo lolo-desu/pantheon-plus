@@ -1,8 +1,8 @@
 diff --git a/src/Misc/BlurManager.vala b/src/Misc/BlurManager.vala
-index 594b754..183cd77 100644
+index 594b754..3145e4d 100644
 --- a/src/Misc/BlurManager.vala
 +++ b/src/Misc/BlurManager.vala
-@@ -4,17 +4,49 @@
+@@ -4,17 +4,51 @@
   */
  
  public class Gala.BlurManager : Object {
@@ -35,6 +35,8 @@ index 594b754..183cd77 100644
 +        public bool actor_destroyed = false;
 +        public bool has_valid_size = false;
 +        public bool is_dock_popover = false;
++        public bool is_wingpanel = false;
++        public int wingpanel_bar_height = 30;
 +        public bool closing = false;
 +    }
 +
@@ -60,7 +62,7 @@ index 594b754..183cd77 100644
  
      private static BlurManager instance;
  
-@@ -32,76 +64,872 @@ public class Gala.BlurManager : Object {
+@@ -32,76 +66,883 @@ public class Gala.BlurManager : Object {
  
      public WindowManager wm { get; construct; }
  
@@ -327,6 +329,7 @@ index 594b754..183cd77 100644
 +            blur_data.bottom = bottom;
 +            blur_data.clip_radius = clip_radius;
 +            blur_data.blur_radius = target_blur_radius;
++            blur_data.is_wingpanel = is_wingpanel_window (window);
              blurred_windows[window] = blur_data;
  
 -            window.size_changed.connect (on_size_changed);
@@ -361,16 +364,16 @@ index 594b754..183cd77 100644
 +            } else if (Math.fabsf (blur_data.blur_effect.monitor_scale - ui_scale) > 1e-4f) {
 +                blur_data.blur_effect.monitor_scale = ui_scale;
 +            }
-+        }
-+
+         }
+ 
 +        update_blur_geometry (blur_data);
 +    }
 +
 +    private void update_blur_geometry (BlurData blur_data) {
 +        if (blur_data.actor_destroyed) {
 +            return;
-         }
- 
++        }
++
 +        unowned var window = blur_data.window;
          var buffer_rect = window.get_buffer_rect ();
          var frame_rect = window.get_frame_rect ();
@@ -396,6 +399,16 @@ index 594b754..183cd77 100644
 +        int pos_y = Utils.scale_to_int (y_shadow_size, inverse_monitor_scale) + (int) blur_data.top;
 +        int blur_w = Utils.scale_to_int (frame_rect.width, inverse_monitor_scale) - (int) blur_data.left - (int) blur_data.right;
 +        int blur_h = Utils.scale_to_int (frame_rect.height, inverse_monitor_scale) - (int) blur_data.top - (int) blur_data.bottom;
++
++        if (blur_data.is_wingpanel) {
++            // GTK3 Wingpanel (X11) expands its own window to full screen while a popover
++            // is open; clamp the blur region to the top bar height so the screen never blurs.
++            if (blur_h >= 16 && blur_h <= 64) {
++                blur_data.wingpanel_bar_height = blur_h;
++            } else if (blur_h > 64) {
++                blur_h = blur_data.wingpanel_bar_height;
++            }
++        }
 +
 +        if (blur_w > 0 && blur_h > 0) {
 +            blur_data.has_valid_size = true;
@@ -956,7 +969,7 @@ index 594b754..183cd77 100644
      }
  
      private void on_size_changed (Meta.Window window) {
-@@ -110,7 +938,11 @@ public class Gala.BlurManager : Object {
+@@ -110,7 +951,11 @@ public class Gala.BlurManager : Object {
              return;
          }
  

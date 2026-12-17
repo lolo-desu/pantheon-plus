@@ -495,6 +495,45 @@ panel.translucent > box {
 }
 """);
 
+            // Wingpanel indicator popover & arrow crisp continuous outline (fixes missing/faint arrow stroke)
+            if (system_is_dark) {
+#if WINGPANEL_GTK3
+                sb.append ("""
+popover,
+popover.background {
+    border: 1px solid rgba(0, 0, 0, 0.80);
+    background-clip: padding-box;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.40);
+}
+""");
+#else
+                sb.append ("""
+popover.background.wingpanel-popover > contents,
+popover.background.wingpanel-popover > arrow {
+    border: 1px solid rgba(0, 0, 0, 0.80);
+}
+""");
+#endif
+            } else {
+#if WINGPANEL_GTK3
+                sb.append ("""
+popover,
+popover.background {
+    border: 1px solid rgba(0, 0, 0, 0.34);
+    background-clip: padding-box;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+""");
+#else
+                sb.append ("""
+popover.background.wingpanel-popover > contents,
+popover.background.wingpanel-popover > arrow {
+    border: 1px solid rgba(0, 0, 0, 0.30);
+}
+""");
+#endif
+            }
+
             // 1. Idle / over-wallpaper background (paired with Gala BLUR_RADIUS=32 frosted blur,
             // matching elementary Dock's crisp black outer rim + inner specular highlight)
             if (idle_bg_mode == "transparent") {
