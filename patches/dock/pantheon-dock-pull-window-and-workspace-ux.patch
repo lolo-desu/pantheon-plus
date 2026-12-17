@@ -1,32 +1,34 @@
 diff --git a/data/Application.css b/data/Application.css
-index bfd5c8a..451167b 100644
+index bfd5c8a..5cf2bde 100644
 --- a/data/Application.css
 +++ b/data/Application.css
-@@ -45,6 +45,18 @@ launcher {
+@@ -45,6 +45,20 @@ launcher {
      padding-bottom: 0px;
  }
  
-+launcher.drag-placeholder .item-bin {
++launcher.drag-placeholder .item-bin,
++launcher.pull-placeholder .item-bin {
 +    background: none;
 +    border: none;
 +    outline: none;
 +    box-shadow: none;
 +}
 +
-+launcher.drag-placeholder .item-overlay {
-+    opacity: 0.30;
-+    transition: opacity 120ms ease;
++launcher.drag-placeholder .item-overlay,
++launcher.pull-placeholder .item-overlay {
++    filter: saturate(0.08) opacity(0.36);
++    transition: filter 120ms ease, opacity 120ms ease;
 +}
 +
  launcher progressbar {
      margin-left: 6px;
      margin-right: 6px;
-@@ -81,15 +93,15 @@ icongroup {
+@@ -81,15 +95,15 @@ icongroup {
  }
  
  icongroup .icon-group-bin {
 -    background: alpha(@base_color, 0.4);
-+    background: alpha(@bg_color, 0.62);
++    background: @bg_color;
      box-shadow:
 -        inset 0 -1px 0 0 alpha(@highlight_color, 0.2),
 -        inset 0 1px 0 0 alpha(@highlight_color, 0.3),
@@ -45,12 +47,12 @@ index bfd5c8a..451167b 100644
      border-radius: 6px;
      border-spacing: 3px;
      transition:
-@@ -99,13 +111,13 @@ icongroup .icon-group-bin {
+@@ -99,13 +113,13 @@ icongroup .icon-group-bin {
  }
  
  icongroup.running .icon-group-bin {
 -    background: alpha(@base_color, 0.7);
-+    background: alpha(@bg_color, 0.78);
++    background: shade(@bg_color, 1.08);
      box-shadow:
 -        inset 0 -1px 0 0 alpha(@highlight_color, 0.2),
 -        inset 0 1px 0 0 alpha(@highlight_color, 0.3),
@@ -65,7 +67,7 @@ index bfd5c8a..451167b 100644
          0 4px 6px -1px alpha(@borders, 0.8),
          0 3px 2px -1px alpha(@borders, 0.6);
  }
-@@ -113,11 +125,11 @@ icongroup.running .icon-group-bin {
+@@ -113,11 +127,11 @@ icongroup.running .icon-group-bin {
  icongroup:active .icon-group-bin,
  icongroup.running:active .icon-group-bin {
      box-shadow:
@@ -82,12 +84,12 @@ index bfd5c8a..451167b 100644
          0 2px 4px alpha(@borders, 0.4),
          0 2px 1px alpha(@borders, 0.3);
      transform: scale(0.92);
-@@ -127,23 +139,57 @@ icongroup.running:active .icon-group-bin {
+@@ -127,27 +141,61 @@ icongroup.running:active .icon-group-bin {
  }
  
  icongroup:drop(active) .icon-group-bin {
 -    background: alpha(@base_color, 0.5);
-+    background: alpha(@bg_color, 0.72);
++    background: shade(@bg_color, 1.12);
      box-shadow:
 -        inset 0 -1px 0 0 alpha(@highlight_color, 0.2),
 -        inset 0 1px 0 0 alpha(@highlight_color, 0.3),
@@ -112,7 +114,7 @@ index bfd5c8a..451167b 100644
 -.reduce-transparency icongroup bin {
 -    background: @base_color;
 +icongroup.workspace-drop-target .icon-group-bin {
-+    background: alpha(@bg_color, 0.78);
++    background: shade(@bg_color, 1.14);
 +    box-shadow:
 +        inset 0 1px 0 0 alpha(@highlight_color, 0.55),
 +        0 0 0 1px alpha(@highlight_color, 0.45),
@@ -150,7 +152,12 @@ index bfd5c8a..451167b 100644
  }
  
  icongroup .add-image {
-@@ -176,3 +222,116 @@ backgrounditem .close-button {
+-    color: alpha(@selected_fg_color, 0.75);
++    color: @fg_color;
+     -gtk-icon-shadow: 0 1px 0 alpha(@highlight_color, 0.2);
+ }
+ 
+@@ -176,3 +224,116 @@ backgrounditem .close-button {
  .running-indicator:disabled {
      color: @fg_color;
  }
@@ -268,7 +275,7 @@ index bfd5c8a..451167b 100644
 +    font-size: 0.85em;
 +}
 diff --git a/src/AppSystem/Launcher.vala b/src/AppSystem/Launcher.vala
-index ac64b5f..c594480 100644
+index ac64b5f..52da79e 100644
 --- a/src/AppSystem/Launcher.vala
 +++ b/src/AppSystem/Launcher.vala
 @@ -59,8 +59,20 @@ public class Dock.Launcher : BaseItem {
@@ -314,7 +321,7 @@ index ac64b5f..c594480 100644
          });
          gesture_click.released.connect (on_click_released);
  
-@@ -312,17 +331,77 @@ public class Dock.Launcher : BaseItem {
+@@ -312,17 +331,79 @@ public class Dock.Launcher : BaseItem {
          add_controller (drop_controller_motion);
          drop_controller_motion.enter.connect (queue_dnd_cycle);
          drop_controller_motion.leave.connect (remove_dnd_cycle);
@@ -337,6 +344,7 @@ index ac64b5f..c594480 100644
 +
 +    private void clear_pull_release_wait () {
 +        awaiting_pull_release = false;
++        remove_css_class ("pull-placeholder");
 +        if (pull_release_timeout_id != 0) {
 +            Source.remove (pull_release_timeout_id);
 +            pull_release_timeout_id = 0;
@@ -350,6 +358,7 @@ index ac64b5f..c594480 100644
 +        pull_release_timeout_id = Timeout.add_seconds (20, () => {
 +            pull_release_timeout_id = 0;
 +            awaiting_pull_release = false;
++            remove_css_class ("pull-placeholder");
 +            return Source.REMOVE;
 +        });
 +    }
@@ -394,7 +403,7 @@ index ac64b5f..c594480 100644
          base.cleanup ();
          bounce_down = null;
          bounce_up = null;
-@@ -332,17 +411,47 @@ public class Dock.Launcher : BaseItem {
+@@ -332,17 +413,48 @@ public class Dock.Launcher : BaseItem {
      }
  
      private void on_click_released (int n_press, double x, double y) {
@@ -429,6 +438,7 @@ index ac64b5f..c594480 100644
 +                    uint64 minimize_uid = resolve_click_minimize_uid (press_focused_uid);
 +                    if (minimize_uid != 0) {
 +                        popover_tooltip.popdown ();
++                        WindowSystem.get_default ().clear_last_focused_if (minimize_uid);
 +                        int target_x, target_y, target_icon_size;
 +                        bool has_target = compute_genie_target (out target_x, out target_y, out target_icon_size);
 +                        WindowSystem.get_default ().minimize_window.begin (
@@ -444,7 +454,7 @@ index ac64b5f..c594480 100644
                  } else {
                      app.launch (context);
                  }
-@@ -360,6 +469,90 @@ public class Dock.Launcher : BaseItem {
+@@ -360,6 +472,105 @@ public class Dock.Launcher : BaseItem {
          }
      }
  
@@ -453,11 +463,25 @@ index ac64b5f..c594480 100644
 +            return 0;
 +        }
 +
-+        int active_ws = WindowSystem.get_default ().active_workspace;
++        unowned var ws = WindowSystem.get_default ();
++        int active_ws = ws.active_workspace;
 +        for (uint i = 0; i < app.windows.length; i++) {
 +            var win = app.windows[i];
-+            if (win.has_focus && !win.is_hidden && win.workspace_index == active_ws) {
++            if (win.has_focus && !win.is_hidden && (win.workspace_index == active_ws || win.on_all_workspaces)) {
 +                return win.uid;
++            }
++        }
++
++        // On X11, clicking the Dock can briefly clear has_focus on the active window before
++        // GestureClick.pressed fires. Fall back to WindowSystem.last_focused_uid when no
++        // other application window currently holds focus.
++        if (ws.last_focused_uid != 0 && !ws.has_any_focused_window ()) {
++            for (uint i = 0; i < app.windows.length; i++) {
++                var win = app.windows[i];
++                if (win.uid == ws.last_focused_uid && !win.is_hidden &&
++                    (win.workspace_index == active_ws || win.on_all_workspaces)) {
++                    return win.uid;
++                }
 +            }
 +        }
 +        return 0;
@@ -473,7 +497,8 @@ index ac64b5f..c594480 100644
 +            int active_ws = WindowSystem.get_default ().active_workspace;
 +            for (uint i = 0; i < app.windows.length; i++) {
 +                var win = app.windows[i];
-+                if (win.uid == press_focused_uid && !win.is_hidden && win.workspace_index == active_ws) {
++                if (win.uid == press_focused_uid && !win.is_hidden &&
++                    (win.workspace_index == active_ws || win.on_all_workspaces)) {
 +                    return win.uid;
 +                }
 +            }
@@ -535,7 +560,7 @@ index ac64b5f..c594480 100644
      private void animate_launch () {
          if (bounce_up.state == PLAYING || bounce_down.state == PLAYING) {
              return;
-@@ -406,7 +599,99 @@ public class Dock.Launcher : BaseItem {
+@@ -406,7 +617,105 @@ public class Dock.Launcher : BaseItem {
          );
      }
  
@@ -584,6 +609,7 @@ index ac64b5f..c594480 100644
 +        dragging_pull = false;
 +        last_pull_drag_end_us = 0;
 +        awaiting_pull_release = true;
++        add_css_class ("pull-placeholder");
 +        arm_pull_release_failsafe ();
 +
 +        if (drag_source != null) {
@@ -603,6 +629,11 @@ index ac64b5f..c594480 100644
 +        clear_pull_release_wait ();
 +        dragging_pull = false;
 +        last_pull_drag_end_us = 0;
++
++        // drop_x < 0 && drop_y < 0 signals cancel-back-to-dock (do not launch)
++        if (drop_x < 0 && drop_y < 0) {
++            return;
++        }
 +
 +        if (uid == 0) {
 +            var display = Gdk.Display.get_default ();
@@ -636,7 +667,7 @@ index ac64b5f..c594480 100644
              var popover = new PoofPopover ();
  
 diff --git a/src/Application.vala b/src/Application.vala
-index 224b310..d0f5431 100644
+index 224b310..228cbbb 100644
 --- a/src/Application.vala
 +++ b/src/Application.vala
 @@ -12,6 +12,12 @@ public class Dock.Application : Gtk.Application {
@@ -646,14 +677,14 @@ index 224b310..d0f5431 100644
 +
 +        unowned var gtk_settings = Gtk.Settings.get_default ();
 +        if (gtk_settings != null) {
-+            gtk_settings.gtk_dnd_drag_threshold = 4;
++            gtk_settings.gtk_dnd_drag_threshold = 8;
 +        }
 +
          ShellKeyGrabber.init ();
          GalaDBus.init.begin ();
          DockSettings.get_default ();
 diff --git a/src/BaseItem.vala b/src/BaseItem.vala
-index 4493c84..bc37085 100644
+index 4493c84..576264e 100644
 --- a/src/BaseItem.vala
 +++ b/src/BaseItem.vala
 @@ -30,9 +30,17 @@ public class Dock.BaseItem : Gtk.Box {
@@ -842,7 +873,7 @@ index 4493c84..bc37085 100644
          drag_offset_y = (int) y;
  
 +        if (group == Group.LAUNCHER) {
-+            var state = press_modifiers | query_current_modifiers (drag_source.gesture);
++            var state = press_modifiers | drag_source.start_modifiers | query_current_modifiers (drag_source.gesture);
 +            edit_drag_mode = ((state & EDIT_DRAG_MODIFIERS) != 0);
 +        } else {
 +            edit_drag_mode = true;
@@ -866,7 +897,7 @@ index 4493c84..bc37085 100644
 +        }
 +
 +        if (group == Group.LAUNCHER && !edit_drag_mode) {
-+            var state = press_modifiers | query_current_modifiers (source.gesture);
++            var state = press_modifiers | source.start_modifiers | query_current_modifiers (source.gesture);
 +            if ((state & EDIT_DRAG_MODIFIERS) != 0 ||
 +                drag.get_selected_action () == Gdk.DragAction.COPY) {
 +                edit_drag_mode = true;
@@ -1123,10 +1154,10 @@ index 4442ea7..b653582 100644
  }
 diff --git a/src/ImmediateDragSource.vala b/src/ImmediateDragSource.vala
 new file mode 100644
-index 0000000..a397861
+index 0000000..6ee79d2
 --- /dev/null
 +++ b/src/ImmediateDragSource.vala
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,244 @@
 +/*
 + * SPDX-License-Identifier: GPL-3.0
 + *
@@ -1141,11 +1172,12 @@ index 0000000..a397861
 + */
 +
 +public class Dock.ImmediateDragSource : GLib.Object {
-+    public const double DEFAULT_DRAG_THRESHOLD = 4.0;
++    public const double DEFAULT_DRAG_THRESHOLD = 10.0;
 +
 +    public Gdk.DragAction actions { get; set; default = Gdk.DragAction.MOVE | Gdk.DragAction.COPY; }
 +    public double threshold { get; set; default = DEFAULT_DRAG_THRESHOLD; }
 +    public Gtk.GestureDrag gesture { get; private set; }
++    public Gdk.ModifierType start_modifiers { get; private set; default = 0; }
 +
 +    public signal Gdk.ContentProvider? prepare (double x, double y);
 +    public signal void drag_begin (Gdk.Drag drag);
@@ -1237,6 +1269,11 @@ index 0000000..a397861
 +    private void on_gesture_begin (double x, double y) {
 +        start_x = x;
 +        start_y = y;
++        start_modifiers = gesture.get_current_event_state ();
++        var ev = gesture.get_current_event ();
++        if (ev != null) {
++            start_modifiers |= ev.get_modifier_state ();
++        }
 +        start_valid = true;
 +    }
 +
@@ -1569,10 +1606,10 @@ index a29cda8..99c896c 100644
 +    public abstract async void set_dock_popover_blur_opacity (double opacity) throws GLib.DBusError, GLib.IOError;
  }
 diff --git a/src/WindowSystem/Window.vala b/src/WindowSystem/Window.vala
-index 76dd315..1c0cc35 100644
+index 76dd315..29b1972 100644
 --- a/src/WindowSystem/Window.vala
 +++ b/src/WindowSystem/Window.vala
-@@ -8,7 +8,10 @@ public class Dock.Window : GLib.Object {
+@@ -8,7 +8,11 @@ public class Dock.Window : GLib.Object {
      public uint64 uid { get; construct set; }
  
      public string app_id { get; private set; default = ""; }
@@ -1580,10 +1617,11 @@ index 76dd315..1c0cc35 100644
 +    public string title { get; private set; default = ""; }
      public bool has_focus { get; private set; default = false; }
 +    public bool is_hidden { get; private set; default = false; }
++    public bool on_all_workspaces { get; private set; default = false; }
      public int workspace_index { get; private set; default = 0; }
      public int64 time_appeared_on_workspace { get; private set; default = 0; }
  
-@@ -19,28 +22,50 @@ public class Dock.Window : GLib.Object {
+@@ -19,28 +23,54 @@ public class Dock.Window : GLib.Object {
      }
  
      public void update_properties (GLib.HashTable<string, Variant> properties) {
@@ -1604,6 +1642,10 @@ index 76dd315..1c0cc35 100644
 -        if ("workspace-index" in properties) {
 +        if ("is-hidden" in properties && properties["is-hidden"].is_of_type (VariantType.BOOLEAN)) {
 +            is_hidden = (bool) properties["is-hidden"];
++        }
++
++        if ("on-all-workspaces" in properties && properties["on-all-workspaces"].is_of_type (VariantType.BOOLEAN)) {
++            on_all_workspaces = (bool) properties["on-all-workspaces"];
 +        }
 +
 +        if ("workspace-index" in properties && properties["workspace-index"].is_of_type (VariantType.INT32)) {
@@ -1644,10 +1686,10 @@ index 76dd315..1c0cc35 100644
      }
  }
 diff --git a/src/WindowSystem/WindowSystem.vala b/src/WindowSystem/WindowSystem.vala
-index de3c9ff..60ca6c7 100644
+index de3c9ff..982f70e 100644
 --- a/src/WindowSystem/WindowSystem.vala
 +++ b/src/WindowSystem/WindowSystem.vala
-@@ -10,6 +10,8 @@
+@@ -10,10 +10,31 @@
      }
  
      public signal void workspace_removed (int index);
@@ -1656,7 +1698,30 @@ index de3c9ff..60ca6c7 100644
  
      public DesktopIntegration? desktop_integration { get; private set; }
      public GLib.GenericArray<Window> windows { get; private owned set; }
-@@ -36,6 +38,12 @@
+     public int active_workspace { get; private set; default = 0; }
++    public uint64 last_focused_uid { get; private set; default = 0; }
++    public int64 last_focused_time_us { get; private set; default = 0; }
++
++    public void clear_last_focused_if (uint64 uid) {
++        if (last_focused_uid == uid) {
++            last_focused_uid = 0;
++            last_focused_time_us = 0;
++        }
++    }
++
++    public bool has_any_focused_window () {
++        for (uint i = 0; i < windows.length; i++) {
++            var w = windows[i];
++            if (w.has_focus && !w.is_hidden) {
++                return true;
++            }
++        }
++        return false;
++    }
+ 
+     private WindowSystem () {}
+ 
+@@ -36,6 +57,12 @@
              desktop_integration.windows_changed.connect (sync_windows);
              desktop_integration.active_workspace_changed.connect (sync_active_workspace);
              desktop_integration.workspace_removed.connect ((index) => workspace_removed (index));
@@ -1669,7 +1734,41 @@ index de3c9ff..60ca6c7 100644
          } catch (Error e) {
              critical ("Failed to get desktop integration: %s", e.message);
          }
-@@ -90,4 +98,115 @@
+@@ -61,6 +88,8 @@
+         }
+ 
+         var new_windows = new GLib.GenericArray<Window> ();
++        uint64 focused_uid = 0;
++        bool last_still_visible = false;
+         foreach (unowned var di_window in di_windows) {
+             var window = find_window (di_window.uid);
+             if (window == null) {
+@@ -69,9 +98,24 @@
+ 
+             window.update_properties (di_window.properties);
+ 
++            if (window.has_focus && !window.is_hidden) {
++                focused_uid = window.uid;
++            }
++            if (window.uid == last_focused_uid && !window.is_hidden) {
++                last_still_visible = true;
++            }
++
+             new_windows.add (window);
+         }
+ 
++        if (focused_uid != 0) {
++            last_focused_uid = focused_uid;
++            last_focused_time_us = GLib.get_monotonic_time ();
++        } else if (!last_still_visible) {
++            last_focused_uid = 0;
++            last_focused_time_us = 0;
++        }
++
+         windows = new_windows;
+     }
+ 
+@@ -90,4 +134,115 @@
              critical ("Failed to move window to workspace: %s", e.message);
          }
      }
@@ -2196,7 +2295,7 @@ index 1243d06..4409cb8 100644
      public void window_entered (Window window) {
 diff --git a/src/WorkspaceSystem/WorkspaceGridPopover.vala b/src/WorkspaceSystem/WorkspaceGridPopover.vala
 new file mode 100644
-index 0000000..fd1f72c
+index 0000000..6ce863c
 --- /dev/null
 +++ b/src/WorkspaceSystem/WorkspaceGridPopover.vala
 @@ -0,0 +1,1233 @@

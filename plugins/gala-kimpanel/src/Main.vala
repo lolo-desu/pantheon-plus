@@ -17,6 +17,7 @@ namespace GalaKimpanel {
 
         private GLib.Settings? elem_color_settings = null;
         private GLib.Settings? gnome_iface_settings = null;
+        private FileMonitor? settings_monitor = null;
         private bool has_gnome_color_scheme = false;
         private bool has_gnome_text_scaling = false;
         private ulong style_notify_id = 0;
@@ -33,10 +34,21 @@ namespace GalaKimpanel {
 
             user_config = new UserConfig ();
             user_config.load_from_fcitx5 ();
+            user_config.load_from_pantheon_plus ();
 
             state = new PanelState ();
-            state.font_desc_str = user_config.font_desc;
-            state.vertical_default = user_config.vertical_candidate_list;
+            apply_user_config_to_state ();
+
+            string pp_conf = PantheonPlus.SettingsConf.config_path (
+                Path.build_filename ("pantheon-plus", "settings.conf")
+            );
+            settings_monitor = PantheonPlus.SettingsConf.watch_file (pp_conf, () => {
+                user_config.load_from_pantheon_plus ();
+                apply_user_config_to_state ();
+                if (popup != null && popup.visible) {
+                    popup.sync_from_state ();
+                }
+            }, 120);
 
             init_color_scheme_watchers ();
 
@@ -152,8 +164,8 @@ namespace GalaKimpanel {
                     popup.hide_popup ();
                 } else {
                     user_config.load_from_fcitx5 ();
-                    state.font_desc_str = user_config.font_desc;
-                    state.vertical_default = user_config.vertical_candidate_list;
+                    user_config.load_from_pantheon_plus ();
+                    apply_user_config_to_state ();
                     popup.wheel_for_paging = user_config.wheel_for_paging;
                 }
             });
@@ -161,7 +173,20 @@ namespace GalaKimpanel {
             dbus_service.start ();
         }
 
+        private void apply_user_config_to_state () {
+            state.font_desc_str = user_config.font_desc;
+            state.vertical_default = user_config.vertical_candidate_list;
+            state.font_size_override = user_config.font_size_override;
+            state.panel_scale = user_config.panel_scale;
+            state.pad_x_override = user_config.pad_x_override;
+            state.pad_y_override = user_config.pad_y_override;
+        }
+
         public override void destroy () {
+            if (settings_monitor != null) {
+                settings_monitor.cancel ();
+                settings_monitor = null;
+            }
             if (tray_bridge != null) {
                 tray_bridge.destroy ();
                 tray_bridge = null;

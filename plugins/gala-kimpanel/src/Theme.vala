@@ -171,6 +171,24 @@ namespace GalaKimpanel {
         public bool vertical_candidate_list { get; set; default = false; }
         public bool wheel_for_paging { get; set; default = true; }
 
+        // Live-configurable overrides from ~/.config/pantheon-plus/settings.conf
+        // font_size_override == 0.0 -> follow Fcitx5 classicui.conf font size
+        public double font_size_override { get; set; default = 0.0; }
+        public double panel_scale { get; set; default = 1.0; }
+        // pad_x_override / pad_y_override == 0.0 -> auto from ThemePalette * panel_scale
+        public double pad_x_override { get; set; default = 0.0; }
+        public double pad_y_override { get; set; default = 0.0; }
+
+        public void load_from_pantheon_plus () {
+            string path = PantheonPlus.SettingsConf.config_path (
+                Path.build_filename ("pantheon-plus", "settings.conf")
+            );
+            font_size_override = PantheonPlus.SettingsConf.get_double (path, "kimpanel_font_size", 0.0, 0.0, 32.0);
+            panel_scale = PantheonPlus.SettingsConf.get_double (path, "kimpanel_scale", 1.0, 0.65, 2.0);
+            pad_x_override = PantheonPlus.SettingsConf.get_double (path, "kimpanel_pad_x", 0.0, 0.0, 36.0);
+            pad_y_override = PantheonPlus.SettingsConf.get_double (path, "kimpanel_pad_y", 0.0, 0.0, 24.0);
+        }
+
         public void load_from_fcitx5 () {
             string path = Path.build_filename (
                 Environment.get_user_config_dir (),

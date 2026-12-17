@@ -119,9 +119,11 @@ endif
 
 shared_vala_dir = meson.current_source_dir() / '..' / '..' / 'lib' / 'vala'
 shared_hidpi_utils = fs.copyfile(shared_vala_dir / 'HiDpiUtils.vala', 'HiDpiUtils.vala')
+shared_settings_conf = fs.copyfile(shared_vala_dir / 'SettingsConf.vala', 'SettingsConf.vala')
 
 plugin_sources = [
     shared_hidpi_utils,
+    shared_settings_conf,
     files(
         'src/Theme.vala',
         'src/Renderer.vala',
@@ -172,6 +174,7 @@ shared_module('kimpanel',
 executable('gala-kimpanel-preview',
     [
         shared_hidpi_utils,
+        shared_settings_conf,
         files(
             'src/Theme.vala',
             'src/Renderer.vala',
@@ -181,6 +184,7 @@ executable('gala-kimpanel-preview',
     dependencies: [
         glib_dep,
         gobject_dep,
+        gio_dep,
         cairo_dep,
         pango_dep,
         pangocairo_dep,

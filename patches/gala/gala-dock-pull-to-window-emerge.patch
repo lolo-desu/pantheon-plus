@@ -1,5 +1,5 @@
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index cf0b631a..5ec8e6be 100644
+index cf0b631a..9699cd6b 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
 @@ -21,11 +21,33 @@ public class Gala.DesktopIntegration : GLib.Object {
@@ -14,7 +14,7 @@ index cf0b631a..5ec8e6be 100644
 +    private const int DOCK_DRAG_CORNER_W_PX = 120;
 +    private const int DOCK_DRAG_CORNER_H_PX = 120;
 +    private const int DOCK_DRAG_EDGE_BAND_PX = 28;
-+    private const int DOCK_DRAG_CANCEL_BOTTOM_BAND_PX = 56;
++    private const int DOCK_DRAG_CANCEL_BOTTOM_BAND_PX = 112;
 +    private const int DOCK_DRAG_SNAP_PREVIEW_INSET_PX = 6;
 +    private const uint DOCK_DRAG_RELEASE_POLL_MS = 16;
 +    private const int DROP_WINDOW_MARGIN_PX = 24;
@@ -36,7 +36,7 @@ index cf0b631a..5ec8e6be 100644
      public DesktopIntegration (WindowManagerGala wm, WindowOverview window_overview) {
          this.wm = wm;
          this.window_overview = window_overview;
-@@ -62,6 +84,621 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -62,6 +84,638 @@ public class Gala.DesktopIntegration : GLib.Object {
          });
      }
  
@@ -290,7 +290,8 @@ index cf0b631a..5ec8e6be 100644
 +            snap_zone = DockPullSnapZone.BOTTOM_RIGHT;
 +            snap_rect = { work_area.x + half_w, work_area.y + half_h, right_w, bottom_h };
 +        } else if (
-+            cursor_y >= (float) (mon.y + mon.height - cancel_bottom_band) &&
++            (cursor_y >= (float) (mon.y + mon.height - cancel_bottom_band) ||
++             cursor_y >= (dock_drag_start_pos.y - 16.0f * ui_scale)) &&
 +            cursor_x > (float) (mon.x + corner_w) &&
 +            cursor_x < (float) (mon.x + mon.width - corner_w)
 +        ) {
@@ -317,11 +318,25 @@ index cf0b631a..5ec8e6be 100644
 +        };
 +    }
 +
++    private void raise_dock_drag_preview () {
++        if (dock_drag_preview == null) {
++            return;
++        }
++        unowned var parent = dock_drag_preview.get_parent ();
++        if (parent != null) {
++            parent.set_child_above_sibling (dock_drag_preview, null);
++        }
++        if (wm.ui_group != null && wm.stage != null && wm.ui_group.get_parent () == wm.stage) {
++            wm.stage.set_child_above_sibling (wm.ui_group, null);
++        }
++    }
++
 +    private void update_preview_for_cursor (float cursor_x, float cursor_y) {
 +        if (dock_drag_preview == null) {
 +            return;
 +        }
 +
++        raise_dock_drag_preview ();
 +        dock_drag_preview.update_cursor_position (cursor_x, cursor_y);
 +
 +        int mon_idx;
@@ -439,7 +454,8 @@ index cf0b631a..5ec8e6be 100644
 +        );
 +
 +        if (in_cancel) {
-+            preview.play_cancel_collapse ();
++            dock_icon_drag_released (app_id, 0, -1, -1);
++            preview.play_cancel_collapse_to (dock_drag_start_pos.x, dock_drag_start_pos.y);
 +            return;
 +        }
 +
@@ -573,6 +589,7 @@ index cf0b631a..5ec8e6be 100644
 +
 +            dock_drag_preview = new DockPullPreviewActor (app_id, target_window, mon_geom, ui_scale);
 +            wm.ui_group.add_child (dock_drag_preview);
++            raise_dock_drag_preview ();
 +            dock_drag_preview.update_cursor_position (cur_pos.x, cur_pos.y);
 +            dock_drag_preview.play_bloom ();
 +            update_preview_for_cursor (cur_pos.x, cur_pos.y);
@@ -660,10 +677,10 @@ index cf0b631a..5ec8e6be 100644
          var apps = Gala.AppSystem.get_default ().get_running_apps ();
 diff --git a/src/Widgets/DockPullPreviewActor.vala b/src/Widgets/DockPullPreviewActor.vala
 new file mode 100644
-index 00000000..1f05d6cf
+index 00000000..7d4a875b
 --- /dev/null
 +++ b/src/Widgets/DockPullPreviewActor.vala
-@@ -0,0 +1,1148 @@
+@@ -0,0 +1,1213 @@
 +/*
 + * Copyright 2026 pantheon-plus contributors
 + * SPDX-License-Identifier: GPL-3.0-or-later
@@ -1278,18 +1295,20 @@ index 00000000..1f05d6cf
 +
 +            reactive = false;
 +            clip_to_allocation = false;
-+            set_pivot_point (0.5f, 0.90f);
++            set_pivot_point (0.5f, 0.5f);
 +
 +            // 1. Soft elevation shadow behind card (9-slice, interior punched out for clean blur)
 +            card_shadow_actor = new CardShadowCanvas (card_shadow_pad, this.ui_scale) {
 +                reactive = false
 +            };
++            card_shadow_actor.set_pivot_point (0.5f, 0.5f);
 +            add_child (card_shadow_actor);
 +
 +            // 2. Real Dock-matched Gaussian blur strictly sized to the frosted rectangle
 +            blur_actor = new Clutter.Actor () {
 +                reactive = false
 +            };
++            blur_actor.set_pivot_point (0.5f, 0.5f);
 +            blur_effect = new BackgroundBlurEffect (12, (float) CORNER_RADIUS_LOGICAL, this.ui_scale);
 +            blur_actor.add_effect (blur_effect);
 +            add_child (blur_actor);
@@ -1298,6 +1317,7 @@ index 00000000..1f05d6cf
 +            card_chrome_actor = new CardChromeCanvas (this.ui_scale) {
 +                reactive = false
 +            };
++            card_chrome_actor.set_pivot_point (0.5f, 0.5f);
 +            add_child (card_chrome_actor);
 +
 +            // 4. Soft drop shadow underneath 52px app icon
@@ -1320,9 +1340,9 @@ index 00000000..1f05d6cf
 +
 +            apply_preview_geometry (0.0f, 0.0f, (float) card_width, (float) card_height, 0.0f);
 +
-+            // Sync blur_actor opacity with container so BackgroundBlurEffect ramps radius cleanly
++            // Sync blur_actor opacity with container unless collapsed into standalone icon
 +            notify["opacity"].connect (() => {
-+                if (blur_actor != null) {
++                if (blur_actor != null && !in_cancel_hint) {
 +                    blur_actor.opacity = opacity;
 +                    blur_actor.visible = opacity > 0U;
 +                }
@@ -1397,9 +1417,9 @@ index 00000000..1f05d6cf
 +        }
 +
 +        private void compute_floating_origin (float cursor_x, float cursor_y, out float fx, out float fy) {
-+            // Anchor so the protruding bottom 52px app icon stays centered under the cursor
++            // Center the preview card and its centered app icon directly under the cursor
 +            fx = Math.roundf (cursor_x - (float) card_width * 0.5f);
-+            fy = Math.roundf (cursor_y - (float) card_height + 6.0f * ui_scale);
++            fy = Math.roundf (cursor_y - (float) card_height * 0.5f);
 +        }
 +
 +        private void apply_preview_geometry (float px, float py, float pw, float ph, float icon_t) {
@@ -1428,9 +1448,7 @@ index 00000000..1f05d6cf
 +            card_chrome_actor.set_size (rw, rh);
 +
 +            float icon_x = Math.roundf ((rw - (float) icon_px) * 0.5f);
-+            float float_icon_y = rh - (float) overlap_px;
-+            float snap_icon_y = (rh - (float) icon_px) * 0.5f;
-+            float icon_y = Math.roundf (float_icon_y + (snap_icon_y - float_icon_y) * cur_icon_t);
++            float icon_y = Math.roundf ((rh - (float) icon_px) * 0.5f);
 +
 +            icon_shadow_actor.set_position (icon_x - icon_shadow_pad, icon_y - icon_shadow_pad);
 +            icon_actor.set_position (icon_x, icon_y);
@@ -1601,7 +1619,7 @@ index 00000000..1f05d6cf
 +            in_cancel_hint = false;
 +
 +            remove_all_transitions ();
-+            set_pivot_point (0.5f, 0.90f);
++            set_pivot_point (0.5f, 0.5f);
 +
 +            if (!Meta.Prefs.get_gnome_animations ()) {
 +                set_scale (1.0, 1.0);
@@ -1662,37 +1680,101 @@ index 00000000..1f05d6cf
 +            apply_cancel_hint_visuals (in_cancel_zone);
 +        }
 +
-+        private void apply_cancel_hint_visuals (bool dimmed) {
-+            uint target_opacity = dimmed ? 175U : 255U;
-+            double target_scale = dimmed ? CANCEL_HINT_SCALE : 1.0;
-+            remove_transition ("dock-pull-cancel-hint");
++        private void animate_card_layer_collapse (Clutter.Actor layer, bool collapsed, uint duration_ms) {
++            uint target_op = collapsed ? 0U : 255U;
++            double target_sc = collapsed ? 0.28 : 1.0;
++            layer.remove_transition ("dock-pull-icon-morph");
 +
-+            if (!Meta.Prefs.get_gnome_animations ()) {
-+                opacity = target_opacity;
-+                set_scale (target_scale, target_scale);
++            if (!Meta.Prefs.get_gnome_animations () || duration_ms == 0) {
++                layer.set_scale (target_sc, target_sc);
++                layer.opacity = target_op;
++                layer.visible = !collapsed;
 +                return;
 +            }
 +
++            if (!collapsed) {
++                layer.visible = true;
++            }
++
++            var mode = collapsed ? Clutter.AnimationMode.EASE_OUT_CUBIC : Clutter.AnimationMode.EASE_OUT_EXPO;
 +            var group = new Clutter.TransitionGroup () {
-+                duration = 110,
++                duration = duration_ms,
 +                remove_on_complete = true
 +            };
 +            group.add_transition (new Clutter.PropertyTransition ("opacity") {
-+                duration = 110,
-+                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
-+                interval = new Clutter.Interval.with_values (typeof (uint), (uint) opacity, target_opacity)
++                duration = duration_ms,
++                progress_mode = mode,
++                interval = new Clutter.Interval.with_values (typeof (uint), (uint) layer.opacity, target_op)
 +            });
 +            group.add_transition (new Clutter.PropertyTransition ("scale-x") {
-+                duration = 110,
-+                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
-+                interval = new Clutter.Interval.with_values (typeof (double), scale_x, target_scale)
++                duration = duration_ms,
++                progress_mode = mode,
++                interval = new Clutter.Interval.with_values (typeof (double), layer.scale_x, target_sc)
 +            });
 +            group.add_transition (new Clutter.PropertyTransition ("scale-y") {
-+                duration = 110,
-+                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
-+                interval = new Clutter.Interval.with_values (typeof (double), scale_y, target_scale)
++                duration = duration_ms,
++                progress_mode = mode,
++                interval = new Clutter.Interval.with_values (typeof (double), layer.scale_y, target_sc)
 +            });
-+            add_transition ("dock-pull-cancel-hint", group);
++            group.stopped.connect ((is_finished) => {
++                if (is_finished && collapsed && !destroyed_flag) {
++                    layer.visible = false;
++                }
++            });
++            layer.add_transition ("dock-pull-icon-morph", group);
++        }
++
++        private void apply_cancel_hint_visuals (bool collapsed_to_icon) {
++            uint dur = collapsed_to_icon ? 140U : 180U;
++            animate_card_layer_collapse (card_shadow_actor, collapsed_to_icon, dur);
++            animate_card_layer_collapse (blur_actor, collapsed_to_icon, dur);
++            animate_card_layer_collapse (card_chrome_actor, collapsed_to_icon, dur);
++        }
++
++        public void play_cancel_collapse_to (float target_center_x, float target_center_y) {
++            if (dismissing || destroyed_flag) {
++                return;
++            }
++            dismissing = true;
++
++            stop_morph_timeline ();
++            remove_all_transitions ();
++            if (!Meta.Prefs.get_gnome_animations ()) {
++                finish_destroy ();
++                return;
++            }
++
++            // Ensure card chrome/blur collapse into icon while gliding smoothly back to the Dock slot
++            animate_card_layer_collapse (card_shadow_actor, true, 90U);
++            animate_card_layer_collapse (blur_actor, true, 90U);
++            animate_card_layer_collapse (card_chrome_actor, true, 90U);
++
++            float dest_x = Math.roundf (target_center_x - cur_w * 0.5f);
++            float dest_y = Math.roundf (target_center_y - cur_h * 0.5f);
++
++            var group = new Clutter.TransitionGroup () {
++                duration = CANCEL_COLLAPSE_DURATION_MS,
++                remove_on_complete = true
++            };
++            group.add_transition (new Clutter.PropertyTransition ("x") {
++                duration = CANCEL_COLLAPSE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_CUBIC,
++                interval = new Clutter.Interval.with_values (typeof (float), x, dest_x)
++            });
++            group.add_transition (new Clutter.PropertyTransition ("y") {
++                duration = CANCEL_COLLAPSE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_CUBIC,
++                interval = new Clutter.Interval.with_values (typeof (float), y, dest_y)
++            });
++            group.add_transition (new Clutter.PropertyTransition ("opacity") {
++                duration = CANCEL_COLLAPSE_DURATION_MS,
++                progress_mode = Clutter.AnimationMode.EASE_OUT_QUAD,
++                interval = new Clutter.Interval.with_values (typeof (uint), (uint) opacity, 0U)
++            });
++            group.stopped.connect (() => {
++                finish_destroy ();
++            });
++            add_transition ("dock-pull-cancel-collapse", group);
 +        }
 +
 +        private void finish_destroy () {
@@ -1813,7 +1895,7 @@ index 00000000..1f05d6cf
 +    }
 +}
 diff --git a/src/WindowManager.vala b/src/WindowManager.vala
-index 13fb5e52..41c2fd88 100644
+index 236796bb..b61425e6 100644
 --- a/src/WindowManager.vala
 +++ b/src/WindowManager.vala
 @@ -108,6 +108,57 @@ namespace Gala {
@@ -1874,7 +1956,7 @@ index 13fb5e52..41c2fd88 100644
          private GLib.Settings behavior_settings;
  
          private Gee.Map<Meta.Window, WindowGroup> overridden_window_group = new Gee.HashMap<Meta.Window, WindowGroup> ();
-@@ -297,6 +348,12 @@ namespace Gala {
+@@ -289,6 +340,12 @@ namespace Gala {
              display.window_created.connect ((window) =>
                  InternalUtils.wait_for_window_actor_visible (window, check_window_group)
              );
@@ -1887,7 +1969,29 @@ index 13fb5e52..41c2fd88 100644
  
              stage.show ();
  
-@@ -899,7 +956,12 @@ namespace Gala {
+@@ -875,8 +932,19 @@ namespace Gala {
+             }
+ 
+             // Workaround for X11 bug: https://github.com/elementary/dock/issues/479
+-            if (!Meta.Util.is_wayland_compositor () && window.window_type == DND) {
+-                InternalUtils.clutter_actor_reparent (actor, get_display ().get_compositor ().get_feedback_group ());
++            // Also elevate override-redirect Dock drag surfaces on X11 so dragged icons
++            // are never occluded behind the Dock panel.
++            if (!Meta.Util.is_wayland_compositor ()) {
++                unowned var wm_class = window.get_wm_class ();
++                bool is_dock_or_drag = window.is_override_redirect () &&
++                    window.window_type == OVERRIDE_OTHER &&
++                    wm_class != null &&
++                    wm_class.ascii_casecmp ("io.elementary.dock") == 0;
++                if (window.window_type == DND || is_dock_or_drag) {
++                    unowned var feedback_group = get_display ().get_compositor ().get_feedback_group ();
++                    InternalUtils.clutter_actor_reparent (actor, feedback_group);
++                    feedback_group.set_child_above_sibling (actor, null);
++                }
+             }
+         }
+ 
+@@ -887,7 +955,12 @@ namespace Gala {
          // must wait for size_changed to get updated frame_rect
          // as which_change is not passed to size_changed, save it as instance variable
          public override void size_change (Meta.WindowActor actor, Meta.SizeChange which_change, Mtk.Rectangle old_frame_rect, Mtk.Rectangle old_buffer_rect) {
@@ -1901,7 +2005,7 @@ index 13fb5e52..41c2fd88 100644
                  size_change_completed (actor);
                  return;
              }
-@@ -1010,6 +1072,8 @@ namespace Gala {
+@@ -998,6 +1071,8 @@ namespace Gala {
          }
  
          private async void animate_minimize (Meta.WindowActor actor) {
@@ -1910,7 +2014,7 @@ index 13fb5e52..41c2fd88 100644
              if (actor.get_meta_window ().window_type != NORMAL) {
                  minimize_completed (actor);
                  return;
-@@ -1052,6 +1116,672 @@ namespace Gala {
+@@ -1040,6 +1115,672 @@ namespace Gala {
              minimize_completed (actor);
          }
  
@@ -2583,7 +2687,7 @@ index 13fb5e52..41c2fd88 100644
          public override void unminimize (Meta.WindowActor actor) {
              animate_unminimize.begin (actor);
          }
-@@ -1059,7 +1789,42 @@ namespace Gala {
+@@ -1047,7 +1788,42 @@ namespace Gala {
          private async void animate_unminimize (Meta.WindowActor actor) {
              actor.show ();
  
@@ -2627,7 +2731,7 @@ index 13fb5e52..41c2fd88 100644
                  unminimize_completed (actor);
                  return;
              }
-@@ -1119,6 +1884,79 @@ namespace Gala {
+@@ -1107,6 +1883,79 @@ namespace Gala {
  
              mapping.add (actor);
  
@@ -2707,7 +2811,7 @@ index 13fb5e52..41c2fd88 100644
              switch (window.window_type) {
                  case Meta.WindowType.NORMAL:
                      if (window.maximized_vertically || window.maximized_horizontally) {
-@@ -1172,6 +2010,8 @@ namespace Gala {
+@@ -1160,6 +2009,8 @@ namespace Gala {
          }
  
          public override void destroy (Meta.WindowActor actor) {
@@ -2716,7 +2820,7 @@ index 13fb5e52..41c2fd88 100644
              actor.remove_all_transitions ();
  
              animate_destroy.begin (actor);
-@@ -1255,6 +2095,7 @@ namespace Gala {
+@@ -1243,6 +2094,7 @@ namespace Gala {
              actor.remove_all_transitions ();
              actor.opacity = 255U;
              actor.set_scale (1.0, 1.0);
@@ -2724,7 +2828,7 @@ index 13fb5e52..41c2fd88 100644
              actor.translation_y = 0.0f;
              actor.rotation_angle_x = 0.0;
              actor.set_pivot_point (0.0f, 0.0f);
-@@ -1267,6 +2108,7 @@ namespace Gala {
+@@ -1255,6 +2107,7 @@ namespace Gala {
                  size_change_completed (actor);
              }
  
@@ -2733,10 +2837,10 @@ index 13fb5e52..41c2fd88 100644
              end_animation (ref minimizing, actor);
              end_animation (ref mapping, actor);
 diff --git a/src/meson.build b/src/meson.build
-index 5f6bf410..22fc2151 100644
+index e5dcf3d2..af36d028 100644
 --- a/src/meson.build
 +++ b/src/meson.build
-@@ -63,6 +63,7 @@ gala_bin_sources = files(
+@@ -61,6 +61,7 @@ gala_bin_sources = files(
      'ShellClients/PositionedWindow.vala',
      'ShellClients/ShellClientsManager.vala',
      'ShellClients/ShellWindow.vala',

@@ -40,6 +40,10 @@ namespace GalaKimpanel {
         public bool dark_mode { get; set; default = false; }
         public string font_desc_str { get; set; default = "IBM Plex Sans 10.5"; }
         public double text_scaling_factor { get; set; default = 1.0; }
+        public double font_size_override { get; set; default = 0.0; }
+        public double panel_scale { get; set; default = 1.0; }
+        public double pad_x_override { get; set; default = 0.0; }
+        public double pad_y_override { get; set; default = 0.0; }
 
         public int hovered_candidate { get; set; default = -1; }
         public bool hovered_prev { get; set; default = false; }
@@ -115,6 +119,24 @@ namespace GalaKimpanel {
         public double font_size_pt;
         public Pango.FontDescription base_font;
         public Pango.FontDescription label_font;
+
+        // Resolved live layout metrics (from ThemePalette + pantheon-plus settings)
+        public double card_radius;
+        public double card_pad;
+        public double pill_radius;
+        public double text_pad_x;
+        public double text_pad_y;
+        public double label_gap;
+        public double item_gap_x;
+        public double item_gap_y;
+        public double row_gap;
+        public double pager_btn_w;
+        public double pager_btn_h;
+
+        // Uniform reference line metrics & emoji scaling (eliminates emoji height jitter)
+        public double ref_text_h;
+        public double ref_baseline;
+        public double emoji_scale;
     }
 
     public class PanelRenderer : GLib.Object {
@@ -123,12 +145,95 @@ namespace GalaKimpanel {
             PantheonPlus.HiDpiUtils.rounded_rect (cr, x, y, w, h, r);
         }
 
-        private static Pango.Layout create_layout (Cairo.Context cr, Pango.FontDescription font, string text) {
+        private static bool is_emoji_unichar (unichar ch) {
+            return (ch >= 0x1F000 && ch <= 0x1FAFF) ||
+                   (ch >= 0x2600 && ch <= 0x27BF) ||
+                   (ch >= 0x2300 && ch <= 0x23FF) ||
+                   (ch >= 0x2B00 && ch <= 0x2BFF) ||
+                   ch == 0x200D || ch == 0x20E3 ||
+                   ch == 0xFE0E || ch == 0xFE0F ||
+                   ch == 0x3030 || ch == 0x303D ||
+                   ch == 0x3297 || ch == 0x3299 ||
+                   (ch >= 0xE0020 && ch <= 0xE007F);
+        }
+
+        private static Pango.Layout create_layout (
+            Cairo.Context cr,
+            Pango.FontDescription font,
+            string text,
+            double emoji_scale = 1.0
+        ) {
             var layout = Pango.cairo_create_layout (cr);
             layout.set_font_description (font);
             layout.set_single_paragraph_mode (true);
             layout.set_text (text, -1);
+
+            if (emoji_scale > 0.1 && emoji_scale < 0.995 && text.length > 0) {
+                Pango.AttrList? attrs = null;
+                int byte_idx = 0;
+                int run_start = -1;
+                unowned string s = text;
+                unichar ch;
+                while (s.get_next_char (ref byte_idx, out ch)) {
+                    int char_start = byte_idx - ch.to_utf8 (null);
+                    if (is_emoji_unichar (ch)) {
+                        if (run_start < 0) {
+                            run_start = char_start;
+                        }
+                    } else if (run_start >= 0) {
+                        if (attrs == null) {
+                            attrs = new Pango.AttrList ();
+                        }
+                        var attr = Pango.attr_scale_new (emoji_scale);
+                        attr.start_index = (uint) run_start;
+                        attr.end_index = (uint) char_start;
+                        attrs.insert ((owned) attr);
+                        run_start = -1;
+                    }
+                }
+                if (run_start >= 0) {
+                    if (attrs == null) {
+                        attrs = new Pango.AttrList ();
+                    }
+                    var attr = Pango.attr_scale_new (emoji_scale);
+                    attr.start_index = (uint) run_start;
+                    attr.end_index = (uint) text.length;
+                    attrs.insert ((owned) attr);
+                }
+                if (attrs != null) {
+                    layout.set_attributes (attrs);
+                }
+            }
+
             return layout;
+        }
+
+        private static void draw_constrained_layout (
+            Cairo.Context cr,
+            Pango.Layout layout,
+            double x,
+            double box_y,
+            double box_h,
+            double ref_h,
+            double eff_scale
+        ) {
+            int lw, lh;
+            layout.get_pixel_size (out lw, out lh);
+            double dh = (double) lh;
+            if (dh > ref_h + 0.5 && ref_h > 4.0) {
+                double s = ref_h / dh;
+                double scaled_h = dh * s;
+                double dy = snap_px (box_y + (box_h - scaled_h) * 0.5, eff_scale);
+                cr.save ();
+                cr.translate (x, dy);
+                cr.scale (s, s);
+                Pango.cairo_show_layout (cr, layout);
+                cr.restore ();
+            } else {
+                double dy = snap_px (box_y + (box_h - dh) * 0.5, eff_scale);
+                cr.move_to (x, dy);
+                Pango.cairo_show_layout (cr, layout);
+            }
         }
 
         private static void apply_crisp_font_options (Cairo.Context cr) {
@@ -166,7 +271,9 @@ namespace GalaKimpanel {
             var base_font = Pango.FontDescription.from_string (
                 state.font_desc_str.length > 0 ? state.font_desc_str : "IBM Plex Sans 10.5"
             );
-            if (base_font.get_size () <= 0) {
+            if (state.font_size_override >= 7.0) {
+                base_font.set_size ((int) Math.round (state.font_size_override * Pango.SCALE));
+            } else if (base_font.get_size () <= 0) {
                 base_font.set_size ((int) (10.5 * Pango.SCALE));
             }
             double tsf = (state.text_scaling_factor > 0.0) ? state.text_scaling_factor.clamp (0.5, 3.0) : 1.0;
@@ -181,6 +288,47 @@ namespace GalaKimpanel {
             res.base_font = base_font;
             res.label_font = label_font;
             res.font_size_pt = base_size / (double) Pango.SCALE;
+
+            // Resolve configurable card & padding geometry (strictly concentric!)
+            double pscale = (state.panel_scale > 0.0) ? state.panel_scale.clamp (0.65, 2.0) : 1.0;
+            res.pill_radius = Math.round (ThemePalette.PILL_RADIUS * Math.fmin (pscale, 1.35));
+            res.card_pad = Math.round (ThemePalette.CARD_PAD * pscale);
+            res.card_radius = res.card_pad + res.pill_radius;
+            res.text_pad_x = (state.pad_x_override > 0.0)
+                ? state.pad_x_override.clamp (4.0, 36.0)
+                : Math.round (ThemePalette.TEXT_PAD_X * pscale);
+            res.text_pad_y = (state.pad_y_override > 0.0)
+                ? state.pad_y_override.clamp (2.0, 24.0)
+                : Math.round (ThemePalette.TEXT_PAD_Y * pscale);
+            res.label_gap = Math.round (ThemePalette.LABEL_GAP * pscale);
+            res.item_gap_x = Math.round (ThemePalette.ITEM_GAP_X * pscale);
+            res.item_gap_y = Math.round (ThemePalette.ITEM_GAP_Y * pscale);
+            res.row_gap = Math.round (ThemePalette.ROW_GAP * pscale);
+            res.pager_btn_w = Math.round (ThemePalette.PAGER_BTN_W * pscale);
+            res.pager_btn_h = Math.round (ThemePalette.PAGER_BTN_H * pscale);
+
+            // Fixed reference text height + emoji auto-scale factor so candidate panel height
+            // NEVER jumps between pure-text candidates and emoji candidates.
+            var ref_layout = create_layout (cr, base_font, "中Ag", 1.0);
+            int rw, rh;
+            ref_layout.get_pixel_size (out rw, out rh);
+            res.ref_text_h = Math.fmax (12.0, (double) rh);
+            res.ref_baseline = (double) ref_layout.get_baseline () / (double) Pango.SCALE;
+
+            var emoji_ref = create_layout (cr, base_font, "😀", 1.0);
+            int ew, eh;
+            emoji_ref.get_pixel_size (out ew, out eh);
+            if (eh > 0 && (double) eh > res.ref_text_h) {
+                res.emoji_scale = ((res.ref_text_h / (double) eh) * 0.90).clamp (0.48, 0.94);
+            } else {
+                res.emoji_scale = 0.88;
+            }
+
+            var ref_lbl_layout = create_layout (cr, label_font, "1.", 1.0);
+            int rlw, rlh;
+            ref_lbl_layout.get_pixel_size (out rlw, out rlh);
+            double fixed_content_h = Math.fmax (res.ref_text_h, (double) rlh);
+            double fixed_pill_h = Math.ceil (fixed_content_h + res.text_pad_y * 2.0);
 
             // Upper row: Preedit and/or Aux (rendered side-by-side when both are active, e.g. Rime aux hints)
             res.has_preedit = false;
@@ -202,21 +350,23 @@ namespace GalaKimpanel {
                     int clamped = state.preedit_caret.clamp (0, char_len);
                     res.preedit_caret_byte = state.preedit_text.index_of_nth_char (clamped);
                 }
-                var p_layout = create_layout (cr, base_font, res.preedit_text);
+                var p_layout = create_layout (cr, base_font, res.preedit_text, res.emoji_scale);
                 int pw, ph;
                 p_layout.get_pixel_size (out pw, out ph);
-                res.preedit_w = (double) pw;
-                res.preedit_h = (double) ph;
+                double pscale_clamp = ((double) ph > res.ref_text_h + 0.5) ? (res.ref_text_h / (double) ph) : 1.0;
+                res.preedit_w = Math.ceil ((double) pw * pscale_clamp);
+                res.preedit_h = res.ref_text_h;
             }
 
             if (state.show_aux && state.aux_text.length > 0) {
                 res.has_aux = true;
                 res.aux_text = state.aux_text;
-                var a_layout = create_layout (cr, base_font, res.aux_text);
+                var a_layout = create_layout (cr, base_font, res.aux_text, res.emoji_scale);
                 int aw, ah;
                 a_layout.get_pixel_size (out aw, out ah);
-                res.aux_w = (double) aw;
-                res.aux_h = (double) ah;
+                double ascale_clamp = ((double) ah > res.ref_text_h + 0.5) ? (res.ref_text_h / (double) ah) : 1.0;
+                res.aux_w = Math.ceil ((double) aw * ascale_clamp);
+                res.aux_h = res.ref_text_h;
             }
 
             const double AUX_GAP = 8.0;
@@ -264,20 +414,20 @@ namespace GalaKimpanel {
                     item.label_baseline = 0.0;
                 }
 
-                var tl = create_layout (cr, base_font, item.text);
+                var tl = create_layout (cr, base_font, item.text, res.emoji_scale);
                 int tw, th;
                 tl.get_pixel_size (out tw, out th);
-                item.text_w = (double) tw;
-                item.text_h = (double) th;
-                item.text_baseline = (double) tl.get_baseline () / (double) Pango.SCALE;
+                double tscale_clamp = ((double) th > res.ref_text_h + 0.5) ? (res.ref_text_h / (double) th) : 1.0;
+                item.text_w = Math.ceil ((double) tw * tscale_clamp);
+                item.text_h = Math.fmin ((double) th, res.ref_text_h);
+                item.text_baseline = res.ref_baseline;
 
-                double content_h = Math.fmax (item.text_h, item.label_h);
-                double pill_h = Math.ceil (content_h + ThemePalette.TEXT_PAD_Y * 2.0);
+                double pill_h = fixed_pill_h;
                 double content_w = item.text_w;
                 if (item.label_w > 0.0) {
-                    content_w += item.label_w + ThemePalette.LABEL_GAP;
+                    content_w += item.label_w + res.label_gap;
                 }
-                double pill_w = Math.ceil (content_w + ThemePalette.TEXT_PAD_X * 2.0);
+                double pill_w = Math.ceil (content_w + res.text_pad_x * 2.0);
 
                 item.rect = HitRect () { x = 0.0, y = 0.0, w = pill_w, h = pill_h };
                 if (pill_h > max_item_h) {
@@ -293,13 +443,13 @@ namespace GalaKimpanel {
             res.card_x = ThemePalette.SHADOW_LEFT;
             res.card_y = ThemePalette.SHADOW_TOP;
 
-            double inner_x = res.card_x + ThemePalette.CARD_PAD;
-            double cur_y = res.card_y + ThemePalette.CARD_PAD;
+            double inner_x = res.card_x + res.card_pad;
+            double cur_y = res.card_y + res.card_pad;
             double content_w = 0.0;
 
             if (res.has_upper) {
                 // Align preedit/aux text horizontally with the first candidate's inner text padding
-                double upper_pad_x = ThemePalette.TEXT_PAD_X;
+                double upper_pad_x = res.text_pad_x;
                 double upper_pad_top = 3.0;
                 double upper_pad_bottom = res.has_candidates ? 2.0 : 3.0;
                 res.upper_x = inner_x + upper_pad_x;
@@ -320,7 +470,7 @@ namespace GalaKimpanel {
                 }
                 cur_y += upper_pad_top + res.upper_h + upper_pad_bottom;
                 if (res.has_candidates) {
-                    cur_y += ThemePalette.ROW_GAP;
+                    cur_y += res.row_gap;
                 }
             }
 
@@ -328,9 +478,9 @@ namespace GalaKimpanel {
                 // Derive pager button size dynamically from candidate line height
                 double line_h = max_item_h > 0.0
                     ? max_item_h
-                    : (res.upper_h > 0.0 ? res.upper_h + ThemePalette.TEXT_PAD_Y * 2.0 : 28.0);
-                double pager_h = Math.fmax (ThemePalette.PAGER_BTN_H, Math.round (line_h * 0.68));
-                double pager_w = Math.fmax (ThemePalette.PAGER_BTN_W, Math.round (pager_h * 0.90));
+                    : (res.upper_h > 0.0 ? res.upper_h + res.text_pad_y * 2.0 : 28.0);
+                double pager_h = Math.fmax (res.pager_btn_h, Math.round (line_h * 0.68));
+                double pager_w = Math.fmax (res.pager_btn_w, Math.round (pager_h * 0.90));
 
                 if (!res.is_vertical) {
                     // Horizontal candidate bar (default Pantheon 8 style)
@@ -342,7 +492,7 @@ namespace GalaKimpanel {
                         item.rect.h = max_item_h;
                         cur_x += item.rect.w;
                         if (i + 1 < res.items.length) {
-                            cur_x += ThemePalette.ITEM_GAP_X;
+                            cur_x += res.item_gap_x;
                         }
                     }
 
@@ -374,7 +524,7 @@ namespace GalaKimpanel {
                     // Vertical candidate list
                     double col_w = Math.fmax (max_item_w, content_w);
                     if (res.show_pager) {
-                        double pager_row_w = pager_w * 2.0 + ThemePalette.PAGER_GAP + ThemePalette.TEXT_PAD_X * 2.0;
+                        double pager_row_w = pager_w * 2.0 + ThemePalette.PAGER_GAP + res.text_pad_x * 2.0;
                         col_w = Math.fmax (col_w, pager_row_w);
                     }
                     col_w = Math.fmax (col_w, 120.0);
@@ -387,7 +537,7 @@ namespace GalaKimpanel {
                         item.rect.h = max_item_h;
                         cur_y += item.rect.h;
                         if (i + 1 < res.items.length) {
-                            cur_y += ThemePalette.ITEM_GAP_Y;
+                            cur_y += res.item_gap_y;
                         }
                     }
 
@@ -423,8 +573,8 @@ namespace GalaKimpanel {
                 }
             }
 
-            res.card_w = Math.ceil (content_w + ThemePalette.CARD_PAD * 2.0);
-            res.card_h = Math.ceil ((cur_y - res.card_y) + ThemePalette.CARD_PAD);
+            res.card_w = Math.ceil (content_w + res.card_pad * 2.0);
+            res.card_h = Math.ceil ((cur_y - res.card_y) + res.card_pad);
 
             res.total_w = res.card_w + ThemePalette.SHADOW_LEFT + ThemePalette.SHADOW_RIGHT;
             res.total_h = res.card_h + ThemePalette.SHADOW_TOP + ThemePalette.SHADOW_BOTTOM;
@@ -579,24 +729,24 @@ namespace GalaKimpanel {
             draw_gaussian_shadow (
                 cr, buf_w, buf_h,
                 card_x, card_y, card_w, card_h,
-                ThemePalette.CARD_RADIUS,
+                layout.card_radius,
                 ThemePalette.AMBIENT_DY, ThemePalette.AMBIENT_SIGMA, pal.shadow_ambient_alpha
             );
             draw_gaussian_shadow (
                 cr, buf_w, buf_h,
                 card_x, card_y, card_w, card_h,
-                ThemePalette.CARD_RADIUS,
+                layout.card_radius,
                 ThemePalette.CONTACT_DY, ThemePalette.CONTACT_SIGMA, pal.shadow_contact_alpha
             );
 
-            // 3. Card body fill (vertical gradient, rx=11)
+            // 3. Card body fill (vertical gradient, concentric radius)
             var bg_pat = new Cairo.Pattern.linear (
                 0.0, card_y,
                 0.0, card_y + card_h
             );
             bg_pat.add_color_stop_rgba (0.0, pal.card_bg_top.r, pal.card_bg_top.g, pal.card_bg_top.b, pal.card_bg_top.a);
             bg_pat.add_color_stop_rgba (1.0, pal.card_bg_bottom.r, pal.card_bg_bottom.g, pal.card_bg_bottom.b, pal.card_bg_bottom.a);
-            rounded_rect_path (cr, card_x, card_y, card_w, card_h, ThemePalette.CARD_RADIUS);
+            rounded_rect_path (cr, card_x, card_y, card_w, card_h, layout.card_radius);
             cr.set_source (bg_pat);
             cr.fill ();
 
@@ -605,7 +755,7 @@ namespace GalaKimpanel {
                 cr,
                 card_x + half_sw, card_y + half_sw,
                 card_w - sw, card_h - sw,
-                ThemePalette.CARD_RADIUS - half_sw
+                layout.card_radius - half_sw
             );
             pal.card_border.apply (cr);
             cr.set_line_width (sw);
@@ -625,7 +775,7 @@ namespace GalaKimpanel {
                 cr,
                 card_x + bevel_in, card_y + bevel_in,
                 card_w - 3.0 * sw, card_h - 3.0 * sw,
-                ThemePalette.CARD_RADIUS - bevel_in
+                layout.card_radius - bevel_in
             );
             cr.set_source (bevel_pat);
             cr.set_line_width (sw);
@@ -634,20 +784,19 @@ namespace GalaKimpanel {
             // 6. Upper Preedit & Aux row (Two-line mode)
             if (layout.has_upper) {
                 if (layout.has_preedit) {
-                    var p_layout = create_layout (cr, layout.base_font, layout.preedit_text);
+                    var p_layout = create_layout (cr, layout.base_font, layout.preedit_text, layout.emoji_scale);
                     pal.preedit_color.apply (cr);
                     double px = snap_px (layout.preedit_x, eff_scale);
                     double py = snap_px (layout.preedit_y, eff_scale);
-                    cr.move_to (px, py);
-                    Pango.cairo_show_layout (cr, p_layout);
+                    draw_constrained_layout (cr, p_layout, px, py, layout.preedit_h, layout.ref_text_h, eff_scale);
 
                     // Crisp preedit caret beam
                     if (layout.preedit_caret_byte >= 0) {
                         Pango.Rectangle strong_pos, weak_pos;
                         p_layout.get_cursor_pos (layout.preedit_caret_byte, out strong_pos, out weak_pos);
                         double cx = snap_px (px + (double) strong_pos.x / (double) Pango.SCALE, eff_scale);
-                        double cy = snap_px (py + (double) strong_pos.y / (double) Pango.SCALE, eff_scale);
-                        double ch = (double) strong_pos.height / (double) Pango.SCALE;
+                        double cy = py;
+                        double ch = layout.ref_text_h;
                         cr.save ();
                         pal.preedit_color.apply (cr);
                         cr.set_line_width (sw);
@@ -659,12 +808,11 @@ namespace GalaKimpanel {
                 }
 
                 if (layout.has_aux) {
-                    var a_layout = create_layout (cr, layout.base_font, layout.aux_text);
+                    var a_layout = create_layout (cr, layout.base_font, layout.aux_text, layout.emoji_scale);
                     pal.aux_color.apply (cr);
                     double ax = snap_px (layout.aux_x, eff_scale);
                     double ay = snap_px (layout.aux_y, eff_scale);
-                    cr.move_to (ax, ay);
-                    Pango.cairo_show_layout (cr, a_layout);
+                    draw_constrained_layout (cr, a_layout, ax, ay, layout.aux_h, layout.ref_text_h, eff_scale);
                 }
             }
 
@@ -692,7 +840,7 @@ namespace GalaKimpanel {
                         cr,
                         ix + half_sw, iy + half_sw,
                         iw - sw, ih - sw,
-                        ThemePalette.PILL_RADIUS - half_sw
+                        layout.pill_radius - half_sw
                     );
                     cr.set_source (hl_pat);
                     cr.fill_preserve ();
@@ -713,7 +861,7 @@ namespace GalaKimpanel {
                         cr,
                         ix + bevel_in, iy + bevel_in,
                         iw - 3.0 * sw, ih - 3.0 * sw,
-                        ThemePalette.PILL_RADIUS - bevel_in
+                        layout.pill_radius - bevel_in
                     );
                     cr.set_source (hl_bevel);
                     cr.set_line_width (sw);
@@ -723,19 +871,19 @@ namespace GalaKimpanel {
                         cr,
                         ix, iy,
                         iw, ih,
-                        ThemePalette.PILL_RADIUS
+                        layout.pill_radius
                     );
                     pal.hover_bg.apply (cr);
                     cr.fill ();
                 }
 
-                // Baseline-aligned label + candidate text snapped to physical pixels
-                double tx = snap_px (ix + ThemePalette.TEXT_PAD_X, eff_scale);
-                double text_y = snap_px (iy + (ih - item.text_h) * 0.5, eff_scale);
+                // Uniform baseline-aligned label + height-constrained candidate text
+                double tx = snap_px (ix + layout.text_pad_x, eff_scale);
+                double ref_y = snap_px (iy + (ih - layout.ref_text_h) * 0.5, eff_scale);
 
                 if (item.label.length > 0) {
-                    var ll = create_layout (cr, layout.label_font, item.label);
-                    double label_y = snap_px (text_y + (item.text_baseline - item.label_baseline), eff_scale);
+                    var ll = create_layout (cr, layout.label_font, item.label, 1.0);
+                    double label_y = snap_px (ref_y + (layout.ref_baseline - item.label_baseline), eff_scale);
                     if (selected) {
                         pal.selected_label.apply (cr);
                     } else {
@@ -743,17 +891,16 @@ namespace GalaKimpanel {
                     }
                     cr.move_to (tx, label_y);
                     Pango.cairo_show_layout (cr, ll);
-                    tx = snap_px (tx + item.label_w + ThemePalette.LABEL_GAP, eff_scale);
+                    tx = snap_px (tx + item.label_w + layout.label_gap, eff_scale);
                 }
 
-                var tl = create_layout (cr, layout.base_font, item.text);
+                var tl = create_layout (cr, layout.base_font, item.text, layout.emoji_scale);
                 if (selected) {
                     pal.selected_text.apply (cr);
                 } else {
                     pal.normal_text.apply (cr);
                 }
-                cr.move_to (tx, text_y);
-                Pango.cairo_show_layout (cr, tl);
+                draw_constrained_layout (cr, tl, tx, iy, ih, layout.ref_text_h, eff_scale);
             }
 
             // 8. Pager chevrons (< and >)

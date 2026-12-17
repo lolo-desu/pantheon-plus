@@ -1551,6 +1551,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._color_override = color_scheme_override
         self._loading = False
         self._radius_debounce_id = 0
+        self._kimpanel_debounce_id = 0
         self._toast_timeout_id = 0
         self._caffeine_poll_id = 0
         self._caffeine_busy = False
@@ -1567,6 +1568,14 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._overview_caffeine_sw: Gtk.Switch | None = None
 
         self._kimpanel_status_box: Gtk.Box | None = None
+        self._kimpanel_font_scale: Gtk.Scale | None = None
+        self._kimpanel_font_lbl: Gtk.Label | None = None
+        self._kimpanel_size_scale: Gtk.Scale | None = None
+        self._kimpanel_size_lbl: Gtk.Label | None = None
+        self._kimpanel_padx_scale: Gtk.Scale | None = None
+        self._kimpanel_padx_lbl: Gtk.Label | None = None
+        self._kimpanel_pady_scale: Gtk.Scale | None = None
+        self._kimpanel_pady_lbl: Gtk.Label | None = None
         self._launcher_enabled_sw: Gtk.Switch | None = None
         self._launcher_desc_lbl: Gtk.Label | None = None
         self._launcher_shortcut_dd: Gtk.DropDown | None = None
@@ -2409,8 +2418,103 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         card_ime.append(
             make_setting_row(
                 "原生 gala-kimpanel 候选框",
-                "直接由 Gala 合成器渲染清晰 HiDPI 候选词浮窗，支持 Wayland / XWayland 光标跟随",
+                "直接由 Gala 合成器渲染清晰 HiDPI 候选词浮窗，支持 Wayland / X11 光标跟随与统一行高",
                 self._kimpanel_status_box,
+            )[0]
+        )
+
+        # Kimpanel font size slider (0 = follow Fcitx5 classicui.conf)
+        kp_font_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        kp_font_box.set_valign(Gtk.Align.CENTER)
+        kp_font_adj = Gtk.Adjustment(value=0.0, lower=0.0, upper=24.0, step_increment=0.5, page_increment=1.0)
+        self._kimpanel_font_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=kp_font_adj)
+        self._kimpanel_font_scale.set_digits(1)
+        self._kimpanel_font_scale.set_draw_value(False)
+        self._kimpanel_font_scale.set_size_request(156, -1)
+        self._kimpanel_font_scale.add_mark(0.0, Gtk.PositionType.BOTTOM, None)
+        self._kimpanel_font_scale.add_mark(12.0, Gtk.PositionType.BOTTOM, None)
+        self._kimpanel_font_scale.connect("value-changed", self._on_kimpanel_slider_changed)
+        self._kimpanel_font_lbl = Gtk.Label(label="跟随")
+        self._kimpanel_font_lbl.set_width_chars(7)
+        self._kimpanel_font_lbl.add_css_class("pplus-mono-pill")
+        kp_font_box.append(self._kimpanel_font_scale)
+        kp_font_box.append(self._kimpanel_font_lbl)
+        card_ime.append(
+            make_setting_row(
+                "候选框字体大小",
+                "覆盖候选词与拼音字号（0 表示跟随 Fcitx5 配置，支持 8–24 pt 实时生效）",
+                kp_font_box,
+            )[0]
+        )
+
+        # Kimpanel overall scale slider
+        kp_size_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        kp_size_box.set_valign(Gtk.Align.CENTER)
+        kp_size_adj = Gtk.Adjustment(value=1.0, lower=0.70, upper=1.80, step_increment=0.05, page_increment=0.10)
+        self._kimpanel_size_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=kp_size_adj)
+        self._kimpanel_size_scale.set_digits(2)
+        self._kimpanel_size_scale.set_draw_value(False)
+        self._kimpanel_size_scale.set_size_request(156, -1)
+        self._kimpanel_size_scale.add_mark(1.0, Gtk.PositionType.BOTTOM, None)
+        self._kimpanel_size_scale.connect("value-changed", self._on_kimpanel_slider_changed)
+        self._kimpanel_size_lbl = Gtk.Label(label="1.00×")
+        self._kimpanel_size_lbl.set_width_chars(7)
+        self._kimpanel_size_lbl.add_css_class("pplus-mono-pill")
+        kp_size_box.append(self._kimpanel_size_scale)
+        kp_size_box.append(self._kimpanel_size_lbl)
+        card_ime.append(
+            make_setting_row(
+                "候选框尺寸缩放",
+                "等比调节候选框圆角、外框留白、候选词间距与翻页按钮大小（默认 1.00×）",
+                kp_size_box,
+            )[0]
+        )
+
+        # Kimpanel horizontal padding slider (0 = auto)
+        kp_padx_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        kp_padx_box.set_valign(Gtk.Align.CENTER)
+        kp_padx_adj = Gtk.Adjustment(value=0.0, lower=0.0, upper=28.0, step_increment=1.0, page_increment=2.0)
+        self._kimpanel_padx_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=kp_padx_adj)
+        self._kimpanel_padx_scale.set_digits(0)
+        self._kimpanel_padx_scale.set_draw_value(False)
+        self._kimpanel_padx_scale.set_size_request(156, -1)
+        self._kimpanel_padx_scale.add_mark(0.0, Gtk.PositionType.BOTTOM, None)
+        self._kimpanel_padx_scale.add_mark(12.0, Gtk.PositionType.BOTTOM, None)
+        self._kimpanel_padx_scale.connect("value-changed", self._on_kimpanel_slider_changed)
+        self._kimpanel_padx_lbl = Gtk.Label(label="自动")
+        self._kimpanel_padx_lbl.set_width_chars(7)
+        self._kimpanel_padx_lbl.add_css_class("pplus-mono-pill")
+        kp_padx_box.append(self._kimpanel_padx_scale)
+        kp_padx_box.append(self._kimpanel_padx_lbl)
+        card_ime.append(
+            make_setting_row(
+                "候选词水平内边距",
+                "单独控制每个候选词胶囊的左右留白（0 表示按缩放自动计算）",
+                kp_padx_box,
+            )[0]
+        )
+
+        # Kimpanel vertical padding slider (0 = auto)
+        kp_pady_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        kp_pady_box.set_valign(Gtk.Align.CENTER)
+        kp_pady_adj = Gtk.Adjustment(value=0.0, lower=0.0, upper=20.0, step_increment=1.0, page_increment=2.0)
+        self._kimpanel_pady_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=kp_pady_adj)
+        self._kimpanel_pady_scale.set_digits(0)
+        self._kimpanel_pady_scale.set_draw_value(False)
+        self._kimpanel_pady_scale.set_size_request(156, -1)
+        self._kimpanel_pady_scale.add_mark(0.0, Gtk.PositionType.BOTTOM, None)
+        self._kimpanel_pady_scale.add_mark(8.0, Gtk.PositionType.BOTTOM, None)
+        self._kimpanel_pady_scale.connect("value-changed", self._on_kimpanel_slider_changed)
+        self._kimpanel_pady_lbl = Gtk.Label(label="自动")
+        self._kimpanel_pady_lbl.set_width_chars(7)
+        self._kimpanel_pady_lbl.add_css_class("pplus-mono-pill")
+        kp_pady_box.append(self._kimpanel_pady_scale)
+        kp_pady_box.append(self._kimpanel_pady_lbl)
+        card_ime.append(
+            make_setting_row(
+                "候选词垂直内边距",
+                "单独控制候选词胶囊的上下留白（0 表示按缩放自动计算）",
+                kp_pady_box,
             )[0]
         )
 
@@ -2782,6 +2886,37 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._wp_touch_black_sw.set_active(parse_bool(pp.get("wingpanel_touch_black"), True))
             if self._wp_overlap_autohide_sw:
                 self._wp_overlap_autohide_sw.set_active(parse_bool(pp.get("wingpanel_overlap_autohide"), True))
+
+            def _parse_float(raw: str | None, default: float, lo: float, hi: float) -> float:
+                try:
+                    v = float(raw) if raw is not None else default
+                    return max(lo, min(hi, v))
+                except (TypeError, ValueError):
+                    return default
+
+            kp_font = _parse_float(pp.get("kimpanel_font_size"), 0.0, 0.0, 24.0)
+            if self._kimpanel_font_scale:
+                self._kimpanel_font_scale.set_value(kp_font)
+            if self._kimpanel_font_lbl:
+                self._kimpanel_font_lbl.set_label("跟随" if kp_font < 7.0 else f"{kp_font:.1f} pt")
+
+            kp_scale = _parse_float(pp.get("kimpanel_scale"), 1.0, 0.70, 1.80)
+            if self._kimpanel_size_scale:
+                self._kimpanel_size_scale.set_value(kp_scale)
+            if self._kimpanel_size_lbl:
+                self._kimpanel_size_lbl.set_label(f"{kp_scale:.2f}×")
+
+            kp_padx = _parse_float(pp.get("kimpanel_pad_x"), 0.0, 0.0, 28.0)
+            if self._kimpanel_padx_scale:
+                self._kimpanel_padx_scale.set_value(kp_padx)
+            if self._kimpanel_padx_lbl:
+                self._kimpanel_padx_lbl.set_label("自动" if kp_padx < 1.0 else f"{int(round(kp_padx))} px")
+
+            kp_pady = _parse_float(pp.get("kimpanel_pad_y"), 0.0, 0.0, 20.0)
+            if self._kimpanel_pady_scale:
+                self._kimpanel_pady_scale.set_value(kp_pady)
+            if self._kimpanel_pady_lbl:
+                self._kimpanel_pady_lbl.set_label("自动" if kp_pady < 1.0 else f"{int(round(kp_pady))} px")
 
             # 5. Clock format & GTK4 CSS toggles
             s_iface = get_gsettings("org.gnome.desktop.interface")
@@ -3272,6 +3407,56 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             return
         set_panel_transparent_enabled(sw.get_active())
         self._show_toast("顶栏透明规则已更新，点击「重载顶栏」立即生效")
+
+    def _on_kimpanel_slider_changed(self, *_args: Any) -> None:
+        if not (
+            self._kimpanel_font_scale
+            and self._kimpanel_size_scale
+            and self._kimpanel_padx_scale
+            and self._kimpanel_pady_scale
+        ):
+            return
+        raw_font = round(self._kimpanel_font_scale.get_value() * 2.0) / 2.0
+        if 0.0 < raw_font < 8.0:
+            raw_font = 0.0
+        scale_val = round(self._kimpanel_size_scale.get_value() * 20.0) / 20.0
+        pad_x = int(round(self._kimpanel_padx_scale.get_value()))
+        if 0 < pad_x < 4:
+            pad_x = 0
+        pad_y = int(round(self._kimpanel_pady_scale.get_value()))
+        if 0 < pad_y < 2:
+            pad_y = 0
+
+        if self._kimpanel_font_lbl:
+            self._kimpanel_font_lbl.set_label("跟随" if raw_font < 8.0 else f"{raw_font:.1f} pt")
+        if self._kimpanel_size_lbl:
+            self._kimpanel_size_lbl.set_label(f"{scale_val:.2f}×")
+        if self._kimpanel_padx_lbl:
+            self._kimpanel_padx_lbl.set_label("自动" if pad_x == 0 else f"{pad_x} px")
+        if self._kimpanel_pady_lbl:
+            self._kimpanel_pady_lbl.set_label("自动" if pad_y == 0 else f"{pad_y} px")
+
+        if self._loading:
+            return
+        if self._kimpanel_debounce_id:
+            GLib.source_remove(self._kimpanel_debounce_id)
+
+        def _commit() -> bool:
+            self._kimpanel_debounce_id = 0
+            update_kv_file(
+                SETTINGS_CONF,
+                {
+                    "kimpanel_font_size": "0" if raw_font < 8.0 else f"{raw_font:.1f}",
+                    "kimpanel_scale": f"{scale_val:.2f}",
+                    "kimpanel_pad_x": str(pad_x),
+                    "kimpanel_pad_y": str(pad_y),
+                },
+                header_comment="# Pantheon Plus Dock, Panel & Kimpanel settings",
+            )
+            self._show_toast("输入法候选框样式已实时更新")
+            return GLib.SOURCE_REMOVE
+
+        self._kimpanel_debounce_id = GLib.timeout_add(140, _commit)
 
     def _on_quickphrase_toggled(self, sw: Gtk.Switch, _pspec: Any) -> None:
         if self._loading:
