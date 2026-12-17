@@ -32,7 +32,7 @@ Component flags (combine freely, or use --all):
   --theme        Install icons (elementary-pantheon-milo), GTK3/GTK4 CSS, and fontconfig
   --apps         Install pantheon-plus GUI, pantheon-launcher (daemon + trigger + systemd unit), pantheon-clip (daemon + UI + systemd unit), pantheon-snip, pantheon-pin, satty config
   --input        Install Fcitx5 configs, elementary-pantheon light/dark themes, and build ibusxwaylandscale addon
-  --plugins      Build & install gala-rounded-corners, gala-kimpanel, gala-snip, gala-pop-shell, wingpanel-tray, wingpanel-datetime-zh
+  --plugins      Build & install gala-rounded-corners, gala-kimpanel, gala-snip, gala-pop-shell, wingpanel-tray, wingpanel-control-center, wingpanel-datetime-zh
   --patches      Build & install patched Gala, Dock, Wingpanel, libwingpanel-interface, notifications, and portal-no-flash
   --settings     Apply Pantheon 8 gsettings (fonts, icon theme, Super overview, shortcuts, 5m idle-delay)
 
@@ -271,6 +271,15 @@ install_apps() {
     run install -m 644 "${REPO_ROOT}/apps/pantheon-clip/pantheon-clip.service" "${SYSTEMD_USER_DIR}/pantheon-clip.service"
     run install -m 644 "${REPO_ROOT}/apps/pantheon-snip/satty/config.toml" "${XDG_CONFIG_HOME}/satty/config.toml"
 
+    # Build & install native elementary OS 8 System Settings (Switchboard 3) plug when available
+    if [[ -d "${REPO_ROOT}/apps/switchboard-plug-pantheon-plus" ]]; then
+        if pkg-config --exists switchboard-3 2>/dev/null; then
+            build_meson_target "apps" "switchboard-plug-pantheon-plus" "${REPO_ROOT}/apps/switchboard-plug-pantheon-plus" "/usr" "${MESON_LIBDIR}"
+        else
+            echo "Note: switchboard-3 dev package not found; skipping native System Settings plug (standalone pantheon-plus GUI still installed)." >&2
+        fi
+    fi
+
     # Build & install Pop!_OS-style Pantheon Launcher (/usr/local/bin/pantheon-launcher & pantheon-launcher-trigger)
     if [[ ! -x "$(command -v pop-launcher 2>/dev/null || true)" ]]; then
         echo "Warning: 'pop-launcher' backend not found in PATH. Install via 'sudo pacman -S pop-launcher' (Arch/CachyOS) or build from https://github.com/pop-os/launcher (Debian/Ubuntu)." >&2
@@ -335,8 +344,9 @@ install_plugins() {
     build_meson_plugin "gala-kimpanel" "${REPO_ROOT}/plugins/gala-kimpanel" "/usr/local" "lib"
     build_meson_plugin "gala-snip" "${REPO_ROOT}/plugins/gala-snip" "/usr/local" "lib"
     build_meson_plugin "gala-pop-shell" "${REPO_ROOT}/plugins/gala-pop-shell" "/usr/local" "lib"
-    # Wingpanel tray installs dynamically to pkg-config indicatorsdir
+    # Wingpanel tray & macOS-style semi-skeuomorphic Control Center install dynamically to pkg-config indicatorsdir
     build_meson_plugin "wingpanel-tray" "${REPO_ROOT}/plugins/wingpanel-tray" "/usr" "${MESON_LIBDIR}"
+    build_meson_plugin "wingpanel-control-center" "${REPO_ROOT}/plugins/wingpanel-control-center" "/usr" "${MESON_LIBDIR}"
     # Natural Simplified Chinese datetime indicator (pacman hook on Arch, dpkg-divert on Debian)
     run "${REPO_ROOT}/plugins/wingpanel-datetime-zh/build-and-install.sh"
 }

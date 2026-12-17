@@ -124,6 +124,18 @@ PANEL_MAX_MODE_OPTIONS: list[tuple[str, str]] = [
     ("dark", "深色（白字）"),
 ]
 
+PANEL_CLOCK_POS_OPTIONS: list[tuple[str, str]] = [
+    ("center", "居中（默认）"),
+    ("right", "右侧（macOS 风格）"),
+]
+
+WINDOW_BUTTON_LAYOUT_OPTIONS: list[tuple[str, str]] = [
+    ("close:maximize", "elementary 默认（左关右大）"),
+    ("close:minimize,maximize", "elementary 完整（左关右小大）"),
+    ("close,minimize,maximize:", "macOS 风格（左侧）"),
+    (":minimize,maximize,close", "Windows 风格（右侧）"),
+]
+
 DEFAULT_UI_FONT_CANDIDATES: list[str] = [
     "IBM Plex Sans SC Medium 10",
     "IBM Plex Sans SC 10",
@@ -1485,6 +1497,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._rc_shadows_sw: Gtk.Switch | None = None
         self._rc_border_dd: Gtk.DropDown | None = None
         self._rc_debug_sw: Gtk.Switch | None = None
+        self._win_btn_layout_dd: Gtk.DropDown | None = None
         self._mutter_primary_sw: Gtk.Switch | None = None
         self._mutter_super_sw: Gtk.Switch | None = None
 
@@ -1500,6 +1513,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._panel_idle_bg_dd: Gtk.DropDown | None = None
         self._panel_idle_fg_dd: Gtk.DropDown | None = None
         self._panel_max_mode_dd: Gtk.DropDown | None = None
+        self._panel_clock_pos_dd: Gtk.DropDown | None = None
+        self._control_center_sw: Gtk.Switch | None = None
         self._wp_popover_anim_sw: Gtk.Switch | None = None
         self._wp_touch_black_sw: Gtk.Switch | None = None
         self._wp_overlap_autohide_sw: Gtk.Switch | None = None
@@ -1820,6 +1835,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         ]
         wp_specs = [
             ("系统托盘指示器", "AppIndicator / StatusNotifier", os.path.join(wp_dir, "libtray.so")),
+            ("半拟物控制中心", "类 macOS 快捷控制面板", os.path.join(wp_dir, "libcontrolcenter.so")),
             ("中文自然时段时钟", "凌晨 / 上午 / 下午 / 晚上", os.path.join(wp_dir, "libdatetime.so")),
             ("音频与媒体控制指示器", "PipeWire / MPRIS 音量与播放", os.path.join(wp_dir, "libsound.so")),
         ]
@@ -1992,8 +2008,13 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
 
         page.append(card_rc)
 
-        page.append(make_label("工作区", css_classes=["pplus-section-title"]))
+        page.append(make_label("窗口按钮与工作区", css_classes=["pplus-section-title"]))
         card_wm = make_card()
+
+        btn_layout_model = Gtk.StringList.new([label for _, label in WINDOW_BUTTON_LAYOUT_OPTIONS])
+        self._win_btn_layout_dd = Gtk.DropDown(model=btn_layout_model)
+        self._win_btn_layout_dd.connect("notify::selected", self._on_win_btn_layout_changed)
+        card_wm.append(make_setting_row("窗口控制按钮排布", "最大化、最小化与关闭按钮位置", self._win_btn_layout_dd)[0])
 
         self._mutter_primary_sw = Gtk.Switch()
         self._mutter_primary_sw.connect("notify::active", self._on_mutter_primary_toggled)
@@ -2039,6 +2060,15 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._clock_dd = Gtk.DropDown(model=clock_model)
         self._clock_dd.connect("notify::selected", self._on_clock_format_changed)
         card_wp.append(make_setting_row("时间制式", "", self._clock_dd)[0])
+
+        clock_pos_model = Gtk.StringList.new([label for _, label in PANEL_CLOCK_POS_OPTIONS])
+        self._panel_clock_pos_dd = Gtk.DropDown(model=clock_pos_model)
+        self._panel_clock_pos_dd.connect("notify::selected", self._on_pantheon_plus_conf_changed)
+        card_wp.append(make_setting_row("顶栏时间位置", "", self._panel_clock_pos_dd)[0])
+
+        self._control_center_sw = Gtk.Switch()
+        self._control_center_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_wp.append(make_setting_row("启用控制中心指示器", "仿 macOS 排布的半拟物快捷控制面板", self._control_center_sw)[0])
 
         self._hide_app_icon_sw = Gtk.Switch()
         self._hide_app_icon_sw.connect("notify::active", self._on_hide_app_icon_toggled)
@@ -2385,7 +2415,13 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             if self._rc_border_dd:
                 self._rc_border_dd.set_selected(self._border_alpha_to_index(rc_border_raw))
 
-            # 3. Mutter settings
+            # 3. Mutter & WM button layout settings
+            s_wm = get_gsettings("org.gnome.desktop.wm.preferences")
+            if s_wm and self._win_btn_layout_dd and gsettings_has_key("org.gnome.desktop.wm.preferences", "button-layout"):
+                cur_layout = s_wm.get_string("button-layout").strip()
+                idx = next((i for i, (k, _) in enumerate(WINDOW_BUTTON_LAYOUT_OPTIONS) if k == cur_layout), 0)
+                self._win_btn_layout_dd.set_selected(idx)
+
             s_mutter = get_gsettings("org.gnome.mutter")
             if s_mutter:
                 if self._mutter_primary_sw and gsettings_has_key("org.gnome.mutter", "workspaces-only-on-primary"):
@@ -2428,6 +2464,12 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 mx_val = pp.get("panel_max_mode", "auto").strip().lower()
                 idx = next((i for i, (k, _) in enumerate(PANEL_MAX_MODE_OPTIONS) if k == mx_val), 0)
                 self._panel_max_mode_dd.set_selected(idx)
+            if self._panel_clock_pos_dd:
+                cp_val = pp.get("panel_clock_position", "center").strip().lower()
+                idx = next((i for i, (k, _) in enumerate(PANEL_CLOCK_POS_OPTIONS) if k == cp_val), 0)
+                self._panel_clock_pos_dd.set_selected(idx)
+            if self._control_center_sw:
+                self._control_center_sw.set_active(parse_bool(pp.get("control_center_enabled"), False))
             if self._wp_popover_anim_sw:
                 self._wp_popover_anim_sw.set_active(parse_bool(pp.get("wingpanel_popover_animation"), True))
             if self._wp_touch_black_sw:
@@ -2655,6 +2697,36 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             return GLib.SOURCE_REMOVE
 
         self._radius_debounce_id = GLib.timeout_add(140, _commit)
+
+    def _on_win_btn_layout_changed(self, dd: Gtk.DropDown, _pspec: Any) -> None:
+        if self._loading:
+            return
+        idx = dd.get_selected()
+        if not (0 <= idx < len(WINDOW_BUTTON_LAYOUT_OPTIONS)):
+            return
+        layout_val, label_txt = WINDOW_BUTTON_LAYOUT_OPTIONS[idx]
+        s_wm = get_gsettings("org.gnome.desktop.wm.preferences")
+        if s_wm and gsettings_has_key("org.gnome.desktop.wm.preferences", "button-layout"):
+            s_wm.set_string("button-layout", layout_val)
+        for ini_path in (XDG_CONFIG_HOME / "gtk-3.0" / "settings.ini", XDG_CONFIG_HOME / "gtk-4.0" / "settings.ini"):
+            if not ini_path.is_file():
+                continue
+            try:
+                lines = ini_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                out_lines: list[str] = []
+                replaced = False
+                for line in lines:
+                    if line.strip().startswith("gtk-decoration-layout"):
+                        out_lines.append(f"gtk-decoration-layout={layout_val}")
+                        replaced = True
+                    else:
+                        out_lines.append(line)
+                if not replaced:
+                    out_lines.append(f"gtk-decoration-layout={layout_val}")
+                atomic_write_text(ini_path, "\n".join(out_lines) + "\n")
+            except OSError:
+                pass
+        self._show_toast(f"窗口按钮排布已切换为 {label_txt}")
 
     def _on_mutter_primary_toggled(self, sw: Gtk.Switch, _pspec: Any) -> None:
         if self._loading:
@@ -2924,6 +2996,12 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             i = self._panel_max_mode_dd.get_selected()
             if 0 <= i < len(PANEL_MAX_MODE_OPTIONS):
                 max_mode = PANEL_MAX_MODE_OPTIONS[i][0]
+        clock_pos = "center"
+        if self._panel_clock_pos_dd is not None:
+            i = self._panel_clock_pos_dd.get_selected()
+            if 0 <= i < len(PANEL_CLOCK_POS_OPTIONS):
+                clock_pos = PANEL_CLOCK_POS_OPTIONS[i][0]
+        cc_enabled = bool(self._control_center_sw.get_active()) if self._control_center_sw is not None else False
         tray_mono = True if (self._tray_mono_sw is None or self._tray_mono_sw.get_active()) else False
 
         update_kv_file(
@@ -2941,6 +3019,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 "panel_idle_bg_mode": idle_bg,
                 "panel_idle_fg_mode": idle_fg,
                 "panel_max_mode": max_mode,
+                "panel_clock_position": clock_pos,
+                "control_center_enabled": "true" if cc_enabled else "false",
                 "wingpanel_popover_animation": "true" if self._wp_popover_anim_sw.get_active() else "false",
                 "wingpanel_touch_black": "true" if self._wp_touch_black_sw.get_active() else "false",
                 "wingpanel_overlap_autohide": "true" if self._wp_overlap_autohide_sw.get_active() else "false",

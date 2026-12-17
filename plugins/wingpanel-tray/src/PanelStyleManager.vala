@@ -20,7 +20,19 @@ namespace Tray {
         private string idle_bg_mode = "auto";      // auto | transparent | frosted-dark | frosted-light
         private string idle_fg_mode = "auto";      // auto | white | black
         private string max_mode = "auto";          // auto | light | dark
+        private string clock_position = "center";  // center | right
         private bool system_is_dark = false;
+
+#if WINGPANEL_GTK3
+        private weak Gtk.Box? panel_box = null;
+        private Gtk.Widget? clock_bar = null;
+#else
+        private weak Gtk.CenterBox? panel_center_box = null;
+        private Gtk.Widget? clock_bar = null;
+        private Gtk.Widget? right_bar = null;
+        private Gtk.Box? right_clock_wrapper = null;
+#endif
+        private uint clock_retry_id = 0;
 
         public static PanelStyleManager get_default () {
             if (instance == null) {
@@ -234,6 +246,7 @@ namespace Tray {
             string new_idle_bg = "auto";
             string new_idle_fg = "auto";
             string new_max = "auto";
+            string new_clock_pos = "center";
 
             try {
                 string contents = "";
@@ -266,6 +279,11 @@ namespace Tray {
                                     new_max = v;
                                 }
                                 break;
+                            case "panel_clock_position":
+                                if (v == "center" || v == "right") {
+                                    new_clock_pos = v;
+                                }
+                                break;
                         }
                     }
                 }
@@ -276,7 +294,153 @@ namespace Tray {
             idle_bg_mode = new_idle_bg;
             idle_fg_mode = new_idle_fg;
             max_mode = new_max;
+            clock_position = new_clock_pos;
             apply_css ();
+            apply_clock_position ();
+        }
+
+#if WINGPANEL_GTK3
+        private bool locate_panel_clock_containers () {
+            if (panel_box != null && clock_bar != null) {
+                return true;
+            }
+            foreach (unowned Gtk.Window win in Gtk.Window.list_toplevels ()) {
+                var found = find_gtk3_panel_box (win);
+                if (found != null) {
+                    var center_w = found.get_center_widget ();
+                    if (center_w != null) {
+                        panel_box = found;
+                        clock_bar = center_w;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private Gtk.Box? find_gtk3_panel_box (Gtk.Widget widget) {
+            if (widget is Gtk.Box) {
+                var box = (Gtk.Box) widget;
+                if (box.orientation == Gtk.Orientation.HORIZONTAL && box.get_center_widget () != null) {
+                    return box;
+                }
+            }
+            if (widget is Gtk.Container) {
+                foreach (unowned Gtk.Widget child in ((Gtk.Container) widget).get_children ()) {
+                    var res = find_gtk3_panel_box (child);
+                    if (res != null) {
+                        return res;
+                    }
+                }
+            }
+            return null;
+        }
+#else
+        private bool locate_panel_clock_containers () {
+            if (panel_center_box != null && clock_bar != null && right_bar != null) {
+                return true;
+            }
+            var toplevels = Gtk.Window.get_toplevels ();
+            for (uint i = 0; i < toplevels.get_n_items (); i++) {
+                var win = toplevels.get_item (i) as Gtk.Widget;
+                if (win == null) {
+                    continue;
+                }
+                var cb = find_gtk4_center_box (win);
+                if (cb != null && cb.get_center_widget () != null && cb.get_end_widget () != null) {
+                    panel_center_box = cb;
+                    clock_bar = cb.get_center_widget ();
+                    right_bar = cb.get_end_widget ();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private Gtk.CenterBox? find_gtk4_center_box (Gtk.Widget widget) {
+            if (widget is Gtk.CenterBox) {
+                return (Gtk.CenterBox) widget;
+            }
+            for (var child = widget.get_first_child (); child != null; child = child.get_next_sibling ()) {
+                var res = find_gtk4_center_box (child);
+                if (res != null) {
+                    return res;
+                }
+            }
+            return null;
+        }
+#endif
+
+        private void apply_clock_position () {
+            if (!locate_panel_clock_containers ()) {
+                if (clock_retry_id == 0) {
+                    clock_retry_id = Timeout.add (250, () => {
+                        clock_retry_id = 0;
+                        if (locate_panel_clock_containers ()) {
+                            apply_clock_position ();
+                        }
+                        return Source.REMOVE;
+                    });
+                }
+                return;
+            }
+
+            bool want_right = (clock_position == "right");
+#if WINGPANEL_GTK3
+            if (panel_box == null || clock_bar == null) {
+                return;
+            }
+            if (want_right) {
+                if (panel_box.get_center_widget () == clock_bar) {
+                    panel_box.set_center_widget (null);
+                    panel_box.pack_end (clock_bar, false, false, 0);
+                    panel_box.reorder_child (clock_bar, 0);
+                    clock_bar.show ();
+                }
+            } else {
+                if (panel_box.get_center_widget () != clock_bar) {
+                    if (clock_bar.get_parent () == panel_box) {
+                        panel_box.remove (clock_bar);
+                    }
+                    panel_box.set_center_widget (clock_bar);
+                    clock_bar.show ();
+                }
+            }
+#else
+            if (panel_center_box == null || clock_bar == null || right_bar == null) {
+                return;
+            }
+            if (want_right) {
+                if (panel_center_box.get_center_widget () == clock_bar) {
+                    panel_center_box.set_center_widget (null);
+                    panel_center_box.set_end_widget (null);
+                    if (right_clock_wrapper == null) {
+                        right_clock_wrapper = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 4);
+                    }
+                    if (right_bar.get_parent () == null) {
+                        right_clock_wrapper.append (right_bar);
+                    }
+                    if (clock_bar.get_parent () == null) {
+                        right_clock_wrapper.append (clock_bar);
+                    }
+                    panel_center_box.set_end_widget (right_clock_wrapper);
+                }
+            } else {
+                if (panel_center_box.get_center_widget () != clock_bar) {
+                    if (right_clock_wrapper != null) {
+                        if (clock_bar.get_parent () == right_clock_wrapper) {
+                            right_clock_wrapper.remove (clock_bar);
+                        }
+                        if (right_bar.get_parent () == right_clock_wrapper) {
+                            right_clock_wrapper.remove (right_bar);
+                        }
+                        panel_center_box.set_end_widget (null);
+                    }
+                    panel_center_box.set_center_widget (clock_bar);
+                    panel_center_box.set_end_widget (right_bar);
+                }
+            }
+#endif
         }
 
         private void sync_gala_wingpanel_blur (bool active) {
