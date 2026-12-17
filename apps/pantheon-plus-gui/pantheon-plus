@@ -1835,7 +1835,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         ]
         wp_specs = [
             ("系统托盘指示器", "AppIndicator / StatusNotifier", os.path.join(wp_dir, "libtray.so")),
-            ("半拟物控制中心", "类 macOS 快捷控制面板", os.path.join(wp_dir, "libcontrolcenter.so")),
+            ("原生合并控制中心", "合并网络、音量与系统快捷控制", os.path.join(wp_dir, "libcontrolcenter.so")),
             ("中文自然时段时钟", "凌晨 / 上午 / 下午 / 晚上", os.path.join(wp_dir, "libdatetime.so")),
             ("音频与媒体控制指示器", "PipeWire / MPRIS 音量与播放", os.path.join(wp_dir, "libsound.so")),
         ]
@@ -2068,7 +2068,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
 
         self._control_center_sw = Gtk.Switch()
         self._control_center_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_wp.append(make_setting_row("启用控制中心指示器", "仿 macOS 排布的半拟物快捷控制面板", self._control_center_sw)[0])
+        card_wp.append(make_setting_row("启用合并控制中心", "合并音量、网络与快捷控制的 Pantheon 原生控制中心（保留独立蓝牙与最右通知）", self._control_center_sw)[0])
 
         self._hide_app_icon_sw = Gtk.Switch()
         self._hide_app_icon_sw.connect("notify::active", self._on_hide_app_icon_toggled)

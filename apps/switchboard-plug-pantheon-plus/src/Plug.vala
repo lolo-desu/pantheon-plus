@@ -302,8 +302,8 @@ namespace PantheonPlusPlug {
             var cc_sec = page.add_section ("控制中心与时间");
             control_center_sw = UiHelpers.add_switch_row (
                 cc_sec,
-                "启用控制中心指示器",
-                "仿 macOS 排布、Pantheon 半拟物风格的快捷控制面板"
+                "启用合并控制中心",
+                "合并音量、网络与快捷控制的 Pantheon 原生控制中心（保留独立蓝牙与最右通知）"
             );
             control_center_sw.notify["active"].connect (on_panel_conf_changed);
 
@@ -862,7 +862,7 @@ namespace PantheonPlusPlug {
             clear_listbox (wingpanel_status_list);
             string[,] wp_specs = {
                 { "系统托盘与顶栏样式", "libtray.so" },
-                { "半拟物控制中心", "libcontrolcenter.so" },
+                { "原生合并控制中心", "libcontrolcenter.so" },
                 { "中文自然时段时钟", "libdatetime.so" },
                 { "音频与媒体控制", "libsound.so" }
             };

@@ -1,0 +1,16 @@
+diff --git a/src/Services/IndicatorSorter.vala b/src/Services/IndicatorSorter.vala
+index 0000000..1111111 100644
+--- a/src/Services/IndicatorSorter.vala
++++ b/src/Services/IndicatorSorter.vala
+@@ -43,9 +43,10 @@ public class Wingpanel.Services.IndicatorSorter : Object {
+         indicator_order[Indicator.PRINTER] = 9;
+         indicator_order[Indicator.SYNC] = 10;
+         indicator_order[Indicator.POWER] = 11;
+-        indicator_order[Indicator.MESSAGES] = 12;
++        indicator_order["control-center"] = 12;
+         indicator_order[Indicator.QUICKSETTINGS] = 13;
+         indicator_order[Indicator.SESSION] = 14;
++        indicator_order[Indicator.MESSAGES] = 15;
+     }
+ 
+     public int compare_func (Wingpanel.Widgets.IndicatorEntry? a, Wingpanel.Widgets.IndicatorEntry? b) {

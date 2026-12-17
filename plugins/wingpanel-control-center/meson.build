@@ -1,12 +1,14 @@
 project(
     'wingpanel-indicator-control-center',
     'vala', 'c',
-    version: '1.0.0',
+    version: '2.0.0',
     license: 'MIT',
     meson_version: '>= 0.58.0'
 )
 
 fs = import('fs')
+cc = meson.get_compiler('c')
+m_dep = cc.find_library('m', required: false)
 
 wingpanel_pc_name = 'wingpanel-9'
 wingpanel_dep = dependency('wingpanel-9', required: false)
@@ -64,12 +66,20 @@ if wingpanel_is_gtk3
     ]
 else
     cc_sources = [
+        'src/AudioBackend.vala',
+        'src/NetworkBackend.vala',
         'src/SystemBackend.vala',
+        'src/DynamicIcons.vala',
         'src/ControlCenterGtk4.vala',
     ]
     cc_ui_deps = [
         dependency('gtk4'),
         dependency('granite-7'),
+        dependency('libpulse'),
+        dependency('libpulse-mainloop-glib'),
+        dependency('libnm'),
+        dependency('gee-0.8'),
+        dependency('cairo'),
     ]
 endif
 
@@ -82,6 +92,7 @@ shared_module(
         dependency('gio-2.0'),
         dependency('gio-unix-2.0'),
         wingpanel_dep,
+        m_dep,
     ] + cc_ui_deps,
     vala_args: cc_vala_args,
     c_args: [

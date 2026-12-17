@@ -595,7 +595,7 @@ namespace PantheonPlusPlug {
         public static void set_caffeine_active (bool active, int duration_min, string mode) {
             string bin = resolve_local_bin ("pantheon-caffeine");
             if (active) {
-                run_detached ({ bin, "on", "--duration", duration_min.to_string (), "--mode", mode });
+                run_detached ({ bin, "on", "--minutes", duration_min.to_string (), "--mode", mode });
             } else {
                 run_detached ({ bin, "off" });
             }

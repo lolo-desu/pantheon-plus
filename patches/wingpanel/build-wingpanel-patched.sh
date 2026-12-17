@@ -15,6 +15,8 @@ set -euo pipefail
 #   - Monitor hotplug / virtual-display switch width resilience (prevents null Gdk.Monitor
 #     resetting PanelWindow width_request to 0 and collapsing/centering the top bar, and
 #     re-syncs width on enter-monitor / monitor geometry & scale changes)
+#   - Deterministic right-bar indicator order: places "control-center" right after power/bluetooth
+#     and pins "messages" (notifications) permanently at the far right edge
 #
 # Installed to /usr/local/bin/io.elementary.wingpanel (ahead of /usr/bin in Gala's PATH), so it
 # survives package upgrades without touching system /usr/bin/io.elementary.wingpanel.
@@ -30,6 +32,7 @@ PATCH_ICON_THEME="${SCRIPT_DIR}/wingpanel-respect-icon-theme.patch"
 PATCH_POPOVER_FOCUS="${SCRIPT_DIR}/wingpanel-wayland-popover-focus.patch"
 PATCH_POPOVER_ANIMATION="${SCRIPT_DIR}/wingpanel-popover-animation-and-arrow.patch"
 PATCH_MONITOR_WIDTH="${SCRIPT_DIR}/wingpanel-monitor-hotplug-width-fix.patch"
+PATCH_INDICATOR_ORDER="${SCRIPT_DIR}/wingpanel-indicator-order.patch"
 
 wingpanel_parse_common_args "$@"
 require_build_tools git meson ninja valac pkg-config
@@ -47,6 +50,7 @@ git -C "$WORKDIR/src" apply "$PATCH_ICON_THEME"
 git -C "$WORKDIR/src" apply "$PATCH_POPOVER_FOCUS"
 git -C "$WORKDIR/src" apply "$PATCH_POPOVER_ANIMATION"
 git -C "$WORKDIR/src" apply "$PATCH_MONITOR_WIDTH"
+git -C "$WORKDIR/src" apply "$PATCH_INDICATOR_ORDER"
 
 wingpanel_meson_build_and_stage "$WORKDIR" -Db_pie=true
 

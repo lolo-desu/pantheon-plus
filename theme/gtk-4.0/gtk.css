@@ -53,8 +53,10 @@ panel.translucent.color-dark revealer.composited-indicator {
 
 panel revealer.composited-indicator image,
 panel revealer.composited-indicator spinner,
+panel revealer.composited-indicator drawingarea,
 panel.translucent.color-dark revealer.composited-indicator image,
-panel.translucent.color-dark revealer.composited-indicator spinner {
+panel.translucent.color-dark revealer.composited-indicator spinner,
+panel.translucent.color-dark revealer.composited-indicator drawingarea {
     -gtk-icon-shadow: none;
     filter:
         drop-shadow(0 0 1.5px alpha(black, 0.45))
@@ -70,8 +72,10 @@ panel.translucent.color-light revealer.composited-indicator {
 
 panel.color-light revealer.composited-indicator image,
 panel.color-light revealer.composited-indicator spinner,
+panel.color-light revealer.composited-indicator drawingarea,
 panel.translucent.color-light revealer.composited-indicator image,
-panel.translucent.color-light revealer.composited-indicator spinner {
+panel.translucent.color-light revealer.composited-indicator spinner,
+panel.translucent.color-light revealer.composited-indicator drawingarea {
     -gtk-icon-shadow: none;
     filter:
         drop-shadow(0 0 1.5px alpha(white, 0.45))
@@ -83,7 +87,8 @@ panel.maximized revealer.composited-indicator {
 }
 
 panel.maximized revealer.composited-indicator image,
-panel.maximized revealer.composited-indicator spinner {
+panel.maximized revealer.composited-indicator spinner,
+panel.maximized revealer.composited-indicator drawingarea {
     -gtk-icon-shadow: none;
     filter: none;
 }
@@ -185,15 +190,19 @@ panel > box > box:last-child > * > revealer.composited-indicator.system-im-indic
 }
 
 #messages\/entry > revealer.composited-indicator {
-    padding: 0 1px;
+    padding: 0 6px 0 2px;
 }
 
 #power\/entry > revealer.composited-indicator {
     padding: 0 3px;
 }
 
+#control-center\/entry > revealer.composited-indicator {
+    padding: 0 4px;
+}
+
 #quick-settings\/entry > revealer.composited-indicator {
-    padding: 0 6px 0 2px;
+    padding: 0 3px 0 2px;
 }
 
 /* -------------------------------------------------------------------------
@@ -204,14 +213,18 @@ panel > box > box:last-child > * > revealer.composited-indicator.system-im-indic
  * ------------------------------------------------------------------------- */
 panel popover button:backdrop,
 panel popover button:backdrop image,
-panel popover button:backdrop label,
 panel popover image:backdrop,
+panel popover drawingarea:backdrop,
 panel popover scale:backdrop,
 panel popover switch:backdrop,
-panel popover entry:backdrop,
-panel popover label:backdrop {
+panel popover entry:backdrop {
     filter: none;
     opacity: 1;
+}
+
+panel popover button:backdrop label,
+panel popover label:backdrop {
+    filter: none;
 }
 
 panel popover button.flat:backdrop {
