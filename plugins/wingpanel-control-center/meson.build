@@ -94,3 +94,9 @@ shared_module(
     install: true,
     install_dir: wingpanel_indicatorsdir,
 )
+
+install_data(
+    'data/control-center-symbolic.svg',
+    'data/pantheon-caffeine-symbolic.svg',
+    install_dir: join_paths(get_option('datadir'), 'icons', 'hicolor', 'scalable', 'status'),
+)
