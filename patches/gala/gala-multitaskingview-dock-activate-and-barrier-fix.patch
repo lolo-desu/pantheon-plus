@@ -276,20 +276,21 @@ index e7fc441..5e8726e 100644
          ) {
              trigger_show ();
 diff --git a/src/Widgets/MultitaskingView/MultitaskingView.vala b/src/Widgets/MultitaskingView/MultitaskingView.vala
-index 6392ba7..b1e2295 100644
+index 6392ba7..fd76a85 100644
 --- a/src/Widgets/MultitaskingView/MultitaskingView.vala
 +++ b/src/Widgets/MultitaskingView/MultitaskingView.vala
-@@ -46,6 +46,9 @@ public class Gala.MultitaskingView : Root, RootTarget {
+@@ -46,6 +46,10 @@ public class Gala.MultitaskingView : Root, RootTarget {
      private Drawing.StyleManager style_manager;
      private GlobalTrigger workspaces_trigger;
  
 +    private bool activating_window = false;
++    private Meta.Window? pending_activate_window = null;
 +    private uint open_generation = 0;
 +
  #if HAS_MUTTER49
      private Clutter.PanGesture pan_action;
  #else
-@@ -141,6 +144,11 @@ public class Gala.MultitaskingView : Root, RootTarget {
+@@ -141,6 +145,11 @@ public class Gala.MultitaskingView : Root, RootTarget {
  #endif
  
          wm.stage.add_action_full ("panel-swipe-gesture", CAPTURE, pan_action);
@@ -301,7 +302,7 @@ index 6392ba7..b1e2295 100644
      }
  
      /**
-@@ -253,6 +261,7 @@ public class Gala.MultitaskingView : Root, RootTarget {
+@@ -253,6 +262,7 @@ public class Gala.MultitaskingView : Root, RootTarget {
      public override void start_progress (GestureAction action) {
          if (!visible) {
              opened = true;
@@ -309,10 +310,30 @@ index 6392ba7..b1e2295 100644
  
              wm.background_group.hide ();
              wm.window_group.hide ();
-@@ -378,6 +387,94 @@ public class Gala.MultitaskingView : Root, RootTarget {
-         }
-     }
+@@ -329,6 +339,14 @@ public class Gala.MultitaskingView : Root, RootTarget {
+             hide ();
  
+             wm.pop_modal (modal_proxy);
++
++            if (pending_activate_window != null) {
++                var target_win = pending_activate_window;
++                pending_activate_window = null;
++                if (!target_win.minimized) {
++                    target_win.activate (display.get_current_time ());
++                }
++            }
+         }
+ 
+         if (action == SWITCH_WORKSPACE) {
+@@ -373,9 +391,97 @@ public class Gala.MultitaskingView : Root, RootTarget {
+         if (workspace != manager.get_active_workspace ()) {
+             workspace.activate (time);
+         } else {
+-            window.activate (time);
++            activate_window (window);
++        }
++    }
++
 +    private bool is_auto_close_window (Meta.Window window) {
 +        if (window.is_override_redirect () || window.is_skip_taskbar ()) {
 +            return false;
@@ -379,6 +400,7 @@ index 6392ba7..b1e2295 100644
 +        }
 +
 +        activating_window = true;
++        pending_activate_window = window;
 +
 +        if (window.minimized) {
 +            window.unminimize ();
@@ -395,16 +417,14 @@ index 6392ba7..b1e2295 100644
 +        window.activate (time);
 +
 +        if (opened) {
-+            close ();
-+        }
+             close ();
+         }
 +
 +        activating_window = false;
-+    }
-+
+     }
+ 
      public void toggle () {
-         if (!opened) {
-             open ();
-@@ -390,7 +487,7 @@ public class Gala.MultitaskingView : Root, RootTarget {
+@@ -390,7 +496,7 @@ public class Gala.MultitaskingView : Root, RootTarget {
          multitasking_gesture_controller.goto (1);
      }
  

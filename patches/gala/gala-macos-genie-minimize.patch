@@ -1,6 +1,6 @@
 diff --git a/src/Effects/GenieEffect.vala b/src/Effects/GenieEffect.vala
 new file mode 100644
-index 00000000..60da69aa
+index 0000000..60da69a
 --- /dev/null
 +++ b/src/Effects/GenieEffect.vala
 @@ -0,0 +1,296 @@
@@ -301,10 +301,10 @@ index 00000000..60da69aa
 +    }
 +}
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index e9777bdb..1e3efb73 100644
+index 75e09c8..0d8ed4e 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
-@@ -699,6 +699,25 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -730,6 +730,25 @@ public class Gala.DesktopIntegration : GLib.Object {
          window.@delete (wm.get_display ().get_current_time ());
      }
  
@@ -331,7 +331,7 @@ index e9777bdb..1e3efb73 100644
          bool active,
          uint left,
 diff --git a/src/WindowManager.vala b/src/WindowManager.vala
-index 41c2fd88..48ec1015 100644
+index b61425e..e93cded 100644
 --- a/src/WindowManager.vala
 +++ b/src/WindowManager.vala
 @@ -137,6 +137,15 @@ namespace Gala {
@@ -350,7 +350,7 @@ index 41c2fd88..48ec1015 100644
          private const int64 PENDING_EMERGE_TTL_US = 5 * 1000 * 1000;
          private const uint PENDING_EMERGE_PREVIEW_TTL_MS = 3500;
          private const int64 PENDING_EMERGE_DRAG_TTL_US = 1500 * 1000;
-@@ -354,6 +363,9 @@ namespace Gala {
+@@ -346,6 +355,9 @@ namespace Gala {
              display.grab_op_end.connect (() => {
                  has_active_wm_grab = false;
              });
@@ -360,7 +360,7 @@ index 41c2fd88..48ec1015 100644
  
              stage.show ();
  
-@@ -1067,50 +1079,166 @@ namespace Gala {
+@@ -1066,50 +1078,166 @@ namespace Gala {
              changing_size.remove (actor);
          }
  
@@ -551,7 +551,7 @@ index 41c2fd88..48ec1015 100644
              actor.set_pivot_point (0.0f, 0.0f);
              minimizing.remove (actor);
              minimize_completed (actor);
-@@ -1797,6 +1925,8 @@ namespace Gala {
+@@ -1796,6 +1924,8 @@ namespace Gala {
              }
  
              if (emerge_req != null) {
@@ -560,16 +560,22 @@ index 41c2fd88..48ec1015 100644
                  unminimizing.add (actor);
                  if (emerge_req.has_rect) {
                      var start_rect = emerge_req.preview_rect;
-@@ -1824,24 +1954,54 @@ namespace Gala {
+@@ -1823,24 +1953,60 @@ namespace Gala {
                  return;
              }
  
 -            if (window.window_type != NORMAL) {
-+            if (window.window_type != NORMAL || !Meta.Prefs.get_gnome_animations ()) {
++            bool in_overview = layout_manager != null && (
++                (layout_manager.multitasking_view != null && layout_manager.multitasking_view.visible) ||
++                (layout_manager.window_overview != null && layout_manager.window_overview.visible)
++            );
++            if (in_overview || window.window_type != NORMAL || !Meta.Prefs.get_gnome_animations ()) {
 +                cleanup_genie_effect (actor);
 +                genie_targets.remove (window);
 +                actor.opacity = 255U;
 +                actor.set_scale (1.0, 1.0);
++                actor.translation_x = 0.0f;
++                actor.translation_y = 0.0f;
 +                actor.set_pivot_point (0.0f, 0.0f);
                  unminimize_completed (actor);
                  return;
@@ -623,7 +629,7 @@ index 41c2fd88..48ec1015 100644
              unminimizing.remove (actor);
              unminimize_completed (actor);
          }
-@@ -2012,6 +2172,8 @@ namespace Gala {
+@@ -2011,6 +2177,8 @@ namespace Gala {
          public override void destroy (Meta.WindowActor actor) {
              cancel_drag_grab_handoff (actor.meta_window);
              discard_emerge_origin (actor.meta_window);
@@ -632,7 +638,7 @@ index 41c2fd88..48ec1015 100644
              actor.remove_all_transitions ();
  
              animate_destroy.begin (actor);
-@@ -2092,6 +2254,7 @@ namespace Gala {
+@@ -2091,6 +2259,7 @@ namespace Gala {
                  return;
              }
  
@@ -640,7 +646,7 @@ index 41c2fd88..48ec1015 100644
              actor.remove_all_transitions ();
              actor.opacity = 255U;
              actor.set_scale (1.0, 1.0);
-@@ -2104,6 +2267,8 @@ namespace Gala {
+@@ -2103,6 +2272,8 @@ namespace Gala {
          }
  
          public override void kill_window_effects (Meta.WindowActor actor) {
@@ -650,10 +656,10 @@ index 41c2fd88..48ec1015 100644
                  size_change_completed (actor);
              }
 diff --git a/src/meson.build b/src/meson.build
-index 22fc2151..041e9d2d 100644
+index af36d02..f993701 100644
 --- a/src/meson.build
 +++ b/src/meson.build
-@@ -23,6 +23,7 @@ gala_bin_sources = files(
+@@ -21,6 +21,7 @@ gala_bin_sources = files(
      'Dialogs/AccessDialog.vala',
      'Dialogs/CloseDialog.vala',
      'Dialogs/InhibitShortcutsDialog.vala',

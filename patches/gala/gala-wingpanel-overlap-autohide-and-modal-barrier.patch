@@ -1,5 +1,5 @@
 diff --git a/lib/Gestures/WorkspaceHideTracker.vala b/lib/Gestures/WorkspaceHideTracker.vala
-index a96862fc..29343eb4 100644
+index a96862f..29343eb 100644
 --- a/lib/Gestures/WorkspaceHideTracker.vala
 +++ b/lib/Gestures/WorkspaceHideTracker.vala
 @@ -53,9 +53,10 @@ public class Gala.WorkspaceHideTracker : Object {
@@ -27,10 +27,10 @@ index a96862fc..29343eb4 100644
          setup_window (window);
      }
 diff --git a/src/ShellClients/HideTracker.vala b/src/ShellClients/HideTracker.vala
-index 5e8726ec..1a7d9d67 100644
+index 5e8726e..667e6d1 100644
 --- a/src/ShellClients/HideTracker.vala
 +++ b/src/ShellClients/HideTracker.vala
-@@ -34,6 +34,13 @@ public class Gala.HideTracker : Object {
+@@ -34,6 +34,15 @@ public class Gala.HideTracker : Object {
      private ulong focus_window_id = 0;
      private ulong monitors_changed_id = 0;
      private ulong barrier_trigger_id = 0;
@@ -39,12 +39,14 @@ index 5e8726ec..1a7d9d67 100644
 +    private ulong grab_op_end_id = 0;
 +    private GLib.HashTable<Meta.Window, ulong> transient_unmanaged_ids =
 +        new GLib.HashTable<Meta.Window, ulong> (direct_hash, direct_equal);
++    private GLib.HashTable<Meta.Window, ulong> transient_unmanaging_ids =
++        new GLib.HashTable<Meta.Window, ulong> (direct_hash, direct_equal);
 +
 +    private bool in_grab_op = false;
  
      public HideTracker (Meta.Display display, PanelWindow panel) {
          Object (display: display, panel: panel);
-@@ -55,11 +62,17 @@ public class Gala.HideTracker : Object {
+@@ -55,11 +64,17 @@ public class Gala.HideTracker : Object {
          unowned var cursor_tracker = display.get_cursor_tracker ();
  #endif
          cursor_position_id = cursor_tracker.position_invalidated.connect (() => {
@@ -64,7 +66,7 @@ index 5e8726ec..1a7d9d67 100644
  
              if (hovered != has_pointer) {
                  hovered = has_pointer;
-@@ -69,6 +82,12 @@ public class Gala.HideTracker : Object {
+@@ -69,6 +84,12 @@ public class Gala.HideTracker : Object {
  
          window_created_id = display.window_created.connect (on_window_created);
          focus_window_id = display.notify["focus-window"].connect (check_trigger_conditions);
@@ -77,7 +79,7 @@ index 5e8726ec..1a7d9d67 100644
  
          panel_anchor_id = panel.notify["anchor"].connect (setup_barrier);
  
-@@ -88,7 +107,20 @@ public class Gala.HideTracker : Object {
+@@ -88,7 +109,26 @@ public class Gala.HideTracker : Object {
          reset_hide_timeout ();
          destroy_barrier ();
  
@@ -87,6 +89,12 @@ index 5e8726ec..1a7d9d67 100644
 +            }
 +        });
 +        transient_unmanaged_ids.remove_all ();
++        transient_unmanaging_ids.foreach ((win, id) => {
++            if (id != 0 && SignalHandler.is_connected (win, id)) {
++                SignalHandler.disconnect (win, id);
++            }
++        });
++        transient_unmanaging_ids.remove_all ();
 +        num_transients = 0;
 +
          if (panel != null) {
@@ -98,7 +106,7 @@ index 5e8726ec..1a7d9d67 100644
              if (panel_anchor_id != 0) {
                  panel.disconnect (panel_anchor_id);
                  panel_anchor_id = 0;
-@@ -123,6 +155,16 @@ public class Gala.HideTracker : Object {
+@@ -123,6 +163,16 @@ public class Gala.HideTracker : Object {
                  focus_window_id = 0;
              }
  
@@ -115,7 +123,7 @@ index 5e8726ec..1a7d9d67 100644
              if (monitors_changed_id != 0) {
                  unowned var context = display.get_context ();
                  if (context != null) {
-@@ -143,6 +185,89 @@ public class Gala.HideTracker : Object {
+@@ -143,28 +193,177 @@ public class Gala.HideTracker : Object {
          }
      }
  
@@ -202,31 +210,95 @@ index 5e8726ec..1a7d9d67 100644
 +        }
 +    }
 +
++    private static bool is_x11_dock_popup (Meta.Window panel_win, Meta.Window candidate) {
++        if (candidate == panel_win || !candidate.is_override_redirect ()) {
++            return false;
++        }
++
++        switch (candidate.window_type) {
++            case Meta.WindowType.DOCK:
++            case Meta.WindowType.TOOLTIP:
++            case Meta.WindowType.DND:
++            case Meta.WindowType.DESKTOP:
++            case Meta.WindowType.NOTIFICATION:
++                return false;
++            default:
++                break;
++        }
++
++        // Match X11 GdkX11Popup windows belonging to io.elementary.dock (which omit WM_TRANSIENT_FOR)
++        unowned var panel_cls = panel_win.get_wm_class ();
++        unowned var cand_cls = candidate.get_wm_class ();
++        if (panel_cls != null && cand_cls != null && panel_cls.ascii_casecmp (cand_cls) == 0) {
++            return true;
++        }
++
++        unowned var panel_id = panel_win.get_gtk_application_id ();
++        unowned var cand_id = candidate.get_gtk_application_id ();
++        if (panel_id != null && cand_id != null && panel_id.ascii_casecmp (cand_id) == 0) {
++            return true;
++        }
++
++        return false;
++    }
++
++    private void untrack_transient (Meta.Window w) {
++        bool was_tracked = false;
++        if (transient_unmanaged_ids.contains (w)) {
++            ulong id = transient_unmanaged_ids[w];
++            transient_unmanaged_ids.remove (w);
++            if (id != 0 && SignalHandler.is_connected (w, id)) {
++                SignalHandler.disconnect (w, id);
++            }
++            was_tracked = true;
++        }
++        if (transient_unmanaging_ids.contains (w)) {
++            ulong id = transient_unmanaging_ids[w];
++            transient_unmanaging_ids.remove (w);
++            if (id != 0 && SignalHandler.is_connected (w, id)) {
++                SignalHandler.disconnect (w, id);
++            }
++            was_tracked = true;
++        }
++        if (was_tracked) {
++            num_transients = (uint) transient_unmanaged_ids.size ();
++            check_trigger_conditions ();
++        }
++    }
++
      private void on_window_created (Meta.Window new_window) {
          InternalUtils.wait_for_window_actor (new_window, (new_window_actor) => {
              if (panel == null) {
-@@ -153,18 +278,27 @@ public class Gala.HideTracker : Object {
                  return;
              }
  
+-            if (!panel.window.is_ancestor_of_transient (new_window_actor.meta_window)) {
 +            unowned var transient_win = new_window_actor.meta_window;
++            bool is_transient = panel.window.is_ancestor_of_transient (transient_win) ||
++                (panel.anchor == BOTTOM && is_x11_dock_popup (panel.window, transient_win));
++            if (!is_transient) {
+                 return;
+             }
+ 
+-            num_transients++;
+-            check_trigger_conditions ();
 +            if (transient_unmanaged_ids.contains (transient_win)) {
 +                return;
 +            }
-+
-             num_transients++;
-             check_trigger_conditions ();
  
 -            new_window_actor.meta_window.unmanaged.connect (() => {
 -                num_transients--;
+-                check_trigger_conditions ();
 +            ulong unmanaged_id = transient_win.unmanaged.connect ((w) => {
-+                transient_unmanaged_ids.remove (w);
-+                if (num_transients > 0) {
-+                    num_transients--;
-+                }
-                 check_trigger_conditions ();
++                untrack_transient (w);
++            });
++            ulong unmanaging_id = transient_win.unmanaging.connect ((w) => {
++                untrack_transient (w);
              });
 +            transient_unmanaged_ids[transient_win] = unmanaged_id;
++            transient_unmanaging_ids[transient_win] = unmanaging_id;
++            num_transients = (uint) transient_unmanaged_ids.size ();
++            check_trigger_conditions ();
          });
      }
  
@@ -236,7 +308,7 @@ index 5e8726ec..1a7d9d67 100644
              return;
          }
  
-@@ -202,7 +336,7 @@ public class Gala.HideTracker : Object {
+@@ -202,7 +401,7 @@ public class Gala.HideTracker : Object {
      private void setup_barrier () {
          destroy_barrier ();
  
@@ -245,7 +317,7 @@ index 5e8726ec..1a7d9d67 100644
              return;
          }
  
-@@ -233,8 +367,8 @@ public class Gala.HideTracker : Object {
+@@ -233,8 +432,8 @@ public class Gala.HideTracker : Object {
              monitor_geom.x + monitor_geom.width - offset,
              monitor_geom.y,
              POSITIVE_Y,
@@ -256,7 +328,7 @@ index 5e8726ec..1a7d9d67 100644
              int.MAX,
              int.MAX
          );
-@@ -261,7 +395,7 @@ public class Gala.HideTracker : Object {
+@@ -261,7 +460,7 @@ public class Gala.HideTracker : Object {
  
      private void on_barrier_triggered () {
          // Showing panels in fullscreen is broken in X11
@@ -266,7 +338,7 @@ index 5e8726ec..1a7d9d67 100644
          }
  
 diff --git a/src/ShellClients/PanelWindow.vala b/src/ShellClients/PanelWindow.vala
-index 1e3feba8..33577996 100644
+index 1e3feba..3357799 100644
 --- a/src/ShellClients/PanelWindow.vala
 +++ b/src/ShellClients/PanelWindow.vala
 @@ -6,6 +6,12 @@
@@ -555,7 +627,7 @@ index 1e3feba8..33577996 100644
  
          return false;
 diff --git a/src/WindowManager.vala b/src/WindowManager.vala
-index d0ad6da9..99ebafa3 100644
+index c8bb40b..6b8b6a6 100644
 --- a/src/WindowManager.vala
 +++ b/src/WindowManager.vala
 @@ -99,6 +99,8 @@ namespace Gala {
@@ -567,7 +639,7 @@ index d0ad6da9..99ebafa3 100644
          private Gee.HashSet<Meta.WindowActor> minimizing = new Gee.HashSet<Meta.WindowActor> ();
          private Gee.HashSet<Meta.WindowActor> mapping = new Gee.HashSet<Meta.WindowActor> ();
          private Gee.HashSet<Meta.WindowActor> destroying = new Gee.HashSet<Meta.WindowActor> ();
-@@ -532,6 +534,7 @@ namespace Gala {
+@@ -524,6 +526,7 @@ namespace Gala {
  #else
              get_display ().disable_unredirect ();
  #endif
@@ -575,7 +647,7 @@ index d0ad6da9..99ebafa3 100644
              return proxy;
          }
  
-@@ -567,6 +570,7 @@ namespace Gala {
+@@ -555,6 +558,7 @@ namespace Gala {
              display.enable_unredirect ();
  #endif
              display.focus_default_window (display.get_current_time ());

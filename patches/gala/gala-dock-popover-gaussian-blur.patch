@@ -1,8 +1,8 @@
 diff --git a/src/Misc/BlurManager.vala b/src/Misc/BlurManager.vala
-index 594b754..2387d0c 100644
+index 594b754..bebd854 100644
 --- a/src/Misc/BlurManager.vala
 +++ b/src/Misc/BlurManager.vala
-@@ -4,17 +4,47 @@
+@@ -4,17 +4,49 @@
   */
  
  public class Gala.BlurManager : Object {
@@ -48,17 +48,19 @@ index 594b754..2387d0c 100644
 +    private const float WINGPANEL_BLUR_RADIUS = 32.0f;
 +    private const uint DOCK_POPOVER_ARM_TIMEOUT_MS = 2500;
 +    private const uint DOCK_POPOVER_REOPEN_FALLBACK_MS = 30;
-+    private const uint DOCK_POPOVER_OPEN_ANIM_MS = 230;
-+    private const uint DOCK_POPOVER_CLOSE_ANIM_MS = 140;
++    private const uint DOCK_POPOVER_OPEN_ANIM_MS = 260;
++    private const uint DOCK_POPOVER_BLUR_FADE_DELAY_MS = 75;
++    private const uint DOCK_POPOVER_BLUR_FADE_MS = 175;
++    private const uint DOCK_POPOVER_CLOSE_ANIM_MS = 100;
 +    private const uint DOCK_POPOVER_OPACITY_ANIM_MS = 140;
-+    private const float DOCK_POPOVER_MORPH_LIFT_PX = 28.0f;
-+    private const double DOCK_POPOVER_MORPH_MIN_SCALE = 0.24;
++    private const float DOCK_POPOVER_MORPH_LIFT_PX = 64.0f;
++    private const double DOCK_POPOVER_MORPH_MIN_SCALE = 0.30;
 +    private const int DOCK_POPOVER_MIN_WIDTH = 120;
 +    private const int DOCK_POPOVER_MIN_HEIGHT = 80;
  
      private static BlurManager instance;
  
-@@ -32,76 +62,796 @@ public class Gala.BlurManager : Object {
+@@ -32,76 +64,874 @@ public class Gala.BlurManager : Object {
  
      public WindowManager wm { get; construct; }
  
@@ -79,6 +81,7 @@ index 594b754..2387d0c 100644
 +    private uint wingpanel_init_idle_id = 0;
 +    private ulong window_entered_monitor_id = 0;
 +    private unowned Meta.Window? active_dock_popover = null;
++    private ulong stage_dismiss_event_id = 0;
 +    private bool wingpanel_blur_enabled = false;
  
      private BlurManager (WindowManager wm) {
@@ -145,6 +148,7 @@ index 594b754..2387d0c 100644
 +            window_entered_monitor_id = 0;
 +        }
 +
++        disconnect_popover_outside_click ();
 +        cancel_dock_popover_timers ();
 +        clear_pending_popover_watches ();
 +
@@ -357,16 +361,16 @@ index 594b754..2387d0c 100644
 +            } else if (Math.fabsf (blur_data.blur_effect.monitor_scale - ui_scale) > 1e-4f) {
 +                blur_data.blur_effect.monitor_scale = ui_scale;
 +            }
-         }
- 
++        }
++
 +        update_blur_geometry (blur_data);
 +    }
 +
 +    private void update_blur_geometry (BlurData blur_data) {
 +        if (blur_data.actor_destroyed) {
 +            return;
-+        }
-+
+         }
+ 
 +        unowned var window = blur_data.window;
          var buffer_rect = window.get_buffer_rect ();
          var frame_rect = window.get_frame_rect ();
@@ -421,6 +425,7 @@ index 594b754..2387d0c 100644
 -            parent.remove_child (actor);
 +        if (active_dock_popover == window) {
 +            active_dock_popover = null;
++            disconnect_popover_outside_click ();
          }
  
 -        blurred_windows.remove (window);
@@ -517,6 +522,8 @@ index 594b754..2387d0c 100644
 +
 +        blur_data.actor.remove_all_transitions ();
 +
++        connect_popover_outside_click ();
++
 +        if (duration > 0U && (!was_already_blurred || was_closing)) {
 +            if (!was_already_blurred) {
 +                blur_data.actor.set_scale (DOCK_POPOVER_MORPH_MIN_SCALE, DOCK_POPOVER_MORPH_MIN_SCALE);
@@ -528,13 +535,25 @@ index 594b754..2387d0c 100644
 +                blur_data.actor.visible = true;
 +            }
 +
++            // Animate geometry in exact sync with WorkspaceMorphBin (EASE_OUT_QUART, 64px lift),
++            // while delaying opacity slightly so the blur NEVER appears ahead of the expanding card.
 +            blur_data.actor.save_easing_state ();
 +            blur_data.actor.set_easing_duration (duration);
-+            blur_data.actor.set_easing_mode (Clutter.AnimationMode.EASE_OUT_CUBIC);
++            blur_data.actor.set_easing_mode (Clutter.AnimationMode.EASE_OUT_QUART);
 +            blur_data.actor.set_scale (1.0, 1.0);
 +            blur_data.actor.translation_y = 0.0f;
-+            blur_data.actor.opacity = target_opacity;
 +            blur_data.actor.restore_easing_state ();
++
++            var fade_delay = Utils.get_animation_duration (DOCK_POPOVER_BLUR_FADE_DELAY_MS);
++            var fade_dur = Utils.get_animation_duration (DOCK_POPOVER_BLUR_FADE_MS);
++            var op_trans = new Clutter.PropertyTransition ("opacity");
++            op_trans.set_from_value ((uint) blur_data.actor.opacity);
++            op_trans.set_to_value (target_opacity);
++            op_trans.set_delay (fade_delay);
++            op_trans.set_duration (fade_dur > 0U ? fade_dur : duration);
++            op_trans.set_progress_mode (Clutter.AnimationMode.EASE_OUT_CUBIC);
++            op_trans.remove_on_complete = true;
++            blur_data.actor.add_transition ("opacity", op_trans);
 +        } else {
 +            blur_data.actor.set_scale (1.0, 1.0);
 +            blur_data.actor.translation_y = 0.0f;
@@ -542,6 +561,66 @@ index 594b754..2387d0c 100644
 +        }
 +
 +        update_blur_visibility (blur_data);
++    }
++
++    private void connect_popover_outside_click () {
++        if (stage_dismiss_event_id != 0) {
++            return;
++        }
++        unowned var stage = wm.stage;
++        if (stage == null) {
++            return;
++        }
++        stage_dismiss_event_id = stage.captured_event.connect (on_stage_captured_event);
++    }
++
++    private void disconnect_popover_outside_click () {
++        if (stage_dismiss_event_id != 0) {
++            unowned var stage = wm.stage;
++            if (stage != null && SignalHandler.is_connected (stage, stage_dismiss_event_id)) {
++                SignalHandler.disconnect (stage, stage_dismiss_event_id);
++            }
++            stage_dismiss_event_id = 0;
++        }
++    }
++
++    private static bool point_in_rect (float px, float py, Mtk.Rectangle r) {
++        return r.width > 0 && r.height > 0 &&
++            px >= (float) r.x && px <= (float) (r.x + r.width) &&
++            py >= (float) r.y && py <= (float) (r.y + r.height);
++    }
++
++    private bool on_stage_captured_event (Clutter.Event event) {
++        if (active_dock_popover == null) {
++            disconnect_popover_outside_click ();
++            return Clutter.EVENT_PROPAGATE;
++        }
++
++        if (event.get_type () != Clutter.EventType.BUTTON_PRESS) {
++            return Clutter.EVENT_PROPAGATE;
++        }
++
++        float sx, sy;
++        event.get_coords (out sx, out sy);
++
++        // Inside the popover itself -> allow normal popover interaction / drag-out
++        if (point_in_rect (sx, sy, active_dock_popover.get_frame_rect ())) {
++            return Clutter.EVENT_PROPAGATE;
++        }
++
++        // Inside the Dock bar itself -> allow switching workspace tiles / clicking Dock icons
++        unowned var display = wm.get_display ();
++        if (display != null) {
++            foreach (weak Meta.Window w in display.list_all_windows ()) {
++                if (is_dock_window (w) && !is_dock_popover_window (w) && point_in_rect (sx, sy, w.get_frame_rect ())) {
++                    return Clutter.EVENT_PROPAGATE;
++                }
++            }
++        }
++
++        // Clicked anywhere outside BOTH Dock and popover -> dismiss WorkspaceGridPopover cleanly
++        DesktopIntegration.request_dock_dismiss_popovers ();
++        return Clutter.EVENT_PROPAGATE;
 +    }
 +
 +    private void fade_out_dock_popover_blur (Meta.Window window) {
@@ -655,6 +734,7 @@ index 594b754..2387d0c 100644
 +            cancel_dock_popover_timers ();
 +            clear_pending_popover_watches ();
 +
++            disconnect_popover_outside_click ();
 +            if (active_dock_popover != null) {
 +                unowned var target = active_dock_popover;
 +                active_dock_popover = null;
@@ -878,7 +958,7 @@ index 594b754..2387d0c 100644
      }
  
      private void on_size_changed (Meta.Window window) {
-@@ -110,7 +860,11 @@ public class Gala.BlurManager : Object {
+@@ -110,7 +940,11 @@ public class Gala.BlurManager : Object {
              return;
          }
  
@@ -892,10 +972,46 @@ index 594b754..2387d0c 100644
  
      //X11 only
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index 69d4207..2e49a19 100644
+index 69d4207..75e09c8 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
-@@ -716,6 +716,34 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -23,6 +23,7 @@ public class Gala.DesktopIntegration : GLib.Object {
+     public signal void workspace_removed (int index);
+     public signal void dock_icon_drag_pulled (string app_id, uint64 uid, int cursor_x, int cursor_y);
+     public signal void dock_icon_drag_released (string app_id, uint64 uid, int drop_x, int drop_y);
++    public signal void dock_dismiss_popovers ();
+ 
+     private const uint DOCK_DRAG_FAILSAFE_TIMEOUT_SECONDS = 20;
+     private const int DOCK_DRAG_PULL_THRESHOLD_PX = 84;
+@@ -48,7 +49,17 @@ public class Gala.DesktopIntegration : GLib.Object {
+     private float dock_drag_threshold = DOCK_DRAG_PULL_THRESHOLD_PX;
+     private DockPullPreviewActor? dock_drag_preview = null;
+ 
++    private static unowned DesktopIntegration? active_instance = null;
++
++    [DBus (visible = false)]
++    internal static void request_dock_dismiss_popovers () {
++        if (active_instance != null) {
++            active_instance.dock_dismiss_popovers ();
++        }
++    }
++
+     public DesktopIntegration (WindowManagerGala wm, WindowOverview window_overview) {
++        active_instance = this;
+         this.wm = wm;
+         this.window_overview = window_overview;
+         time_appeared_on_workspace = new GLib.HashTable<Meta.Window, int64?> (GLib.direct_hash, GLib.direct_equal);
+@@ -85,6 +96,9 @@ public class Gala.DesktopIntegration : GLib.Object {
+     }
+ 
+     ~DesktopIntegration () {
++        if (active_instance == this) {
++            active_instance = null;
++        }
+         cleanup_dock_icon_drag (true);
+     }
+ 
+@@ -716,6 +730,34 @@ public class Gala.DesktopIntegration : GLib.Object {
          window.@delete (wm.get_display ().get_current_time ());
      }
  
@@ -930,3 +1046,17 @@ index 69d4207..2e49a19 100644
      public RunningApplication[] get_running_applications () throws GLib.DBusError, GLib.IOError {
          RunningApplication[] returned_apps = {};
          var apps = Gala.AppSystem.get_default ().get_running_apps ();
+diff --git a/src/ShellClients/PanelWindow.vala b/src/ShellClients/PanelWindow.vala
+index 3357799..2e398d1 100644
+--- a/src/ShellClients/PanelWindow.vala
++++ b/src/ShellClients/PanelWindow.vala
+@@ -211,6 +211,9 @@ public class Gala.PanelWindow : ShellWindow, RootTarget {
+ 
+     private void hide () {
+         user_revealed = false;
++        if (anchor == BOTTOM) {
++            DesktopIntegration.request_dock_dismiss_popovers ();
++        }
+         if (!workspace_wants_hide && workspace_gesture_controller.progress == 0.0) {
+             user_gesture_controller.jump (1);
+         } else {
