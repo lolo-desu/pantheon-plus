@@ -1,5 +1,5 @@
 diff --git a/src/Misc/BlurManager.vala b/src/Misc/BlurManager.vala
-index 594b7549..c03c735d 100644
+index 594b754..3a0ac36 100644
 --- a/src/Misc/BlurManager.vala
 +++ b/src/Misc/BlurManager.vala
 @@ -4,17 +4,45 @@
@@ -56,7 +56,7 @@ index 594b7549..c03c735d 100644
  
      private static BlurManager instance;
  
-@@ -32,76 +60,664 @@ public class Gala.BlurManager : Object {
+@@ -32,76 +60,771 @@ public class Gala.BlurManager : Object {
  
      public WindowManager wm { get; construct; }
  
@@ -74,8 +74,10 @@ index 594b7549..c03c735d 100644
 +    private uint dock_popover_clip_radius = 11;
 +    private uint dock_popover_arm_timeout_id = 0;
 +    private uint dock_popover_reopen_timeout_id = 0;
++    private uint wingpanel_init_idle_id = 0;
 +    private ulong window_entered_monitor_id = 0;
 +    private unowned Meta.Window? active_dock_popover = null;
++    private bool wingpanel_blur_enabled = false;
  
      private BlurManager (WindowManager wm) {
          Object (wm: wm);
@@ -83,6 +85,8 @@ index 594b7549..c03c735d 100644
  
      construct {
 -        wm.get_display ().window_created.connect ((window) => {
++        wingpanel_blur_enabled = read_wingpanel_blur_from_conf ();
++
 +        unowned var display = wm.get_display ();
 +        display.window_created.connect ((window) => {
              window.notify["mutter-hints"].connect ((obj, pspec) => parse_mutter_hints ((Meta.Window) obj));
@@ -94,6 +98,9 @@ index 594b7549..c03c735d 100644
 +                }
 +
 +                try_attach_armed_dock_popover (window);
++                if (wingpanel_blur_enabled && is_wingpanel_window (window)) {
++                    add_blur (window, 0, 0, 0, 0, 0);
++                }
 +            });
          });
 +
@@ -106,9 +113,22 @@ index 594b7549..c03c735d 100644
 +            blur_data.blur_effect.monitor_scale = get_window_ui_scale (window);
 +            update_blur_geometry (blur_data);
 +        });
++
++        wingpanel_init_idle_id = Idle.add (() => {
++            wingpanel_init_idle_id = 0;
++            if (wingpanel_blur_enabled) {
++                set_wingpanel_blur (true);
++            }
++            return Source.REMOVE;
++        });
 +    }
 +
 +    ~BlurManager () {
++        if (wingpanel_init_idle_id != 0) {
++            Source.remove (wingpanel_init_idle_id);
++            wingpanel_init_idle_id = 0;
++        }
++
 +        if (window_entered_monitor_id != 0) {
 +            unowned var display = wm.get_display ();
 +            if (display != null && SignalHandler.is_connected (display, window_entered_monitor_id)) {
@@ -325,16 +345,16 @@ index 594b7549..c03c735d 100644
 +            } else if (Math.fabsf (blur_data.blur_effect.monitor_scale - ui_scale) > 1e-4f) {
 +                blur_data.blur_effect.monitor_scale = ui_scale;
 +            }
-+        }
-+
+         }
+ 
 +        update_blur_geometry (blur_data);
 +    }
 +
 +    private void update_blur_geometry (BlurData blur_data) {
 +        if (blur_data.actor_destroyed) {
 +            return;
-         }
- 
++        }
++
 +        unowned var window = blur_data.window;
          var buffer_rect = window.get_buffer_rect ();
          var frame_rect = window.get_frame_rect ();
@@ -740,10 +760,97 @@ index 594b7549..c03c735d 100644
 +        }
 +
 +        update_blur_visibility (blur_data);
++    }
++
++    private static bool read_wingpanel_blur_from_conf () {
++        string path = Path.build_filename (
++            Environment.get_user_config_dir (),
++            "pantheon-plus",
++            "settings.conf"
++        );
++        try {
++            string contents = "";
++            if (FileUtils.test (path, FileTest.IS_REGULAR) && FileUtils.get_contents (path, out contents)) {
++                foreach (var raw_line in contents.split ("\n")) {
++                    string line = raw_line.strip ();
++                    if (line.length == 0 || line.has_prefix ("#") || line.has_prefix (";") || line.has_prefix ("[")) {
++                        continue;
++                    }
++                    int eq = line.index_of_char ('=');
++                    if (eq <= 0) {
++                        continue;
++                    }
++                    string k = line.substring (0, eq).strip ().down ();
++                    if (k == "panel_idle_bg_mode") {
++                        string v = line.substring (eq + 1).strip ().down ();
++                        return v != "transparent";
++                    }
++                }
++            }
++        } catch (Error e) {
++            // Default to frosted auto blur on read error
++        }
++        return true;
++    }
++
++    private static bool is_wingpanel_window (Meta.Window window) {
++        if (window.window_type != Meta.WindowType.DOCK) {
++            return false;
++        }
++
++        unowned var gtk_id = window.get_gtk_application_id ();
++        if (gtk_id != null &&
++            (gtk_id.ascii_casecmp ("org.elementary.wingpanel") == 0 ||
++             gtk_id.ascii_casecmp ("io.elementary.wingpanel") == 0)) {
++            return true;
++        }
++
++        unowned var wm_class = window.get_wm_class ();
++        if (wm_class != null &&
++            (wm_class.ascii_casecmp ("io.elementary.wingpanel") == 0 ||
++             wm_class.ascii_casecmp ("org.elementary.wingpanel") == 0)) {
++            return true;
++        }
++
++        unowned var sandbox_id = window.get_sandboxed_app_id ();
++        if (sandbox_id != null &&
++            (sandbox_id.ascii_casecmp ("io.elementary.wingpanel") == 0 ||
++             sandbox_id.ascii_casecmp ("org.elementary.wingpanel") == 0)) {
++            return true;
++        }
++
++        return false;
++    }
++
++    /**
++     * Enables or disables compositor Gaussian blur (BLUR_RADIUS=12 matching Dock)
++     * behind Wingpanel's top bar when using a translucent over-wallpaper background.
++     */
++    public void set_wingpanel_blur (bool active) {
++        wingpanel_blur_enabled = active;
++        unowned var display = wm.get_display ();
++        if (display == null) {
++            return;
++        }
++
++        foreach (weak Meta.Window window in display.list_all_windows ()) {
++            if (!is_wingpanel_window (window)) {
++                continue;
++            }
++
++            if (active) {
++                unowned var actor = window.get_compositor_private () as Meta.WindowActor;
++                if (actor != null && !actor.is_destroyed ()) {
++                    add_blur (window, 0, 0, 0, 0, 0);
++                }
++            } else {
++                remove_blur (window);
++            }
++        }
      }
  
      private void on_size_changed (Meta.Window window) {
-@@ -110,7 +726,11 @@ public class Gala.BlurManager : Object {
+@@ -110,7 +833,11 @@ public class Gala.BlurManager : Object {
              return;
          }
  
@@ -757,10 +864,10 @@ index 594b7549..c03c735d 100644
  
      //X11 only
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index 02c30c50..047e0523 100644
+index 69d4207..2e49a19 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
-@@ -323,6 +323,27 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -716,6 +716,34 @@ public class Gala.DesktopIntegration : GLib.Object {
          window.@delete (wm.get_display ().get_current_time ());
      }
  
@@ -782,6 +889,13 @@ index 02c30c50..047e0523 100644
 +        unowned var blur_manager = BlurManager.get_instance ();
 +        if (blur_manager != null) {
 +            blur_manager.set_dock_popover_blur_opacity (opacity);
++        }
++    }
++
++    public void set_wingpanel_blur (bool active) throws GLib.DBusError, GLib.IOError {
++        unowned var blur_manager = BlurManager.get_instance ();
++        if (blur_manager != null) {
++            blur_manager.set_wingpanel_blur (active);
 +        }
 +    }
 +

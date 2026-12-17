@@ -14,6 +14,11 @@ namespace GalaKimpanel {
         private PanelState state;
         private LayoutResult? current_layout = null;
 
+        private const float CARD_BLUR_RADIUS = 14.0f;
+        private Clutter.Actor? blur_actor = null;
+        private Gala.BackgroundBlurEffect? blur_effect = null;
+        private float blur_clip_radius = -1.0f;
+
         private float current_scale = 1.0f;
         private float canvas_scale = 0.0f;
         private int canvas_w = 0;
@@ -59,6 +64,7 @@ namespace GalaKimpanel {
         }
 
         private void on_actor_destroy () {
+            destroy_blur_actor ();
             if (focus_window_sig_id != 0) {
                 unowned Meta.Display? display = wm.get_display ();
                 if (display != null) {
@@ -66,6 +72,78 @@ namespace GalaKimpanel {
                 }
                 focus_window_sig_id = 0;
             }
+        }
+
+        private void destroy_blur_actor () {
+            if (blur_actor != null) {
+                if (blur_effect != null) {
+                    blur_actor.remove_effect (blur_effect);
+                    blur_effect = null;
+                }
+                unowned Clutter.Actor? parent = blur_actor.get_parent ();
+                if (parent != null) {
+                    parent.remove_child (blur_actor);
+                }
+                blur_actor.destroy ();
+                blur_actor = null;
+            }
+            blur_clip_radius = -1.0f;
+        }
+
+        private void sync_blur_actor () {
+            if (!visible || !state.blur_enabled || current_layout == null) {
+                if (blur_actor != null) {
+                    blur_actor.visible = false;
+                }
+                return;
+            }
+
+            unowned Clutter.Actor? parent = get_parent ();
+            if (parent == null) {
+                return;
+            }
+
+            float target_radius = (float) current_layout.card_radius;
+            if (blur_actor == null) {
+                blur_actor = new Clutter.Actor ();
+                blur_actor.reactive = false;
+                blur_effect = new Gala.BackgroundBlurEffect (CARD_BLUR_RADIUS, target_radius, current_scale);
+                blur_clip_radius = target_radius;
+                blur_actor.add_effect (blur_effect);
+                parent.insert_child_below (blur_actor, this);
+            } else {
+                if (blur_effect == null || Math.fabsf (blur_clip_radius - target_radius) > 0.1f) {
+                    if (blur_effect != null) {
+                        blur_actor.remove_effect (blur_effect);
+                    }
+                    blur_effect = new Gala.BackgroundBlurEffect (CARD_BLUR_RADIUS, target_radius, current_scale);
+                    blur_clip_radius = target_radius;
+                    blur_actor.add_effect (blur_effect);
+                } else if (Math.fabsf (blur_effect.monitor_scale - current_scale) > 0.001f) {
+                    blur_effect.monitor_scale = current_scale;
+                }
+
+                if (blur_actor.get_parent () != parent) {
+                    unowned Clutter.Actor? old_parent = blur_actor.get_parent ();
+                    if (old_parent != null) {
+                        old_parent.remove_child (blur_actor);
+                    }
+                    parent.insert_child_below (blur_actor, this);
+                } else {
+                    parent.set_child_below_sibling (blur_actor, this);
+                }
+            }
+
+            blur_actor.set_position (
+                this.x + (float) current_layout.card_x,
+                this.y + (float) current_layout.card_y
+            );
+            blur_actor.set_size (
+                (float) current_layout.card_w,
+                (float) current_layout.card_h
+            );
+            blur_actor.visible = true;
+            blur_actor.queue_redraw ();
         }
 
         private void on_focus_window_changed () {
@@ -161,9 +239,11 @@ namespace GalaKimpanel {
                     if (!apply_canvas_geometry ()) {
                         canvas.invalidate ();
                     }
+                    sync_blur_actor ();
                     queue_redraw ();
                 } else {
                     reposition_with_spot (spot, mon_idx);
+                    sync_blur_actor ();
                 }
             }
         }
@@ -188,6 +268,7 @@ namespace GalaKimpanel {
             if (parent != null) {
                 parent.set_child_above_sibling (this, null);
             }
+            sync_blur_actor ();
 
             if (!already_drawn) {
                 canvas.invalidate ();
@@ -204,6 +285,9 @@ namespace GalaKimpanel {
             state.hovered_prev = false;
             state.hovered_next = false;
 
+            if (blur_actor != null) {
+                blur_actor.visible = false;
+            }
             if (visible) {
                 visible = false;
                 visibility_toggled (false);
@@ -214,6 +298,7 @@ namespace GalaKimpanel {
             if (!visible || current_layout == null) {
                 return;
             }
+            sync_blur_actor ();
             canvas.invalidate ();
             queue_redraw ();
         }

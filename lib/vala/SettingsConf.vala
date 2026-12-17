@@ -94,6 +94,19 @@ namespace PantheonPlus.SettingsConf {
         return fallback;
     }
 
+    internal bool get_bool (
+        string path,
+        string key,
+        bool fallback,
+        bool lowercase_keys = true
+    ) {
+        string? raw = get_string (path, key, lowercase_keys);
+        if (raw == null || raw.length == 0) {
+            return fallback;
+        }
+        return parse_bool (raw, fallback);
+    }
+
     internal bool parse_bool (string val, bool fallback) {
         string low = val.strip ().down ();
         if (low == "true" || low == "1" || low == "yes" || low == "on") {
@@ -149,6 +162,7 @@ namespace PantheonPlus.SettingsConf {
                 return;
             }
             bool relevant_event = (
+                ev == FileMonitorEvent.CHANGED ||
                 ev == FileMonitorEvent.CHANGES_DONE_HINT ||
                 ev == FileMonitorEvent.CREATED ||
                 ev == FileMonitorEvent.DELETED ||

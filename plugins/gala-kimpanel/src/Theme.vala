@@ -98,18 +98,27 @@ namespace GalaKimpanel {
         public Rgba chevron_color;
         public Rgba divider_color;
 
-        public static ThemePalette for_scheme (bool dark) {
+        public static ThemePalette for_scheme (bool dark, bool translucent = false) {
             var p = new ThemePalette ();
             p.is_dark = dark;
 
             if (!dark) {
                 // elementary-pantheon (Light)
-                p.card_bg_top = Rgba.from_hex (0xfcfcfc);
-                p.card_bg_bottom = Rgba.from_hex (0xf7f7f7);
-                p.card_border = Rgba (0.0, 0.0, 0.0, 0.20);
-                p.card_bevel_top = Rgba (1.0, 1.0, 1.0, 0.85);
-                p.card_bevel_mid = Rgba (1.0, 1.0, 1.0, 0.08);
-                p.card_bevel_bottom = Rgba (1.0, 1.0, 1.0, 0.05);
+                if (translucent) {
+                    p.card_bg_top = Rgba.from_hex (0xfafafa, 0.72);
+                    p.card_bg_bottom = Rgba.from_hex (0xf1f1f4, 0.66);
+                    p.card_border = Rgba (0.0, 0.0, 0.0, 0.16);
+                    p.card_bevel_top = Rgba (1.0, 1.0, 1.0, 0.76);
+                    p.card_bevel_mid = Rgba (1.0, 1.0, 1.0, 0.14);
+                    p.card_bevel_bottom = Rgba (1.0, 1.0, 1.0, 0.08);
+                } else {
+                    p.card_bg_top = Rgba.from_hex (0xfcfcfc);
+                    p.card_bg_bottom = Rgba.from_hex (0xf7f7f7);
+                    p.card_border = Rgba (0.0, 0.0, 0.0, 0.20);
+                    p.card_bevel_top = Rgba (1.0, 1.0, 1.0, 0.85);
+                    p.card_bevel_mid = Rgba (1.0, 1.0, 1.0, 0.08);
+                    p.card_bevel_bottom = Rgba (1.0, 1.0, 1.0, 0.05);
+                }
 
                 p.shadow_ambient_alpha = 0.16;
                 p.shadow_contact_alpha = 0.12;
@@ -133,12 +142,21 @@ namespace GalaKimpanel {
                 p.divider_color = Rgba (0.0, 0.0, 0.0, 0.07);
             } else {
                 // elementary-pantheon-dark (Dark)
-                p.card_bg_top = Rgba.from_hex (0x383838);
-                p.card_bg_bottom = Rgba.from_hex (0x303030);
-                p.card_border = Rgba (0.0, 0.0, 0.0, 0.72);
-                p.card_bevel_top = Rgba (1.0, 1.0, 1.0, 0.13);
-                p.card_bevel_mid = Rgba (1.0, 1.0, 1.0, 0.06);
-                p.card_bevel_bottom = Rgba (1.0, 1.0, 1.0, 0.05);
+                if (translucent) {
+                    p.card_bg_top = Rgba.from_hex (0x2c2c30, 0.72);
+                    p.card_bg_bottom = Rgba.from_hex (0x222226, 0.66);
+                    p.card_border = Rgba (0.0, 0.0, 0.0, 0.60);
+                    p.card_bevel_top = Rgba (1.0, 1.0, 1.0, 0.18);
+                    p.card_bevel_mid = Rgba (1.0, 1.0, 1.0, 0.07);
+                    p.card_bevel_bottom = Rgba (1.0, 1.0, 1.0, 0.05);
+                } else {
+                    p.card_bg_top = Rgba.from_hex (0x383838);
+                    p.card_bg_bottom = Rgba.from_hex (0x303030);
+                    p.card_border = Rgba (0.0, 0.0, 0.0, 0.72);
+                    p.card_bevel_top = Rgba (1.0, 1.0, 1.0, 0.13);
+                    p.card_bevel_mid = Rgba (1.0, 1.0, 1.0, 0.06);
+                    p.card_bevel_bottom = Rgba (1.0, 1.0, 1.0, 0.05);
+                }
 
                 p.shadow_ambient_alpha = 0.34;
                 p.shadow_contact_alpha = 0.22;
@@ -178,6 +196,7 @@ namespace GalaKimpanel {
         // pad_x_override / pad_y_override == 0.0 -> auto from ThemePalette * panel_scale
         public double pad_x_override { get; set; default = 0.0; }
         public double pad_y_override { get; set; default = 0.0; }
+        public bool blur_enabled { get; set; default = false; }
 
         public void load_from_pantheon_plus () {
             string path = PantheonPlus.SettingsConf.config_path (
@@ -187,6 +206,7 @@ namespace GalaKimpanel {
             panel_scale = PantheonPlus.SettingsConf.get_double (path, "kimpanel_scale", 1.0, 0.65, 2.0);
             pad_x_override = PantheonPlus.SettingsConf.get_double (path, "kimpanel_pad_x", 0.0, 0.0, 36.0);
             pad_y_override = PantheonPlus.SettingsConf.get_double (path, "kimpanel_pad_y", 0.0, 0.0, 24.0);
+            blur_enabled = PantheonPlus.SettingsConf.get_bool (path, "kimpanel_blur", false);
         }
 
         public void load_from_fcitx5 () {

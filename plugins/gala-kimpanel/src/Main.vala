@@ -18,6 +18,9 @@ namespace GalaKimpanel {
         private GLib.Settings? elem_color_settings = null;
         private GLib.Settings? gnome_iface_settings = null;
         private FileMonitor? settings_monitor = null;
+        private string pp_conf_path = "";
+        private uint64 pp_conf_mtime_sec = 0;
+        private uint32 pp_conf_mtime_usec = 0;
         private bool has_gnome_color_scheme = false;
         private bool has_gnome_text_scaling = false;
         private ulong style_notify_id = 0;
@@ -39,16 +42,13 @@ namespace GalaKimpanel {
             state = new PanelState ();
             apply_user_config_to_state ();
 
-            string pp_conf = PantheonPlus.SettingsConf.config_path (
+            pp_conf_path = PantheonPlus.SettingsConf.config_path (
                 Path.build_filename ("pantheon-plus", "settings.conf")
             );
-            settings_monitor = PantheonPlus.SettingsConf.watch_file (pp_conf, () => {
-                user_config.load_from_pantheon_plus ();
-                apply_user_config_to_state ();
-                if (popup != null && popup.visible) {
-                    popup.sync_from_state ();
-                }
-            }, 120);
+            record_settings_mtime ();
+            settings_monitor = PantheonPlus.SettingsConf.watch_file (pp_conf_path, () => {
+                reload_pantheon_plus_settings (true);
+            }, 80);
 
             init_color_scheme_watchers ();
 
@@ -75,6 +75,7 @@ namespace GalaKimpanel {
             });
 
             dbus_service.lookup_table_updated.connect ((labels, texts, has_prev, has_next, cursor, layout) => {
+                ensure_settings_fresh ();
                 state.labels = labels;
                 state.texts = texts;
                 state.has_prev = has_prev;
@@ -130,6 +131,9 @@ namespace GalaKimpanel {
             });
 
             dbus_service.show_lookup_table_changed.connect ((show) => {
+                if (show) {
+                    ensure_settings_fresh ();
+                }
                 if (state.show_lookup != show) {
                     state.show_lookup = show;
                     popup.sync_from_state ();
@@ -173,6 +177,54 @@ namespace GalaKimpanel {
             dbus_service.start ();
         }
 
+        private void record_settings_mtime () {
+            if (pp_conf_path.length == 0) {
+                return;
+            }
+            try {
+                var info = File.new_for_path (pp_conf_path).query_info (
+                    FileAttribute.TIME_MODIFIED + "," + FileAttribute.TIME_MODIFIED_USEC,
+                    FileQueryInfoFlags.NONE
+                );
+                pp_conf_mtime_sec = info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED);
+                pp_conf_mtime_usec = info.get_attribute_uint32 (FileAttribute.TIME_MODIFIED_USEC);
+            } catch (Error e) {
+                pp_conf_mtime_sec = 0;
+                pp_conf_mtime_usec = 0;
+            }
+        }
+
+        private void ensure_settings_fresh () {
+            if (pp_conf_path.length == 0) {
+                return;
+            }
+            try {
+                var info = File.new_for_path (pp_conf_path).query_info (
+                    FileAttribute.TIME_MODIFIED + "," + FileAttribute.TIME_MODIFIED_USEC,
+                    FileQueryInfoFlags.NONE
+                );
+                uint64 sec = info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED);
+                uint32 usec = info.get_attribute_uint32 (FileAttribute.TIME_MODIFIED_USEC);
+                if (sec != pp_conf_mtime_sec || usec != pp_conf_mtime_usec) {
+                    pp_conf_mtime_sec = sec;
+                    pp_conf_mtime_usec = usec;
+                    user_config.load_from_pantheon_plus ();
+                    apply_user_config_to_state ();
+                }
+            } catch (Error e) {
+                // ignore
+            }
+        }
+
+        private void reload_pantheon_plus_settings (bool redraw_if_visible) {
+            record_settings_mtime ();
+            user_config.load_from_pantheon_plus ();
+            apply_user_config_to_state ();
+            if (redraw_if_visible && popup != null && popup.visible) {
+                popup.sync_from_state ();
+            }
+        }
+
         private void apply_user_config_to_state () {
             state.font_desc_str = user_config.font_desc;
             state.vertical_default = user_config.vertical_candidate_list;
@@ -180,6 +232,7 @@ namespace GalaKimpanel {
             state.panel_scale = user_config.panel_scale;
             state.pad_x_override = user_config.pad_x_override;
             state.pad_y_override = user_config.pad_y_override;
+            state.blur_enabled = user_config.blur_enabled;
         }
 
         public override void destroy () {

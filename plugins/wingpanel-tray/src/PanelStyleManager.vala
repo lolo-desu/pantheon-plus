@@ -14,6 +14,7 @@ namespace Tray {
         private string config_file_path = "";
         private GLib.Settings? iface_settings = null;
         private DBusConnection? system_bus = null;
+        private DBusConnection? session_bus = null;
         private uint accounts_sub_id = 0;
 
         private string idle_bg_mode = "auto";      // auto | transparent | frosted-dark | frosted-light
@@ -278,8 +279,45 @@ namespace Tray {
             apply_css ();
         }
 
+        private void sync_gala_wingpanel_blur (bool active) {
+            if (session_bus != null) {
+                call_set_wingpanel_blur (session_bus, active);
+                return;
+            }
+            Bus.get.begin (BusType.SESSION, null, (obj, res) => {
+                try {
+                    session_bus = Bus.get.end (res);
+                    call_set_wingpanel_blur (session_bus, active);
+                } catch (Error e) {
+                    // best effort
+                }
+            });
+        }
+
+        private void call_set_wingpanel_blur (DBusConnection bus, bool active) {
+            bus.call.begin (
+                "org.pantheon.gala",
+                "/org/pantheon/gala/DesktopInterface",
+                "org.pantheon.gala.DesktopIntegration",
+                "SetWingpanelBlur",
+                new Variant ("(b)", active),
+                null,
+                DBusCallFlags.NONE,
+                1500,
+                null,
+                (obj, res) => {
+                    try {
+                        bus.call.end (res);
+                    } catch (Error e) {
+                        // Ignore on older Gala builds without SetWingpanelBlur
+                    }
+                }
+            );
+        }
+
         private void apply_css () {
             bool max_is_light = (max_mode == "light") || (max_mode == "auto" && !system_is_dark);
+            sync_gala_wingpanel_blur (idle_bg_mode != "transparent");
 
             var sb = new StringBuilder ();
 
@@ -293,7 +331,7 @@ panel.translucent > box {
 }
 """);
 
-            // 1. Idle / over-wallpaper background
+            // 1. Idle / over-wallpaper background (paired with Gala BLUR_RADIUS=12 Gaussian blur)
             if (idle_bg_mode == "transparent") {
                 sb.append ("""
 panel:not(.maximized),
@@ -308,39 +346,55 @@ panel.translucent.color-light:not(.maximized) > box {
 """);
             } else if (idle_bg_mode == "frosted-dark") {
                 sb.append ("""
+panel:not(.maximized) {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
 panel:not(.maximized) > box,
 panel.translucent:not(.maximized) > box,
 panel.translucent.color-dark:not(.maximized) > box,
 panel.translucent.color-light:not(.maximized) > box {
-    background-color: rgba(18, 18, 22, 0.42);
+    background-color: rgba(20, 20, 24, 0.44);
     background-image: none;
-    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.10);
 }
 """);
             } else if (idle_bg_mode == "frosted-light") {
                 sb.append ("""
+panel:not(.maximized) {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
 panel:not(.maximized) > box,
 panel.translucent:not(.maximized) > box,
 panel.translucent.color-dark:not(.maximized) > box,
 panel.translucent.color-light:not(.maximized) > box {
-    background-color: rgba(244, 244, 246, 0.72);
+    background-color: rgba(244, 244, 246, 0.48);
     background-image: none;
     box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.08);
 }
 """);
             } else {
-                // "auto": follow wallpaper luminance cleanly (translucent dark over dark wallpaper,
-                // translucent off-white over light wallpaper)
+                // "auto": frosted glass matching Dock, adapting to wallpaper luminance
                 sb.append ("""
-panel.translucent.color-dark:not(.maximized) > box {
-    background-color: rgba(0, 0, 0, 0.34);
+panel:not(.maximized) {
+    background-color: transparent;
     background-image: none;
     box-shadow: none;
 }
-panel.translucent.color-light:not(.maximized) > box {
-    background-color: rgba(244, 244, 246, 0.68);
+panel:not(.maximized) > box,
+panel.translucent.color-dark:not(.maximized) > box {
+    background-color: rgba(18, 18, 22, 0.42);
     background-image: none;
-    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.06);
+    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.08);
+}
+panel.color-light:not(.maximized) > box,
+panel.translucent.color-light:not(.maximized) > box {
+    background-color: rgba(244, 244, 246, 0.48);
+    background-image: none;
+    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.08);
 }
 """);
             }

@@ -44,6 +44,7 @@ namespace GalaKimpanel {
         public double panel_scale { get; set; default = 1.0; }
         public double pad_x_override { get; set; default = 0.0; }
         public double pad_y_override { get; set; default = 0.0; }
+        public bool blur_enabled { get; set; default = false; }
 
         public int hovered_candidate { get; set; default = -1; }
         public bool hovered_prev { get; set; default = false; }
@@ -276,10 +277,12 @@ namespace GalaKimpanel {
             } else if (base_font.get_size () <= 0) {
                 base_font.set_size ((int) (10.5 * Pango.SCALE));
             }
+            double pscale = (state.panel_scale > 0.0) ? state.panel_scale.clamp (0.65, 2.0) : 1.0;
             double tsf = (state.text_scaling_factor > 0.0) ? state.text_scaling_factor.clamp (0.5, 3.0) : 1.0;
             double base_size = (double) base_font.get_size ();
-            if (Math.fabs (tsf - 1.0) > 0.001) {
-                base_size = Math.round (base_size * tsf);
+            double combined_scale = tsf * pscale;
+            if (Math.fabs (combined_scale - 1.0) > 0.001) {
+                base_size = Math.round (base_size * combined_scale);
                 base_font.set_size ((int) base_size);
             }
             var label_font = base_font.copy ();
@@ -290,15 +293,14 @@ namespace GalaKimpanel {
             res.font_size_pt = base_size / (double) Pango.SCALE;
 
             // Resolve configurable card & padding geometry (strictly concentric!)
-            double pscale = (state.panel_scale > 0.0) ? state.panel_scale.clamp (0.65, 2.0) : 1.0;
             res.pill_radius = Math.round (ThemePalette.PILL_RADIUS * Math.fmin (pscale, 1.35));
             res.card_pad = Math.round (ThemePalette.CARD_PAD * pscale);
             res.card_radius = res.card_pad + res.pill_radius;
             res.text_pad_x = (state.pad_x_override > 0.0)
-                ? state.pad_x_override.clamp (4.0, 36.0)
+                ? Math.round (state.pad_x_override.clamp (4.0, 36.0) * pscale)
                 : Math.round (ThemePalette.TEXT_PAD_X * pscale);
             res.text_pad_y = (state.pad_y_override > 0.0)
-                ? state.pad_y_override.clamp (2.0, 24.0)
+                ? Math.round (state.pad_y_override.clamp (2.0, 24.0) * pscale)
                 : Math.round (ThemePalette.TEXT_PAD_Y * pscale);
             res.label_gap = Math.round (ThemePalette.LABEL_GAP * pscale);
             res.item_gap_x = Math.round (ThemePalette.ITEM_GAP_X * pscale);
@@ -705,7 +707,7 @@ namespace GalaKimpanel {
         }
 
         public static void render (Cairo.Context cr, LayoutResult layout, PanelState state, double scale = 1.0) {
-            var pal = ThemePalette.for_scheme (state.dark_mode);
+            var pal = ThemePalette.for_scheme (state.dark_mode, state.blur_enabled);
             double eff_scale = (scale > 0.0) ? scale : 1.0;
             double sw = crisp_stroke_width (eff_scale);
             double half_sw = sw * 0.5;
@@ -725,7 +727,16 @@ namespace GalaKimpanel {
             double card_w = snap_px (layout.card_x + layout.card_w, eff_scale) - card_x;
             double card_h = snap_px (layout.card_y + layout.card_h, eff_scale) - card_y;
 
-            // 2. Dual-layer soft drop shadow matching panel.svg feDropShadow
+            // 2. Dual-layer soft drop shadow matching panel.svg feDropShadow.
+            // When frosted blur is active, clip out the card interior so the drop
+            // shadow never darkens or muddies the translucent glass fill.
+            cr.save ();
+            if (state.blur_enabled) {
+                cr.set_fill_rule (Cairo.FillRule.EVEN_ODD);
+                cr.rectangle (0.0, 0.0, (double) buf_w, (double) buf_h);
+                rounded_rect_path (cr, card_x, card_y, card_w, card_h, layout.card_radius);
+                cr.clip ();
+            }
             draw_gaussian_shadow (
                 cr, buf_w, buf_h,
                 card_x, card_y, card_w, card_h,
@@ -738,6 +749,7 @@ namespace GalaKimpanel {
                 layout.card_radius,
                 ThemePalette.CONTACT_DY, ThemePalette.CONTACT_SIGMA, pal.shadow_contact_alpha
             );
+            cr.restore ();
 
             // 3. Card body fill (vertical gradient, concentric radius)
             var bg_pat = new Cairo.Pattern.linear (
