@@ -1,0 +1,444 @@
+/*
+ * Dynamic Wingpanel Top-Bar Style Manager (Light/Dark maximized bar + customizable
+ * over-wallpaper background & text/icon color, live-reloaded from settings.conf).
+ * Supports both GTK3 (wingpanel 8.0.x) and GTK4 (wingpanel-9).
+ * SPDX-License-Identifier: MIT
+ */
+
+namespace Tray {
+    public class PanelStyleManager : Object {
+        private static PanelStyleManager? instance = null;
+
+        private Gtk.CssProvider css_provider;
+        private FileMonitor? config_dir_monitor = null;
+        private string config_file_path = "";
+        private GLib.Settings? iface_settings = null;
+        private DBusConnection? system_bus = null;
+        private uint accounts_sub_id = 0;
+
+        private string idle_bg_mode = "auto";      // auto | transparent | frosted-dark | frosted-light
+        private string idle_fg_mode = "auto";      // auto | white | black
+        private string max_mode = "auto";          // auto | light | dark
+        private bool system_is_dark = false;
+
+        public static PanelStyleManager get_default () {
+            if (instance == null) {
+                instance = new PanelStyleManager ();
+            }
+            return instance;
+        }
+
+        private PanelStyleManager () {
+            css_provider = new Gtk.CssProvider ();
+#if WINGPANEL_GTK3
+            var screen = Gdk.Screen.get_default ();
+            if (screen != null) {
+                Gtk.StyleContext.add_provider_for_screen (
+                    screen,
+                    css_provider,
+                    Gtk.STYLE_PROVIDER_PRIORITY_USER + 10
+                );
+            }
+#else
+            var display = Gdk.Display.get_default ();
+            if (display != null) {
+                Gtk.StyleContext.add_provider_for_display (
+                    display,
+                    css_provider,
+                    Gtk.STYLE_PROVIDER_PRIORITY_USER + 10
+                );
+            }
+#endif
+
+            setup_color_scheme_watch ();
+            setup_config_watch ();
+            reload_and_apply ();
+        }
+
+        private void setup_color_scheme_watch () {
+            unowned var schema_source = SettingsSchemaSource.get_default ();
+            if (schema_source != null) {
+                var schema = schema_source.lookup ("org.gnome.desktop.interface", true);
+                if (schema != null && schema.has_key ("color-scheme")) {
+                    iface_settings = new GLib.Settings ("org.gnome.desktop.interface");
+                    iface_settings.changed["color-scheme"].connect (() => {
+                        refresh_system_dark_mode ();
+                    });
+                }
+            }
+
+            // Also watch elementary AccountsService PrefersColorScheme (0=default/light, 1=dark)
+            Bus.get.begin (BusType.SYSTEM, null, (obj, res) => {
+                try {
+                    system_bus = Bus.get.end (res);
+                    string user_path = "/org/freedesktop/Accounts/User%u".printf ((uint) Posix.getuid ());
+                    accounts_sub_id = system_bus.signal_subscribe (
+                        "org.freedesktop.Accounts",
+                        "org.freedesktop.DBus.Properties",
+                        "PropertiesChanged",
+                        user_path,
+                        "io.elementary.pantheon.AccountsService",
+                        DBusSignalFlags.NONE,
+                        (conn, sender, path, iface, sig, parameters) => {
+                            query_accounts_color_scheme ();
+                        }
+                    );
+                    query_accounts_color_scheme ();
+                } catch (Error e) {
+                    refresh_system_dark_mode ();
+                }
+            });
+
+            refresh_system_dark_mode ();
+        }
+
+        private void query_accounts_color_scheme () {
+            if (system_bus == null) {
+                refresh_system_dark_mode ();
+                return;
+            }
+            string user_path = "/org/freedesktop/Accounts/User%u".printf ((uint) Posix.getuid ());
+            system_bus.call.begin (
+                "org.freedesktop.Accounts",
+                user_path,
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                new Variant ("(ss)", "io.elementary.pantheon.AccountsService", "PrefersColorScheme"),
+                new VariantType ("(v)"),
+                DBusCallFlags.NONE,
+                1500,
+                null,
+                (obj, res) => {
+                    bool dark = false;
+                    bool got_accounts = false;
+                    try {
+                        var reply = system_bus.call.end (res);
+                        var inner = reply.get_child_value (0).get_variant ();
+                        if (inner.is_of_type (VariantType.INT32)) {
+                            dark = (inner.get_int32 () == 1);
+                            got_accounts = true;
+                        } else if (inner.is_of_type (VariantType.UINT32)) {
+                            dark = (inner.get_uint32 () == 1);
+                            got_accounts = true;
+                        }
+                    } catch (Error e) {
+                        // fallback to gsettings
+                    }
+                    if (!got_accounts) {
+                        dark = read_gsettings_dark ();
+                    } else if (read_gsettings_dark ()) {
+                        dark = true;
+                    }
+                    if (dark != system_is_dark) {
+                        system_is_dark = dark;
+                        sync_gtk_theme_dark_preference (dark);
+                        apply_css ();
+                    }
+                }
+            );
+        }
+
+        private void sync_gtk_theme_dark_preference (bool dark) {
+            if (iface_settings != null) {
+                string want = dark ? "prefer-dark" : "default";
+                if (iface_settings.get_string ("color-scheme") != want) {
+                    iface_settings.set_string ("color-scheme", want);
+                }
+            }
+
+            string config_home = Environment.get_user_config_dir ();
+            string[] ini_paths = {
+                Path.build_filename (config_home, "gtk-3.0", "settings.ini"),
+                Path.build_filename (config_home, "gtk-4.0", "settings.ini")
+            };
+            string want_val = dark ? "1" : "0";
+            foreach (var p in ini_paths) {
+                try {
+                    if (!FileUtils.test (p, FileTest.IS_REGULAR)) {
+                        continue;
+                    }
+                    string content = "";
+                    if (!FileUtils.get_contents (p, out content)) {
+                        continue;
+                    }
+                    var lines = content.split ("\n");
+                    var out_sb = new StringBuilder ();
+                    bool replaced = false;
+                    bool changed = false;
+                    foreach (var raw in lines) {
+                        if (raw.strip ().has_prefix ("gtk-application-prefer-dark-theme")) {
+                            string newline = "gtk-application-prefer-dark-theme=" + want_val;
+                            if (raw.strip () != newline) {
+                                changed = true;
+                            }
+                            out_sb.append (newline).append_c ('\n');
+                            replaced = true;
+                        } else if (raw != "" || out_sb.len > 0) {
+                            out_sb.append (raw).append_c ('\n');
+                        }
+                    }
+                    if (!replaced) {
+                        out_sb.append ("gtk-application-prefer-dark-theme=" + want_val + "\n");
+                        changed = true;
+                    }
+                    if (changed) {
+                        FileUtils.set_contents (p, out_sb.str.strip () + "\n");
+                    }
+                } catch (Error e) {
+                    // best effort
+                }
+            }
+        }
+
+        private bool read_gsettings_dark () {
+            if (iface_settings != null) {
+                string cs = iface_settings.get_string ("color-scheme").down ();
+                if (cs == "prefer-dark") {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void refresh_system_dark_mode () {
+            bool dark = read_gsettings_dark ();
+            if (dark != system_is_dark) {
+                system_is_dark = dark;
+                sync_gtk_theme_dark_preference (dark);
+                apply_css ();
+            }
+        }
+
+        private void setup_config_watch () {
+            string config_dir = Path.build_filename (Environment.get_user_config_dir (), "pantheon-plus");
+            config_file_path = Path.build_filename (config_dir, "settings.conf");
+            DirUtils.create_with_parents (config_dir, 0755);
+
+            try {
+                var dir_file = File.new_for_path (config_dir);
+                config_dir_monitor = dir_file.monitor_directory (FileMonitorFlags.WATCH_MOVES, null);
+                config_dir_monitor.changed.connect ((file, other_file, event_type) => {
+                    bool matches = (file != null && file.get_basename () == "settings.conf") ||
+                                   (other_file != null && other_file.get_basename () == "settings.conf");
+                    if (matches) {
+                        reload_and_apply ();
+                    }
+                });
+            } catch (Error e) {
+                // ignore
+            }
+        }
+
+        private void reload_and_apply () {
+            string new_idle_bg = "auto";
+            string new_idle_fg = "auto";
+            string new_max = "auto";
+
+            try {
+                string contents = "";
+                if (FileUtils.test (config_file_path, FileTest.IS_REGULAR) &&
+                    FileUtils.get_contents (config_file_path, out contents)) {
+                    foreach (var raw_line in contents.split ("\n")) {
+                        string line = raw_line.strip ();
+                        if (line == "" || line.has_prefix ("#") || line.has_prefix (";") || line.has_prefix ("[")) {
+                            continue;
+                        }
+                        int eq = line.index_of_char ('=');
+                        if (eq <= 0) {
+                            continue;
+                        }
+                        string k = line.substring (0, eq).strip ();
+                        string v = line.substring (eq + 1).strip ().down ();
+                        switch (k) {
+                            case "panel_idle_bg_mode":
+                                if (v == "auto" || v == "transparent" || v == "frosted-dark" || v == "frosted-light") {
+                                    new_idle_bg = v;
+                                }
+                                break;
+                            case "panel_idle_fg_mode":
+                                if (v == "auto" || v == "white" || v == "black") {
+                                    new_idle_fg = v;
+                                }
+                                break;
+                            case "panel_max_mode":
+                                if (v == "auto" || v == "light" || v == "dark") {
+                                    new_max = v;
+                                }
+                                break;
+                        }
+                    }
+                }
+            } catch (Error e) {
+                // ignore
+            }
+
+            idle_bg_mode = new_idle_bg;
+            idle_fg_mode = new_idle_fg;
+            max_mode = new_max;
+            apply_css ();
+        }
+
+        private void apply_css () {
+            bool max_is_light = (max_mode == "light") || (max_mode == "auto" && !system_is_dark);
+
+            var sb = new StringBuilder ();
+
+            // Base geometry: zero bottom margin in all states for clean flush edge
+            sb.append ("""
+panel > box,
+panel.translucent > box {
+    margin-top: 0;
+    margin-bottom: 0;
+    border-radius: 0;
+}
+""");
+
+            // 1. Idle / over-wallpaper background
+            if (idle_bg_mode == "transparent") {
+                sb.append ("""
+panel:not(.maximized),
+panel:not(.maximized) > box,
+panel.translucent:not(.maximized) > box,
+panel.translucent.color-dark:not(.maximized) > box,
+panel.translucent.color-light:not(.maximized) > box {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+""");
+            } else if (idle_bg_mode == "frosted-dark") {
+                sb.append ("""
+panel:not(.maximized) > box,
+panel.translucent:not(.maximized) > box,
+panel.translucent.color-dark:not(.maximized) > box,
+panel.translucent.color-light:not(.maximized) > box {
+    background-color: rgba(18, 18, 22, 0.42);
+    background-image: none;
+    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.08);
+}
+""");
+            } else if (idle_bg_mode == "frosted-light") {
+                sb.append ("""
+panel:not(.maximized) > box,
+panel.translucent:not(.maximized) > box,
+panel.translucent.color-dark:not(.maximized) > box,
+panel.translucent.color-light:not(.maximized) > box {
+    background-color: rgba(244, 244, 246, 0.72);
+    background-image: none;
+    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.08);
+}
+""");
+            } else {
+                // "auto": follow wallpaper luminance cleanly (translucent dark over dark wallpaper,
+                // translucent off-white over light wallpaper)
+                sb.append ("""
+panel.translucent.color-dark:not(.maximized) > box {
+    background-color: rgba(0, 0, 0, 0.34);
+    background-image: none;
+    box-shadow: none;
+}
+panel.translucent.color-light:not(.maximized) > box {
+    background-color: rgba(244, 244, 246, 0.68);
+    background-image: none;
+    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.06);
+}
+""");
+            }
+
+            // 2. Idle / over-wallpaper text & icon foreground
+            if (idle_fg_mode == "white") {
+                sb.append ("""
+panel:not(.maximized) .composited-indicator,
+panel.color-light:not(.maximized) .composited-indicator,
+panel.translucent.color-light:not(.maximized) .composited-indicator {
+    color: #ffffff;
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.70);
+}
+panel:not(.maximized) .composited-indicator image,
+panel.color-light:not(.maximized) .composited-indicator image {
+    -gtk-icon-shadow: 0 0 2px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.70);
+}
+""");
+            } else if (idle_fg_mode == "black") {
+                sb.append ("""
+panel:not(.maximized) .composited-indicator,
+panel.color-dark:not(.maximized) .composited-indicator,
+panel.translucent.color-dark:not(.maximized) .composited-indicator {
+    color: #1c1c1e;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+panel:not(.maximized) .composited-indicator image,
+panel.color-dark:not(.maximized) .composited-indicator image {
+    -gtk-icon-shadow: none;
+}
+""");
+            } else {
+                // "auto": crisp white on dark wallpaper, crisp black on light wallpaper
+                sb.append ("""
+panel.color-light:not(.maximized) .composited-indicator,
+panel.translucent.color-light:not(.maximized) .composited-indicator {
+    color: #1c1c1e;
+    text-shadow: none;
+}
+panel.color-light:not(.maximized) .composited-indicator image,
+panel.translucent.color-light:not(.maximized) .composited-indicator image {
+    -gtk-icon-shadow: none;
+}
+""");
+            }
+
+            // 3. Maximized panel style (Light mode: off-white #f3f3f3 + black text/icons; Dark mode: #161618 + white)
+            if (max_is_light) {
+                sb.append ("""
+panel.maximized,
+panel.maximized > box {
+    background-color: #f3f3f3;
+    background-image: none;
+    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.08);
+}
+panel.maximized .composited-indicator,
+panel.maximized.color-dark .composited-indicator,
+panel.maximized.color-light .composited-indicator {
+    color: #1c1c1e;
+    text-shadow: none;
+}
+panel.maximized .composited-indicator image,
+panel.maximized .composited-indicator spinner,
+panel.maximized.color-dark .composited-indicator image,
+panel.maximized.color-light .composited-indicator image {
+    -gtk-icon-shadow: none;
+}
+""");
+            } else {
+                sb.append ("""
+panel.maximized,
+panel.maximized > box {
+    background-color: #18181a;
+    background-image: none;
+    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.06);
+}
+panel.maximized .composited-indicator,
+panel.maximized.color-dark .composited-indicator,
+panel.maximized.color-light .composited-indicator {
+    color: #ffffff;
+    text-shadow: none;
+}
+panel.maximized .composited-indicator image,
+panel.maximized .composited-indicator spinner {
+    -gtk-icon-shadow: none;
+}
+""");
+            }
+
+            try {
+#if WINGPANEL_GTK3
+                css_provider.load_from_data (sb.str, -1);
+#else
+                css_provider.load_from_string (sb.str);
+#endif
+            } catch (Error e) {
+                warning ("wingpanel-tray: failed to apply panel CSS: %s", e.message);
+            }
+        }
+    }
+}

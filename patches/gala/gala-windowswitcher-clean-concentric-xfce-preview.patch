@@ -1,18 +1,19 @@
 diff --git a/src/Widgets/WindowSwitcher/WindowSwitcher.vala b/src/Widgets/WindowSwitcher/WindowSwitcher.vala
-index bcc61d5f..3aad0c34 100644
+index bcc61d5..8e1ba7c 100644
 --- a/src/Widgets/WindowSwitcher/WindowSwitcher.vala
 +++ b/src/Widgets/WindowSwitcher/WindowSwitcher.vala
-@@ -9,6 +9,9 @@
+@@ -9,6 +9,10 @@
  
  public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
      private const double GESTURE_STEP = 0.2;
-+    private const int CARD_PADDING = 8;
++    private const int CARD_PADDING = 10;
 +    private const int ICON_SPACING = 6;
++    private const int MIN_MONITOR_OFFSET = 64;
 +    private const int CARD_BORDER_RADIUS = WindowSwitcherIcon.HIGHLIGHT_BORDER_RADIUS + CARD_PADDING;
  
      public bool opened { get; private set; default = false; }
  
-@@ -18,6 +21,7 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
+@@ -18,6 +22,7 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
      private int previous_icon_index = 0;
      private bool mouse_active = true;
      private uint hover_timeout_id = 0;
@@ -20,7 +21,7 @@ index bcc61d5f..3aad0c34 100644
  
      private WindowSwitcherIcon? _current_icon = null;
      private WindowSwitcherIcon? current_icon {
-@@ -35,8 +39,9 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
+@@ -35,8 +40,9 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
                  _current_icon.grab_key_focus ();
              }
  
@@ -32,7 +33,7 @@ index bcc61d5f..3aad0c34 100644
          }
      }
  
-@@ -45,6 +50,33 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
+@@ -45,6 +51,36 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
      }
  
      construct {
@@ -42,6 +43,9 @@ index bcc61d5f..3aad0c34 100644
 +        if (caption_actor != null) {
 +            remove_child (caption_actor);
 +        }
++
++        container.x_align = Clutter.ActorAlign.CENTER;
++        container.y_align = Clutter.ActorAlign.CENTER;
 +
 +        // Replace AbstractSwitcher's effects so the outer recessed dock track uses native
 +        // Pantheon 8 frosted blur and soft grounded shadow with a 16px concentric radius.
@@ -66,7 +70,7 @@ index bcc61d5f..3aad0c34 100644
          gesture_controller = new GestureController (SWITCH_WINDOWS) {
              overshoot_upper_clamp = int.MAX,
              overshoot_lower_clamp = int.MIN,
-@@ -59,6 +91,212 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
+@@ -59,6 +95,158 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
          container.button_release_event.connect (container_mouse_release);
      }
  
@@ -106,6 +110,26 @@ index bcc61d5f..3aad0c34 100644
 +        content.invalidate ();
 +    }
 +
++    protected override void get_preferred_width (float for_height, out float min_width, out float natural_width) {
++        min_width = 0;
++
++        float layout_min = 0;
++        float layout_nat = 0;
++        if (layout_manager != null) {
++            layout_manager.get_preferred_width (this, for_height, out layout_min, out layout_nat);
++        } else {
++            float container_nat_width = 0;
++            container.get_preferred_width (for_height, null, out container_nat_width);
++            layout_nat = container_nat_width + container.margin_left + container.margin_right;
++        }
++
++        unowned var display = wm.get_display ();
++        var geom = display.get_monitor_geometry (display.get_current_monitor ());
++        var max_width = geom.width - Utils.scale_to_int (MIN_MONITOR_OFFSET * 2, monitor_scale);
++
++        natural_width = float.min (max_width, layout_nat);
++    }
++
 +    protected override void draw (Cairo.Context ctx, int width, int height) {
 +        ctx.save ();
 +        ctx.set_operator (Cairo.Operator.CLEAR);
@@ -124,8 +148,7 @@ index bcc61d5f..3aad0c34 100644
 +
 +        ctx.save ();
 +
-+        // Semi-skeuomorphic recessed dock track (Plan D) paired with BackgroundBlurEffect.
-+        // Concave vertical shading: slightly darker at top, subtly lighter toward bottom.
++        // Clean native Pantheon 8 frosted surface paired with BackgroundBlurEffect
 +        ctx.set_operator (Cairo.Operator.SOURCE);
 +        Drawing.Utilities.cairo_rounded_rectangle (
 +            ctx,
@@ -136,91 +159,24 @@ index bcc61d5f..3aad0c34 100644
 +            card_radius
 +        );
 +
-+        var track_fill = new Cairo.Pattern.linear (0.0, half_stroke, 0.0, height - half_stroke);
 +        if (is_dark) {
-+            track_fill.add_color_stop_rgba (0.0, 18.0 / 255.0, 20.0 / 255.0, 25.0 / 255.0, 0.84);
-+            track_fill.add_color_stop_rgba (0.55, 24.0 / 255.0, 27.0 / 255.0, 32.0 / 255.0, 0.83);
-+            track_fill.add_color_stop_rgba (1.0, 30.0 / 255.0, 34.0 / 255.0, 41.0 / 255.0, 0.85);
++            ctx.set_source_rgba (36.0 / 255.0, 38.0 / 255.0, 42.0 / 255.0, 0.78);
 +        } else {
-+            track_fill.add_color_stop_rgba (0.0, 208.0 / 255.0, 214.0 / 255.0, 224.0 / 255.0, 0.83);
-+            track_fill.add_color_stop_rgba (0.55, 222.0 / 255.0, 227.0 / 255.0, 234.0 / 255.0, 0.84);
-+            track_fill.add_color_stop_rgba (1.0, 233.0 / 255.0, 237.0 / 255.0, 242.0 / 255.0, 0.86);
++            ctx.set_source_rgba (244.0 / 255.0, 245.0 / 255.0, 247.0 / 255.0, 0.78);
 +        }
-+        ctx.set_source (track_fill);
 +        ctx.fill_preserve ();
 +
-+        // Realistic top inner recessed shadow clipped cleanly inside the rounded dock track
-+        ctx.save ();
-+        ctx.clip_preserve ();
++        // Crisp 1px outer hairline border
 +        ctx.set_operator (Cairo.Operator.OVER);
-+
-+        var shadow_depth = 10.0 * monitor_scale;
-+        var top_band = new Cairo.Pattern.linear (0.0, half_stroke, 0.0, half_stroke + shadow_depth);
-+        if (is_dark) {
-+            top_band.add_color_stop_rgba (0.0, 0.0, 0.0, 0.0, 0.42);
-+            top_band.add_color_stop_rgba (0.30, 0.0, 0.0, 0.0, 0.20);
-+            top_band.add_color_stop_rgba (0.68, 0.0, 0.0, 0.0, 0.05);
-+            top_band.add_color_stop_rgba (1.0, 0.0, 0.0, 0.0, 0.0);
-+        } else {
-+            top_band.add_color_stop_rgba (0.0, 12.0 / 255.0, 24.0 / 255.0, 42.0 / 255.0, 0.16);
-+            top_band.add_color_stop_rgba (0.32, 12.0 / 255.0, 24.0 / 255.0, 42.0 / 255.0, 0.08);
-+            top_band.add_color_stop_rgba (0.70, 12.0 / 255.0, 24.0 / 255.0, 42.0 / 255.0, 0.02);
-+            top_band.add_color_stop_rgba (1.0, 12.0 / 255.0, 24.0 / 255.0, 42.0 / 255.0, 0.0);
-+        }
-+        ctx.set_source (top_band);
-+        ctx.rectangle (0.0, 0.0, width, half_stroke + shadow_depth);
-+        ctx.fill ();
-+
-+        // Curved inner wall shadow wrapping the top-left / top-right rounded corners
-+        double[] wall_widths = { 10.0 * monitor_scale, 5.0 * monitor_scale, 2.2 * monitor_scale };
-+        double[] wall_alphas_dark = { 0.16, 0.22, 0.30 };
-+        double[] wall_alphas_light = { 0.055, 0.085, 0.12 };
-+        var wall_fade_h = 22.0 * monitor_scale;
-+        for (int i = 0; i < wall_widths.length; i++) {
-+            Drawing.Utilities.cairo_rounded_rectangle (
-+                ctx,
-+                half_stroke,
-+                half_stroke,
-+                width - stroke_width,
-+                height - stroke_width,
-+                card_radius
-+            );
-+            var wall_pat = new Cairo.Pattern.linear (0.0, half_stroke, 0.0, half_stroke + wall_fade_h);
-+            var alpha = is_dark ? wall_alphas_dark[i] : wall_alphas_light[i];
-+            if (is_dark) {
-+                wall_pat.add_color_stop_rgba (0.0, 0.0, 0.0, 0.0, alpha);
-+                wall_pat.add_color_stop_rgba (0.55, 0.0, 0.0, 0.0, alpha * 0.35);
-+                wall_pat.add_color_stop_rgba (1.0, 0.0, 0.0, 0.0, 0.0);
-+            } else {
-+                wall_pat.add_color_stop_rgba (0.0, 12.0 / 255.0, 26.0 / 255.0, 48.0 / 255.0, alpha);
-+                wall_pat.add_color_stop_rgba (0.55, 12.0 / 255.0, 26.0 / 255.0, 48.0 / 255.0, alpha * 0.35);
-+                wall_pat.add_color_stop_rgba (1.0, 12.0 / 255.0, 26.0 / 255.0, 48.0 / 255.0, 0.0);
-+            }
-+            ctx.set_source (wall_pat);
-+            ctx.set_line_width (wall_widths[i]);
-+            ctx.stroke ();
-+        }
-+        ctx.restore ();
-+
-+        // Crisp 1px outer dark hairline around the recessed channel
-+        ctx.set_operator (Cairo.Operator.OVER);
-+        Drawing.Utilities.cairo_rounded_rectangle (
-+            ctx,
-+            half_stroke,
-+            half_stroke,
-+            width - stroke_width,
-+            height - stroke_width,
-+            card_radius
-+        );
 +        ctx.set_line_width (stroke_width);
 +        if (is_dark) {
-+            ctx.set_source_rgba (0.0, 0.0, 0.0, 0.65);
++            ctx.set_source_rgba (0.0, 0.0, 0.0, 0.55);
 +        } else {
-+            ctx.set_source_rgba (0.0, 0.0, 0.0, 0.20);
++            ctx.set_source_rgba (0.0, 0.0, 0.0, 0.16);
 +        }
 +        ctx.stroke ();
 +
-+        // Delicate 1px bottom reflected rim catch-light (subtle full hairline + brighter bottom edge)
++        // Subtle 1px inner highlight rim
 +        var inner_inset = stroke_width * 1.5;
 +        if (width > inner_inset * 2.0 && height > inner_inset * 2.0) {
 +            Drawing.Utilities.cairo_rounded_rectangle (
@@ -231,18 +187,12 @@ index bcc61d5f..3aad0c34 100644
 +                height - inner_inset * 2.0,
 +                double.max (0.0, outer_radius - inner_inset)
 +            );
-+            var rim_pat = new Cairo.Pattern.linear (0.0, inner_inset, 0.0, height - inner_inset);
-+            if (is_dark) {
-+                rim_pat.add_color_stop_rgba (0.0, 1.0, 1.0, 1.0, 0.04);
-+                rim_pat.add_color_stop_rgba (0.65, 1.0, 1.0, 1.0, 0.06);
-+                rim_pat.add_color_stop_rgba (1.0, 1.0, 1.0, 1.0, 0.18);
-+            } else {
-+                rim_pat.add_color_stop_rgba (0.0, 1.0, 1.0, 1.0, 0.0);
-+                rim_pat.add_color_stop_rgba (0.68, 1.0, 1.0, 1.0, 0.14);
-+                rim_pat.add_color_stop_rgba (1.0, 1.0, 1.0, 1.0, 0.82);
-+            }
 +            ctx.set_line_width (stroke_width);
-+            ctx.set_source (rim_pat);
++            if (is_dark) {
++                ctx.set_source_rgba (1.0, 1.0, 1.0, 0.10);
++            } else {
++                ctx.set_source_rgba (1.0, 1.0, 1.0, 0.65);
++            }
 +            ctx.stroke ();
 +        }
 +
@@ -279,7 +229,7 @@ index bcc61d5f..3aad0c34 100644
      public void propagate (GestureTarget.UpdateType update_type, GestureAction action, double progress) {
          if (update_type != UPDATE || container.get_n_children () == 0) {
              return;
-@@ -272,14 +510,22 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
+@@ -272,14 +460,22 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
          }
  
          opened = show;
@@ -309,7 +259,7 @@ index bcc61d5f..3aad0c34 100644
          }
  
          save_easing_state ();
-@@ -293,14 +539,14 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
+@@ -293,14 +489,14 @@ public class Gala.WindowSwitcher : AbstractSwitcher, GestureTarget, RootTarget {
              return;
          }
  
@@ -330,10 +280,10 @@ index bcc61d5f..3aad0c34 100644
              } else {
                  window.activate (time);
 diff --git a/src/Widgets/WindowSwitcher/WindowSwitcherIcon.vala b/src/Widgets/WindowSwitcher/WindowSwitcherIcon.vala
-index be5c6651..3f77b07f 100644
+index be5c665..2fcd2a8 100644
 --- a/src/Widgets/WindowSwitcher/WindowSwitcherIcon.vala
 +++ b/src/Widgets/WindowSwitcher/WindowSwitcherIcon.vala
-@@ -3,18 +3,32 @@
+@@ -3,18 +3,23 @@
   * SPDX-License-Identifier: GPL-3.0-or-later
   */
  
@@ -342,15 +292,7 @@ index be5c6651..3f77b07f 100644
      private const int ICON_SIZE = 64;
 -    private const int WRAPPER_BORDER_RADIUS = 3;
 +    private const int ICON_PADDING = 8;
-+    public const int HIGHLIGHT_BORDER_RADIUS = 8;
-+    private const double KEYCAP_LIP = 2.2;
-+    private const double KEYCAP_SHADOW_MARGIN = 3.0;
-+    private const float SELECTED_ICON_LIFT = 3.5f;
-+    private const double LED_WIDTH = 18.0;
-+    private const double LED_HEIGHT = 2.5;
-+    private const uint8 FALLBACK_ACCENT_R = 0x36;
-+    private const uint8 FALLBACK_ACCENT_G = 0x89;
-+    private const uint8 FALLBACK_ACCENT_B = 0xe6;
++    public const int HIGHLIGHT_BORDER_RADIUS = 10;
  
      public Meta.Window window { get; construct; }
      public float monitor_scale { get; construct set; }
@@ -367,46 +309,29 @@ index be5c6651..3f77b07f 100644
 -                background_color = { 0, 0, 0, 0 };
 +            if (_selected != value) {
 +                _selected = value;
-+                update_selected_presentation ();
 +                content.invalidate ();
              }
  
              get_accessible ().notify_state_change (Atk.StateType.SELECTED, value);
-@@ -22,6 +36,11 @@ public class Gala.WindowSwitcherIcon : Clutter.Actor {
+@@ -22,6 +27,9 @@ public class Gala.WindowSwitcherIcon : Clutter.Actor {
          }
      }
  
 +    private WindowIcon? icon_actor = null;
-+    private ShadowEffect? keycap_shadow = null;
 +    private ulong color_scheme_id = 0;
-+    private ulong accent_color_id = 0;
 +
      public WindowSwitcherIcon (Meta.Window window, float monitor_scale) {
          Object (window: window, monitor_scale: monitor_scale);
      }
-@@ -30,29 +49,207 @@ public class Gala.WindowSwitcherIcon : Clutter.Actor {
-         layout_manager = new Clutter.BinLayout ();
-         reactive = true;
+@@ -32,27 +40,85 @@ public class Gala.WindowSwitcherIcon : Clutter.Actor {
  
-+        keycap_shadow = new ShadowEffect ("window-switcher-keycap", monitor_scale) {
-+            border_radius = HIGHLIGHT_BORDER_RADIUS,
-+            shadow_opacity = 180,
-+            enabled = false
-+        };
-+        bind_property ("monitor-scale", keycap_shadow, "monitor-scale");
-+        add_effect (keycap_shadow);
-+
          reload_icon ();
  
 -        var rounded_corners_effect = new RoundedCornersEffect (WRAPPER_BORDER_RADIUS, monitor_scale);
 -        bind_property ("monitor-scale", rounded_corners_effect, "monitor-scale");
 -        add_effect (rounded_corners_effect);
 +        unowned var style_manager = Drawing.StyleManager.get_instance ();
-+        color_scheme_id = style_manager.notify["prefers-color-scheme"].connect (() => {
-+            update_selected_presentation ();
-+            content.invalidate ();
-+        });
-+        accent_color_id = style_manager.notify["theme-accent-color"].connect (() => content.invalidate ());
++        color_scheme_id = style_manager.notify["prefers-color-scheme"].connect (() => content.invalidate ());
  
          get_accessible ().accessible_name = window.title;
          get_accessible ().accessible_role = LIST_ITEM;
@@ -415,11 +340,8 @@ index be5c6651..3f77b07f 100644
 -        notify["monitor-scale"].connect (reload_icon);
 +        notify["monitor-scale"].connect (() => {
 +            reload_icon ();
-+            update_selected_presentation ();
 +            content.invalidate ();
 +        });
-+
-+        update_selected_presentation ();
 +    }
 +
 +    public override void destroy () {
@@ -428,24 +350,8 @@ index be5c6651..3f77b07f 100644
 +            SignalHandler.disconnect (style_manager, color_scheme_id);
 +            color_scheme_id = 0;
 +        }
-+        if (accent_color_id != 0) {
-+            SignalHandler.disconnect (style_manager, accent_color_id);
-+            accent_color_id = 0;
-+        }
 +
 +        base.destroy ();
-+    }
-+
-+    private void update_selected_presentation () {
-+        var is_dark = Drawing.StyleManager.get_instance ().prefers_color_scheme == Drawing.StyleManager.ColorScheme.DARK;
-+        if (keycap_shadow != null) {
-+            keycap_shadow.shadow_opacity = is_dark ? 225 : 125;
-+            keycap_shadow.enabled = _selected;
-+        }
-+
-+        if (icon_actor != null) {
-+            icon_actor.translation_y = _selected ? -SELECTED_ICON_LIFT * monitor_scale : 0.0f;
-+        }
      }
  
      private void reload_icon () {
@@ -458,9 +364,7 @@ index be5c6651..3f77b07f 100644
              margin_top = margin,
              margin_right = margin,
              margin_bottom = margin,
--            margin_left = margin
-+            margin_left = margin,
-+            translation_y = _selected ? -SELECTED_ICON_LIFT * monitor_scale : 0.0f
+             margin_left = margin
          };
 -        add_child (icon);
 +        add_child (icon_actor);
@@ -476,133 +380,45 @@ index be5c6651..3f77b07f 100644
 +            return;
 +        }
 +
-+        unowned var style_manager = Drawing.StyleManager.get_instance ();
-+        var is_dark = style_manager.prefers_color_scheme == Drawing.StyleManager.ColorScheme.DARK;
-+        var accent = style_manager.theme_accent_color;
-+
-+        double ar, ag, ab;
-+        if (accent.red == 0 && accent.green == 0 && accent.blue == 0) {
-+            ar = FALLBACK_ACCENT_R / 255.0;
-+            ag = FALLBACK_ACCENT_G / 255.0;
-+            ab = FALLBACK_ACCENT_B / 255.0;
-+        } else {
-+            ar = accent.red / 255.0;
-+            ag = accent.green / 255.0;
-+            ab = accent.blue / 255.0;
-+        }
-+
-+        var scale = (double) monitor_scale;
++        var is_dark = Drawing.StyleManager.get_instance ().prefers_color_scheme == Drawing.StyleManager.ColorScheme.DARK;
 +        var stroke = (double) Utils.scale_to_int (1, monitor_scale);
 +        var half = stroke / 2.0;
 +        var outer_radius = (double) Utils.scale_to_int (HIGHLIGHT_BORDER_RADIUS, monitor_scale);
-+        var lip = KEYCAP_LIP * scale;
-+        var bottom_shadow = KEYCAP_SHADOW_MARGIN * scale;
-+
-+        var cap_x = half;
-+        var cap_y = half;
-+        var cap_w = double.max (stroke * 4.0, width - stroke);
-+        var cap_h = double.max (stroke * 4.0, height - stroke - lip - bottom_shadow);
-+        var cap_r = double.max (0.0, outer_radius - half);
++        var radius = double.max (0.0, outer_radius - half);
 +
 +        ctx.save ();
 +        ctx.set_operator (Cairo.Operator.OVER);
 +
-+        // Directional downward contact shadow under the raised 3D keycap (reinforces ShadowEffect)
-+        double[] shadow_offsets = { 1.0 * scale, 2.0 * scale, 2.8 * scale };
-+        double[] shadow_alphas_dark = { 0.36, 0.24, 0.12 };
-+        double[] shadow_alphas_light = { 0.16, 0.10, 0.05 };
-+        for (int i = 0; i < shadow_offsets.length; i++) {
-+            var sy = cap_y + lip + shadow_offsets[i];
-+            if (sy + cap_h <= height) {
-+                Drawing.Utilities.cairo_rounded_rectangle (ctx, cap_x, sy, cap_w, cap_h, cap_r);
-+                if (is_dark) {
-+                    ctx.set_source_rgba (0.0, 0.0, 0.0, shadow_alphas_dark[i]);
-+                } else {
-+                    ctx.set_source_rgba (12.0 / 255.0, 28.0 / 255.0, 54.0 / 255.0, shadow_alphas_light[i]);
-+                }
-+                ctx.fill ();
-+            }
-+        }
++        Drawing.Utilities.cairo_rounded_rectangle (
++            ctx,
++            half,
++            half,
++            double.max (stroke * 2.0, width - stroke),
++            double.max (stroke * 2.0, height - stroke),
++            radius
++        );
 +
-+        // Physical 3D lower keycap edge bevel (tactile underside thickness)
-+        Drawing.Utilities.cairo_rounded_rectangle (ctx, cap_x, cap_y + lip, cap_w, cap_h, cap_r);
 +        if (is_dark) {
-+            ctx.set_source_rgba (26.0 / 255.0, 30.0 / 255.0, 38.0 / 255.0, 0.98);
++            ctx.set_source_rgba (1.0, 1.0, 1.0, 0.14);
 +        } else {
-+            ctx.set_source_rgba (190.0 / 255.0, 199.0 / 255.0, 214.0 / 255.0, 0.98);
++            ctx.set_source_rgba (1.0, 1.0, 1.0, 0.72);
 +        }
-+        ctx.fill ();
++        ctx.fill_preserve ();
 +
-+        // Raised convex tactile keycap top face with vertical top-lit bevel gradient
-+        Drawing.Utilities.cairo_rounded_rectangle (ctx, cap_x, cap_y, cap_w, cap_h, cap_r);
-+        var keycap_grad = new Cairo.Pattern.linear (0.0, cap_y, 0.0, cap_y + cap_h);
-+        if (is_dark) {
-+            keycap_grad.add_color_stop_rgba (0.0, 84.0 / 255.0, 91.0 / 255.0, 104.0 / 255.0, 0.96);
-+            keycap_grad.add_color_stop_rgba (0.45, 64.0 / 255.0, 70.0 / 255.0, 81.0 / 255.0, 0.96);
-+            keycap_grad.add_color_stop_rgba (1.0, 48.0 / 255.0, 52.0 / 255.0, 61.0 / 255.0, 0.97);
-+        } else {
-+            keycap_grad.add_color_stop_rgba (0.0, 1.0, 1.0, 1.0, 0.99);
-+            keycap_grad.add_color_stop_rgba (0.55, 249.0 / 255.0, 250.0 / 255.0, 253.0 / 255.0, 0.98);
-+            keycap_grad.add_color_stop_rgba (1.0, 237.0 / 255.0, 241.0 / 255.0, 247.0 / 255.0, 0.97);
-+        }
-+        ctx.set_source (keycap_grad);
-+        ctx.fill ();
-+
-+        // Crisp 1px outer dark rim wrapping raised keycap + lower bevel
-+        Drawing.Utilities.cairo_rounded_rectangle (ctx, cap_x, cap_y, cap_w, cap_h + lip, cap_r);
 +        ctx.set_line_width (stroke);
-+        ctx.set_source_rgba (0.0, 0.0, 0.0, is_dark ? 0.72 : 0.20);
++        if (is_dark) {
++            ctx.set_source_rgba (1.0, 1.0, 1.0, 0.22);
++        } else {
++            ctx.set_source_rgba (0.0, 0.0, 0.0, 0.12);
++        }
 +        ctx.stroke ();
-+
-+        // Razor-sharp 1px top white specular bevel edge fading cleanly down the sides
-+        var inner_inset = stroke * 1.5;
-+        if (cap_w > stroke * 4.0 && cap_h > stroke * 4.0) {
-+            var inner_w = width - inner_inset * 2.0;
-+            var inner_h = cap_h - stroke * 2.0;
-+            Drawing.Utilities.cairo_rounded_rectangle (
-+                ctx,
-+                inner_inset,
-+                inner_inset,
-+                inner_w,
-+                inner_h,
-+                double.max (0.0, outer_radius - inner_inset)
-+            );
-+            var spec_grad = new Cairo.Pattern.linear (0.0, inner_inset, 0.0, inner_inset + inner_h);
-+            if (is_dark) {
-+                spec_grad.add_color_stop_rgba (0.0, 1.0, 1.0, 1.0, 0.44);
-+                spec_grad.add_color_stop_rgba (0.20, 1.0, 1.0, 1.0, 0.14);
-+                spec_grad.add_color_stop_rgba (0.85, 1.0, 1.0, 1.0, 0.06);
-+                spec_grad.add_color_stop_rgba (1.0, 1.0, 1.0, 1.0, 0.04);
-+            } else {
-+                spec_grad.add_color_stop_rgba (0.0, 1.0, 1.0, 1.0, 0.98);
-+                spec_grad.add_color_stop_rgba (0.25, 1.0, 1.0, 1.0, 0.52);
-+                spec_grad.add_color_stop_rgba (1.0, 1.0, 1.0, 1.0, 0.22);
-+            }
-+            ctx.set_line_width (stroke);
-+            ctx.set_source (spec_grad);
-+            ctx.stroke ();
-+        }
-+
-+        // Crisp Blueberry accent indicator pill at bottom center of keycap top face
-+        var led_w = LED_WIDTH * scale;
-+        var led_h = LED_HEIGHT * scale;
-+        var led_x = (width - led_w) / 2.0;
-+        var led_y = cap_y + cap_h - 4.7 * scale;
-+        if (led_y > cap_y && led_w < cap_w) {
-+            Drawing.Utilities.cairo_rounded_rectangle (ctx, led_x, led_y, led_w, led_h, led_h / 2.0);
-+            var lr = is_dark ? ar + (1.0 - ar) * 0.16 : ar;
-+            var lg = is_dark ? ag + (1.0 - ag) * 0.18 : ag;
-+            var lb = is_dark ? ab + (1.0 - ab) * 0.12 : ab;
-+            ctx.set_source_rgba (lr, lg, lb, is_dark ? 0.96 : 0.95);
-+            ctx.fill ();
-+        }
 +
 +        ctx.restore ();
      }
  }
 diff --git a/src/Widgets/WindowSwitcher/WindowSwitcherPreview.vala b/src/Widgets/WindowSwitcher/WindowSwitcherPreview.vala
 new file mode 100644
-index 00000000..58da2599
+index 0000000..58da259
 --- /dev/null
 +++ b/src/Widgets/WindowSwitcher/WindowSwitcherPreview.vala
 @@ -0,0 +1,501 @@
@@ -1108,10 +924,10 @@ index 00000000..58da2599
 +    }
 +}
 diff --git a/src/meson.build b/src/meson.build
-index 4bfb3723..b1c418f2 100644
+index 6b941f2..699653b 100644
 --- a/src/meson.build
 +++ b/src/meson.build
-@@ -82,6 +82,7 @@ gala_bin_sources = files(
+@@ -80,6 +80,7 @@ gala_bin_sources = files(
      'Widgets/WindowOverview.vala',
      'Widgets/WindowSwitcher/WindowSwitcher.vala',
      'Widgets/WindowSwitcher/WindowSwitcherIcon.vala',

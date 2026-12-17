@@ -226,10 +226,10 @@ index eea910c..224b310 100644
      protected override void activate () {
 diff --git a/src/DBus/TrayBridge.vala b/src/DBus/TrayBridge.vala
 new file mode 100644
-index 0000000..6ed4975
+index 0000000..89ce413
 --- /dev/null
 +++ b/src/DBus/TrayBridge.vala
-@@ -0,0 +1,1221 @@
+@@ -0,0 +1,1532 @@
 +/*
 + * SPDX-License-Identifier: GPL-3.0
 + *
@@ -492,10 +492,17 @@ index 0000000..6ed4975
 +        if (slash == 0) {
 +            return false;
 +        } else if (slash > 0) {
-+            bus_name = s.substring (0, slash);
++            bus_name = s.substring (0, slash).strip ();
++            // Ayatana/AppIndicator specs often use ":1.118:/org/ayatana/NotificationItem/..."
++            while (bus_name.has_suffix (":")) {
++                bus_name = bus_name.substring (0, bus_name.length - 1);
++            }
 +            object_path = s.substring (slash);
 +        } else {
 +            bus_name = s;
++            while (bus_name.has_suffix (":")) {
++                bus_name = bus_name.substring (0, bus_name.length - 1);
++            }
 +            object_path = "/StatusNotifierItem";
 +        }
 +        return bus_name != "";
@@ -820,12 +827,24 @@ index 0000000..6ed4975
 +        // Handle both Unix '/' and Windows '\' paths (for Proton/Wine apps like biubiu.exe)
 +        string normalized = cleaned.replace ("\\", "/").replace ("\"", "").replace ("'", "");
 +        string[] parts = normalized.split ("/");
-+        for (int i = parts.length - 1; i >= 0 && i >= parts.length - 2; i--) {
++        // Only take the basename (last segment) and, if meaningful, one non-generic parent folder.
++        int added = 0;
++        for (int i = parts.length - 1; i >= 0 && added < 2; i--) {
 +            string seg = parts[i].strip ();
 +            if (seg == "" || seg.has_prefix (".")) {
 +                continue;
 +            }
-+            add_normalized_variants (seg, tokens);
++            if (added == 0) {
++                add_normalized_variants (seg, tokens);
++                added++;
++            } else {
++                // Skip container directories like /opt/apps/.../files/corplink or /usr/bin/...
++                string lseg = seg.down ();
++                if (!is_generic_token (lseg)) {
++                    add_normalized_variants (seg, tokens);
++                }
++                added++;
++            }
 +        }
 +    }
 +
@@ -854,9 +873,21 @@ index 0000000..6ed4975
 +        return true;
 +    }
 +
++    public bool quit_app (DesktopAppInfo app_info) {
++        var item = find_matching_item (app_info);
++        if (item == null || connection == null) {
++            return false;
++        }
++
++        quit_item.begin (item);
++        return true;
++    }
++
 +    private TrayItem? find_matching_item (DesktopAppInfo app_info) {
-+        var candidates = extract_app_tokens (app_info);
-+        if (candidates.length == 0) {
++        var primary_tokens = new GenericArray<string> ();
++        var name_tokens = new GenericArray<string> ();
++        extract_app_tokens (app_info, primary_tokens, name_tokens);
++        if (primary_tokens.length == 0 && name_tokens.length == 0) {
 +            return null;
 +        }
 +
@@ -874,19 +905,21 @@ index 0000000..6ed4975
 +                return;
 +            }
 +
-+            int score = score_match (candidates, item);
++            int score = score_match (primary_tokens, name_tokens, item);
 +            if (score > best_score) {
 +                best_score = score;
 +                best_item = item;
 +            }
 +        });
 +
-+        return best_score >= 50 ? best_item : null;
++        return best_score >= 55 ? best_item : null;
 +    }
 +
-+    private static GenericArray<string> extract_app_tokens (DesktopAppInfo app_info) {
-+        var tokens = new GenericArray<string> ();
-+
++    private static void extract_app_tokens (
++        DesktopAppInfo app_info,
++        GenericArray<string> primary_tokens,
++        GenericArray<string> name_tokens
++    ) {
 +        // 1. Desktop ID stem (e.g., qq.desktop -> qq; com.valvesoftware.Steam -> steam)
 +        string? desktop_id = app_info.get_id ();
 +        if (desktop_id != null && desktop_id != "") {
@@ -894,14 +927,14 @@ index 0000000..6ed4975
 +            if (stem.has_suffix (".desktop")) {
 +                stem = stem.substring (0, stem.length - 8);
 +            }
-+            add_normalized_variants (stem, tokens);
++            add_normalized_variants (stem, primary_tokens);
 +
 +            if ("." in stem) {
 +                string[] segs = stem.split (".");
 +                for (int i = segs.length - 1; i >= 0; i--) {
 +                    string seg = segs[i].down ();
 +                    if (seg != "desktop" && seg != "app" && seg != "client" && !is_generic_token (seg)) {
-+                        add_normalized_variants (seg, tokens);
++                        add_normalized_variants (seg, primary_tokens);
 +                        break;
 +                    }
 +                }
@@ -911,7 +944,7 @@ index 0000000..6ed4975
 +        // 2. StartupWMClass
 +        string? wm_class = app_info.get_startup_wm_class ();
 +        if (wm_class != null && wm_class != "") {
-+            add_normalized_variants (wm_class, tokens);
++            add_normalized_variants (wm_class, primary_tokens);
 +        }
 +
 +        // 3. Exec command & path arguments (handles wrappers like qq-igpu, discord-igpu, shorin-proton-wrapper ... biubiu.exe)
@@ -928,13 +961,13 @@ index 0000000..6ed4975
 +                        if ("=" in arg && !("/" in arg) && !("\\" in arg)) {
 +                            continue;
 +                        }
-+                        extract_path_tokens (arg, tokens);
++                        extract_path_tokens (arg, primary_tokens);
 +                    }
 +                }
 +            } catch (Error e) {
 +                string? exe = app_info.get_executable ();
 +                if (exe != null) {
-+                    extract_path_tokens (exe, tokens);
++                    extract_path_tokens (exe, primary_tokens);
 +                }
 +            }
 +        }
@@ -946,25 +979,52 @@ index 0000000..6ed4975
 +            if (icon_base.has_suffix (".png") || icon_base.has_suffix (".svg") || icon_base.has_suffix (".xpm")) {
 +                icon_base = icon_base.substring (0, icon_base.length - 4);
 +            }
-+            add_normalized_variants (icon_base, tokens);
++            add_normalized_variants (icon_base, primary_tokens);
 +        }
 +
-+        // 5. Name & DisplayName
++        // 5. Name & DisplayName (stored separately so generic display names never match cmdline dirs)
 +        string? raw_name = app_info.get_string ("Name");
 +        if (raw_name != null && raw_name != "") {
-+            add_normalized_variants (raw_name, tokens);
++            add_normalized_variants (raw_name, name_tokens);
 +        }
 +        string? disp_name = app_info.get_display_name ();
 +        if (disp_name != null && disp_name != "") {
-+            add_normalized_variants (disp_name, tokens);
++            add_normalized_variants (disp_name, name_tokens);
 +        }
 +
-+        return tokens;
++        // Well-known cross-name aliases (e.g., Feishu/Lark, FeiLian/Corplink)
++        add_known_aliases (primary_tokens);
++    }
++
++    private static void add_known_aliases (GenericArray<string> tokens) {
++        bool has_feishu = array_contains (tokens, "feishu") || array_contains (tokens, "bytedance-feishu");
++        bool has_lark = array_contains (tokens, "lark") || array_contains (tokens, "larksuite");
++        if (has_feishu) {
++            add_unique_token ("lark", tokens);
++            add_unique_token ("feishu", tokens);
++        } else if (has_lark) {
++            add_unique_token ("feishu", tokens);
++        }
++
++        if (array_contains (tokens, "corplink") || array_contains (tokens, "feilian")) {
++            add_unique_token ("corplink", tokens);
++            add_unique_token ("feilian", tokens);
++        }
++    }
++
++    private static bool is_placeholder_status_icon_id (string tok) {
++        if (tok.has_prefix ("chrome_status_icon") ||
++            tok.has_prefix ("chromium_status_icon") ||
++            tok.has_prefix ("electron_status_icon") ||
++            tok.has_prefix ("status_icon")) {
++            return true;
++        }
++        return false;
 +    }
 +
 +    private static void add_normalized_variants (string raw, GenericArray<string> list) {
 +        string base_tok = raw.strip ().down ();
-+        if (base_tok == "") {
++        if (base_tok == "" || is_placeholder_status_icon_id (base_tok)) {
 +            return;
 +        }
 +
@@ -974,6 +1034,7 @@ index 0000000..6ed4975
 +        string[] suffixes = {
 +            ".desktop", ".exe", ".bin", ".sh", ".appimage",
 +            "-igpu", "-dgpu", "-wayland", "-x11", "-bin", "-wrapper", "-desktop",
++            "-stable", "-beta", "-dev", "-canary",
 +            "-symbolic", "_tray_mono", "_tray", "-tray", "-panel",
 +            "webhelper", "-helper", "_helper"
 +        };
@@ -992,6 +1053,8 @@ index 0000000..6ed4975
 +        }
 +
 +        // Electron style: "Antigravity_status_icon_1" -> "antigravity"
++        // (Generic "chrome_status_icon_1" was already filtered out above so Electron apps
++        // never falsely match Google Chrome.)
 +        int si = cur.index_of ("_status_icon");
 +        if (si >= 2) {
 +            add_unique_token (cur.substring (0, si), list);
@@ -1097,13 +1160,66 @@ index 0000000..6ed4975
 +            case "gala":
 +            case "systemd":
 +            case "public":
++            case "files":
++            case "file":
++            case "res":
++            case "resources":
++            case "data":
++            case "sbin":
++            case "libexec":
++            case "lib64":
++            case "src":
++            case "dist":
++            case "build":
++            case "release":
++            case "debug":
++            case "runtime":
++            case "program":
++            case "chrome":
++            case "chromium":
++            case "browser":
++            case "editor":
++            case "terminal":
++            case "settings":
++            case "system":
++            case "manager":
++            case "monitor":
++            case "window":
++            case "tools":
++            case "utils":
++            case "common":
++            case "core":
++            case "main":
++            case "host":
++            case "agent":
++            case "plugin":
++            case "module":
++            case "server":
++            case "worker":
++            case "gui":
++            case "cli":
++            case "ui":
++            case "current":
++            case "latest":
++            case "version":
++            case "stable":
++            case "beta":
++            case "nightly":
++            case "canary":
++            case "x64":
++            case "amd64":
++            case "x86_64":
 +                return true;
 +            default:
 +                return false;
 +        }
 +    }
 +
-+    private static int score_match (GenericArray<string> app_tokens, TrayItem item) {
++    private static int score_match (
++        GenericArray<string> primary_tokens,
++        GenericArray<string> name_tokens,
++        TrayItem item
++    ) {
 +        var id_tokens = new GenericArray<string> ();
 +        add_normalized_variants (item.id, id_tokens);
 +
@@ -1124,8 +1240,8 @@ index 0000000..6ed4975
 +
 +        int best = 0;
 +
-+        for (uint i = 0; i < app_tokens.length; i++) {
-+            string tok = app_tokens[i];
++        for (uint i = 0; i < primary_tokens.length; i++) {
++            string tok = primary_tokens[i];
 +            int s = 0;
 +
 +            if (array_contains (id_tokens, tok)) {
@@ -1147,16 +1263,42 @@ index 0000000..6ed4975
 +                s = int.max (s, 65);
 +            }
 +            if (array_contains (item.cmdline_tokens, tok)) {
-+                s = int.max (s, 55);
++                s = int.max (s, 60);
 +            }
 +
-+            // Word-boundary prefix match for tokens >= 3 chars (e.g., "steam" in "steam_tray")
++            // Word-boundary prefix match for primary tokens >= 3 chars (e.g., "steam" in "steam_tray")
 +            if (s == 0 && tok.length >= 3) {
-+                if (has_prefix_boundary (item.id.down (), tok) ||
++                string lid = is_placeholder_status_icon_id (item.id.down ()) ? "" : item.id.down ();
++                if ((lid != "" && has_prefix_boundary (lid, tok)) ||
 +                    has_prefix_boundary (item.proc_comm.down (), tok) ||
++                    has_prefix_boundary (item.proc_exe.down (), tok) ||
 +                    has_prefix_boundary (item.title.down (), tok)) {
-+                    s = 50;
++                    s = 55;
 +                }
++            }
++
++            if (s > best) {
++                best = s;
++            }
++        }
++
++        // Display-name tokens are only matched against explicit item identity fields
++        // (never against cmdline directory segments, preventing e.g. "Files" matching ".../files/corplink").
++        for (uint i = 0; i < name_tokens.length; i++) {
++            string tok = name_tokens[i];
++            int s = 0;
++
++            if (array_contains (id_tokens, tok)) {
++                s = int.max (s, 95);
++            }
++            if (array_contains (comm_tokens, tok)) {
++                s = int.max (s, 90);
++            }
++            if (array_contains (exe_tokens, tok)) {
++                s = int.max (s, 85);
++            }
++            if (array_contains (title_tokens, tok)) {
++                s = int.max (s, 80);
 +            }
 +
 +            if (s > best) {
@@ -1449,6 +1591,175 @@ index 0000000..6ed4975
 +        }
 +
 +        return 0;
++    }
++
++    [CCode (cname = "kill", cheader_filename = "signal.h")]
++    private extern static int posix_kill (int pid, int sig);
++
++    private async void quit_item (TrayItem item) {
++        if (connection == null) {
++            return;
++        }
++
++        if (item.has_dbusmenu ()) {
++            bool quit_ok = yield try_quit_via_dbusmenu (item);
++            if (quit_ok) {
++                return;
++            }
++        }
++
++        if (item.pid > 1) {
++            posix_kill ((int) item.pid, 15);
++        }
++    }
++
++    private async bool try_quit_via_dbusmenu (TrayItem item) {
++        if (connection == null || !item.has_dbusmenu ()) {
++            return false;
++        }
++
++        try {
++            yield connection.call (
++                item.bus_name,
++                item.menu_path,
++                DBUSMENU_IFACE,
++                "AboutToShow",
++                new Variant ("(i)", 0),
++                new VariantType ("(b)"),
++                DBusCallFlags.NONE,
++                1000,
++                null
++            );
++        } catch (Error e) {
++            // Optional
++        }
++
++        try {
++            var args = new Variant.tuple ({
++                new Variant.int32 (0),
++                new Variant.int32 (2),
++                new Variant.strv ({ "label", "enabled", "visible", "type" })
++            });
++
++            var reply = yield connection.call (
++                item.bus_name,
++                item.menu_path,
++                DBUSMENU_IFACE,
++                "GetLayout",
++                args,
++                new VariantType ("(u(ia{sv}av))"),
++                DBusCallFlags.NONE,
++                3000,
++                null
++            );
++
++            var root_node = reply.get_child_value (1);
++            int32 best_id = -1;
++            int best_prio = 0;
++            scan_quit_menu_node (root_node, 0, ref best_id, ref best_prio);
++            if (best_id < 0) {
++                return false;
++            }
++
++            uint32 timestamp = (uint32) ((get_monotonic_time () / 1000) & 0xFFFFFFFF);
++            var event_args = new Variant.tuple ({
++                new Variant.int32 (best_id),
++                new Variant.string ("clicked"),
++                new Variant.variant (new Variant.int32 (0)),
++                new Variant.uint32 (timestamp)
++            });
++
++            yield connection.call (
++                item.bus_name,
++                item.menu_path,
++                DBUSMENU_IFACE,
++                "Event",
++                event_args,
++                null,
++                DBusCallFlags.NONE,
++                3000,
++                null
++            );
++            return true;
++        } catch (Error e) {
++            debug ("TrayBridge: DBusMenu quit failed for %s%s: %s", item.bus_name, item.menu_path, e.message);
++            return false;
++        }
++    }
++
++    private static void scan_quit_menu_node (Variant v, int depth, ref int32 best_id, ref int best_priority) {
++        Variant cur = v.is_of_type (VariantType.VARIANT) ? v.get_variant () : v;
++        if (!cur.is_container () || cur.n_children () < 3) {
++            return;
++        }
++
++        int32 id = cur.get_child_value (0).get_int32 ();
++        var props_v = cur.get_child_value (1);
++        var children_v = cur.get_child_value (2);
++
++        if (depth > 0) {
++            string label = "";
++            string item_type = "standard";
++            bool enabled = true;
++            bool visible = true;
++
++            var iter = props_v.iterator ();
++            string? k = null;
++            Variant? val = null;
++            while (iter.next ("{sv}", &k, &val)) {
++                if (k == null || val == null) {
++                    continue;
++                }
++                switch (k) {
++                    case "label":
++                        if (val.is_of_type (VariantType.STRING)) {
++                            label = val.get_string ();
++                        }
++                        break;
++                    case "type":
++                        if (val.is_of_type (VariantType.STRING)) {
++                            item_type = val.get_string ();
++                        }
++                        break;
++                    case "enabled":
++                        if (val.is_of_type (VariantType.BOOLEAN)) {
++                            enabled = val.get_boolean ();
++                        }
++                        break;
++                    case "visible":
++                        if (val.is_of_type (VariantType.BOOLEAN)) {
++                            visible = val.get_boolean ();
++                        }
++                        break;
++                }
++            }
++
++            if (enabled && visible && item_type != "separator" && label != "") {
++                string clean = clean_menu_label (label);
++                int prio = 0;
++                if (clean == "quit" || clean == "exit" || clean == "退出" || clean == "退出应用" || clean == "退出程序") {
++                    prio = 100;
++                } else if (clean.has_prefix ("quit ") || clean.has_prefix ("exit ") ||
++                           clean.has_prefix ("退出") || clean.contains ("完全退出")) {
++                    prio = 85;
++                }
++                if (depth > 1 && prio > 0) {
++                    prio -= 10;
++                }
++                if (prio > best_priority) {
++                    best_priority = prio;
++                    best_id = id;
++                }
++            }
++        }
++
++        if (depth < 2 && children_v.is_container ()) {
++            var child_iter = children_v.iterator ();
++            Variant? child = null;
++            while ((child = child_iter.next_value ()) != null) {
++                scan_quit_menu_node (child, depth + 1, ref best_id, ref best_priority);
++            }
++        }
 +    }
 +}
 diff --git a/src/DockSettings.vala b/src/DockSettings.vala

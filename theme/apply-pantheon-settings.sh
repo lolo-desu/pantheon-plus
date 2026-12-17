@@ -111,6 +111,16 @@ fi
 echo "==> Applying icon theme (${ICON_THEME})..."
 gsettings set org.gnome.desktop.interface icon-theme "$ICON_THEME"
 
+echo "==> Configuring Qt5/Qt6 GTK3 platform theme integration..."
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/environment.d"
+cat > "${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/30-pantheon-theme.conf" <<'EOF'
+# Unify Qt5 & Qt6 applications with Pantheon 8 GTK3 theme, colors, fonts, and icon pack
+QT_QPA_PLATFORMTHEME=gtk3
+EOF
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user set-environment QT_QPA_PLATFORMTHEME=gtk3 2>/dev/null || true
+fi
+
 echo "==> Configuring session idle delay (${IDLE_DELAY}s = 5 min)..."
 if has_key org.gnome.desktop.session idle-delay; then
     gsettings set org.gnome.desktop.session idle-delay "$IDLE_DELAY"

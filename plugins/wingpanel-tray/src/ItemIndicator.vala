@@ -1544,6 +1544,40 @@ namespace Tray {
                 return "pantheon-caffeine-symbolic";
             }
 
+            // 12. FeiLian / Corplink (飞连)
+            if (lid.contains ("corplink") || ltitle.contains ("corplink") ||
+                ltip.contains ("corplink") || licon.contains ("corplink") ||
+                lpath.contains ("corplink") || lproc.contains ("corplink") ||
+                lid.contains ("feilian") || lproc.contains ("feilian") ||
+                ltitle.contains ("飞连") || ltip.contains ("飞连")) {
+                return "corplink-tray-symbolic";
+            }
+
+            // 13. Sunlogin / Awesun (向日葵)
+            if (lid.contains ("sunlogin") || ltitle.contains ("sunlogin") ||
+                ltip.contains ("sunlogin") || licon.contains ("sunlogin") ||
+                lpath.contains ("sunlogin") || lproc.contains ("sunlogin") ||
+                lid.contains ("awesun") || ltitle.contains ("awesun") ||
+                lproc.contains ("awesun") || ltitle.contains ("向日葵") || ltip.contains ("向日葵")) {
+                return "sunlogin-tray-symbolic";
+            }
+
+            // 14. Clash / Mihomo / FlClash / Clash Verge
+            if (lid.contains ("clash") || ltitle.contains ("clash") ||
+                lproc.contains ("clash") || lid.contains ("mihomo") || lproc.contains ("mihomo")) {
+                return "clash-tray-symbolic";
+            }
+
+            // 15. Telegram
+            if (lid.contains ("telegram") || ltitle.contains ("telegram") || lproc.contains ("telegram")) {
+                return "telegram-tray-symbolic";
+            }
+
+            // 16. Flameshot
+            if (lid.contains ("flameshot") || ltitle.contains ("flameshot") || lproc.contains ("flameshot")) {
+                return "flameshot-tray-symbolic";
+            }
+
             return null;
         }
 

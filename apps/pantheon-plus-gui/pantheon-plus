@@ -105,6 +105,40 @@ CLOCK_FORMAT_OPTIONS: list[tuple[str, str]] = [
     ("24h", "24 小时制"),
 ]
 
+PANEL_IDLE_BG_OPTIONS: list[tuple[str, str]] = [
+    ("auto", "随壁纸自动"),
+    ("transparent", "完全透明"),
+    ("frosted-dark", "半透明深色"),
+    ("frosted-light", "半透明浅色"),
+]
+
+PANEL_IDLE_FG_OPTIONS: list[tuple[str, str]] = [
+    ("auto", "随壁纸自动"),
+    ("white", "白色"),
+    ("black", "黑色"),
+]
+
+PANEL_MAX_MODE_OPTIONS: list[tuple[str, str]] = [
+    ("auto", "跟随系统浅色/深色"),
+    ("light", "浅色（黑字）"),
+    ("dark", "深色（白字）"),
+]
+
+DEFAULT_UI_FONT_CANDIDATES: list[str] = [
+    "IBM Plex Sans SC Medium 10",
+    "IBM Plex Sans SC 10",
+    "IBM Plex Sans 10",
+    "Inter 10",
+    "Sans 10",
+]
+
+DEFAULT_MONO_FONT_CANDIDATES: list[str] = [
+    "Maple Mono NF CN 10",
+    "JetBrainsMono Nerd Font 10",
+    "IBM Plex Mono 10",
+    "Monospace 10",
+]
+
 LAUNCHER_TRIGGER_BIN = "/usr/local/bin/pantheon-launcher-trigger"
 LAUNCHER_DAEMON_BIN = "/usr/local/bin/pantheon-launcher"
 LAUNCHER_SERVICE_NAME = "pantheon-launcher.service"
@@ -1124,68 +1158,61 @@ def detect_prefer_dark(override: str = "auto") -> bool:
 
 APP_CSS = """
 window.pplus-window {
-    background-color: @theme_bg_color;
-    color: @theme_fg_color;
+    background-color: @bg_color;
+    color: @fg_color;
 }
 
 headerbar.pplus-header {
-    background-color: @theme_bg_color;
+    background-color: @bg_color;
     background-image: none;
-    box-shadow: inset 0 -1px 0 alpha(@fg_color, 0.10);
+    box-shadow: inset 0 -1px 0 alpha(@fg_color, 0.08);
     border-bottom: none;
-    min-height: 44px;
-    padding-left: 10px;
-    padding-right: 10px;
+    min-height: 40px;
+    padding-left: 8px;
+    padding-right: 8px;
 }
 
 headerbar.pplus-header .title {
     font-weight: 700;
-    font-size: 13.5px;
-    letter-spacing: 0.1px;
-}
-
-headerbar.pplus-header .subtitle {
-    font-size: 11px;
-    color: alpha(@fg_color, 0.58);
+    font-size: 13px;
 }
 
 .pplus-sidebar-box {
-    background-color: alpha(@fg_color, 0.028);
-    border-right: 1px solid alpha(@fg_color, 0.10);
+    background-color: alpha(@fg_color, 0.02);
+    border-right: 1px solid alpha(@fg_color, 0.09);
 }
 
 window.pplus-dark .pplus-sidebar-box {
-    background-color: alpha(black, 0.16);
-    border-right: 1px solid alpha(white, 0.08);
+    background-color: alpha(black, 0.14);
+    border-right: 1px solid alpha(white, 0.07);
 }
 
 list.navigation-sidebar.pplus-nav {
     background-color: transparent;
-    padding: 10px 8px;
+    padding: 8px 6px;
 }
 
 list.navigation-sidebar.pplus-nav > row {
-    border-radius: 6px;
-    margin: 2px 0;
-    padding: 8px 10px;
+    border-radius: 5px;
+    margin: 1px 0;
+    padding: 7px 10px;
     min-height: 22px;
     color: @fg_color;
     background-color: transparent;
-    transition: background-color 110ms ease;
 }
 
 list.navigation-sidebar.pplus-nav > row:hover:not(:selected) {
-    background-color: alpha(@fg_color, 0.06);
+    background-color: alpha(@fg_color, 0.05);
 }
 
 list.navigation-sidebar.pplus-nav > row:selected {
-    background-color: alpha(@accent_color, 0.18);
-    color: @BLUEBERRY_700;
+    background-color: alpha(@accent_color, 0.16);
+    color: @accent_color_700;
     font-weight: 600;
 }
 
 window.pplus-dark list.navigation-sidebar.pplus-nav > row:selected {
-    background-color: alpha(@accent_color, 0.28);
+    background-color: alpha(@accent_color, 0.24);
     color: #ffffff;
 }
 
@@ -1197,54 +1224,40 @@ list.navigation-sidebar.pplus-nav > row:selected .pplus-nav-icon {
     opacity: 1;
 }
 
-.pplus-sidebar-footer {
-    font-size: 11px;
-    color: alpha(@fg_color, 0.46);
-    padding: 10px 14px 12px 14px;
-    border-top: 1px solid alpha(@fg_color, 0.07);
-}
-
 .pplus-page-title {
-    font-size: 19px;
+    font-size: 18px;
     font-weight: 700;
     color: @fg_color;
-}
-
-.pplus-page-subtitle {
-    font-size: 12.5px;
-    color: alpha(@fg_color, 0.62);
 }
 
 .pplus-section-title {
     font-size: 12px;
     font-weight: 700;
-    color: alpha(@fg_color, 0.64);
-    margin-top: 6px;
-    margin-bottom: 6px;
+    color: alpha(@fg_color, 0.62);
+    margin-top: 8px;
+    margin-bottom: 4px;
     margin-left: 2px;
 }
 
 list.pplus-card {
     background-color: @base_color;
     border-radius: 6px;
-    border: 1px solid alpha(@fg_color, 0.11);
-    box-shadow: 0 1px 2px alpha(black, 0.04);
+    border: 1px solid alpha(@fg_color, 0.10);
     padding: 0;
 }
 
 window.pplus-dark list.pplus-card {
-    border: 1px solid alpha(white, 0.09);
-    box-shadow: 0 1px 2px alpha(black, 0.22);
+    border: 1px solid alpha(white, 0.08);
 }
 
 list.pplus-card > row {
-    padding: 10px 16px;
+    padding: 9px 14px;
     background-color: transparent;
-    border-bottom: 1px solid alpha(@fg_color, 0.08);
+    border-bottom: 1px solid alpha(@fg_color, 0.07);
 }
 
 window.pplus-dark list.pplus-card > row {
-    border-bottom: 1px solid alpha(white, 0.07);
+    border-bottom: 1px solid alpha(white, 0.06);
 }
 
 list.pplus-card > row:last-child {
@@ -1258,141 +1271,70 @@ list.pplus-card > row:hover {
 .pplus-hero-card {
     background-color: @base_color;
     border-radius: 6px;
-    border: 1px solid alpha(@fg_color, 0.11);
-    box-shadow: 0 1px 2px alpha(black, 0.04);
-    padding: 16px 18px;
+    border: 1px solid alpha(@fg_color, 0.10);
+    padding: 14px 16px;
 }
 
 window.pplus-dark .pplus-hero-card {
-    border: 1px solid alpha(white, 0.09);
-    box-shadow: 0 1px 2px alpha(black, 0.22);
+    border: 1px solid alpha(white, 0.08);
 }
 
 .pplus-row-title {
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: 13px;
+    font-weight: 500;
     color: @fg_color;
 }
 
 .pplus-row-desc {
-    font-size: 12px;
-    color: alpha(@fg_color, 0.62);
-}
-
-.pplus-mono-pill {
-    font-family: "Maple Mono NF CN", "IBM Plex Mono", monospace;
-    font-size: 12px;
-    font-weight: 600;
-    padding: 3px 9px;
-    border-radius: 4px;
-    background-color: alpha(@accent_color, 0.14);
-    color: @BLUEBERRY_700;
-}
-
-window.pplus-dark .pplus-mono-pill {
-    background-color: alpha(@accent_color, 0.24);
-    color: @BLUEBERRY_100;
-}
-
-.pplus-status-pill {
-    padding: 3px 9px;
-    border-radius: 99px;
     font-size: 11.5px;
-    font-weight: 600;
+    color: alpha(@fg_color, 0.58);
+}
+
+.pplus-value-label {
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    color: alpha(@fg_color, 0.72);
+}
+
+.pplus-status-row {
+    font-size: 12px;
 }
 
 .pplus-status-ok {
-    background-color: alpha(@LIME_500, 0.15);
     color: @LIME_700;
 }
 
 window.pplus-dark .pplus-status-ok {
-    background-color: alpha(@LIME_300, 0.18);
-    color: @LIME_100;
+    color: @LIME_300;
 }
 
 .pplus-status-warn {
-    background-color: alpha(@BANANA_700, 0.16);
     color: @BANANA_900;
 }
 
 window.pplus-dark .pplus-status-warn {
-    background-color: alpha(@BANANA_300, 0.18);
-    color: @BANANA_100;
+    color: @BANANA_300;
 }
 
 .pplus-status-off {
-    background-color: alpha(@fg_color, 0.08);
-    color: alpha(@fg_color, 0.58);
-}
-
-.pplus-dot {
-    min-width: 7px;
-    min-height: 7px;
-    border-radius: 99px;
-}
-
-.pplus-dot-ok {
-    background-color: @LIME_500;
-}
-
-window.pplus-dark .pplus-dot-ok {
-    background-color: @LIME_300;
-}
-
-.pplus-dot-warn {
-    background-color: @BANANA_700;
-}
-
-window.pplus-dark .pplus-dot-warn {
-    background-color: @BANANA_300;
-}
-
-.pplus-dot-off {
-    background-color: alpha(@fg_color, 0.36);
-}
-
-.pplus-note-bar {
-    background-color: alpha(@fg_color, 0.045);
-    border: 1px solid alpha(@fg_color, 0.09);
-    border-radius: 6px;
-    padding: 10px 14px;
-    color: alpha(@fg_color, 0.72);
-    font-size: 12px;
-}
-
-window.pplus-dark .pplus-note-bar {
-    background-color: alpha(white, 0.04);
-    border: 1px solid alpha(white, 0.08);
-}
-
-.pplus-action-banner {
-    background-color: alpha(@accent_color, 0.10);
-    border: 1px solid alpha(@accent_color, 0.28);
-    border-radius: 6px;
-    padding: 10px 14px;
-}
-
-window.pplus-dark .pplus-action-banner {
-    background-color: alpha(@accent_color, 0.18);
-    border: 1px solid alpha(@accent_color, 0.36);
+    color: alpha(@fg_color, 0.50);
 }
 
 .pplus-toast {
     background-color: #2b2d30;
     color: #ffffff;
-    border-radius: 99px;
-    padding: 8px 16px;
+    border-radius: 6px;
+    padding: 7px 14px;
     font-size: 12.5px;
     font-weight: 500;
-    box-shadow: 0 4px 14px alpha(black, 0.30);
-    border: 1px solid alpha(white, 0.12);
-    margin-bottom: 16px;
+    box-shadow: 0 3px 10px alpha(black, 0.25);
+    border: 1px solid alpha(white, 0.10);
+    margin-bottom: 14px;
 }
 
 window.pplus-dark .pplus-toast {
     background-color: #1c1d1f;
-    border: 1px solid alpha(white, 0.16);
+    border: 1px solid alpha(white, 0.14);
 }
 
 window.pplus-window dropdown > button {
@@ -1463,7 +1405,10 @@ def make_setting_row(
     title_lbl = make_label(title, css_classes=["pplus-row-title"], wrap=True)
     desc_lbl = make_label(description, css_classes=["pplus-row-desc"], wrap=True)
     vbox.append(title_lbl)
-    vbox.append(desc_lbl)
+    if description:
+        vbox.append(desc_lbl)
+    else:
+        desc_lbl.set_visible(False)
 
     control.set_valign(Gtk.Align.CENTER)
     control.set_halign(Gtk.Align.END)
@@ -1475,23 +1420,29 @@ def make_setting_row(
 
 
 def make_status_pill(state: str, text: str) -> Gtk.Box:
-    """Create a subtle Granite status pill ('ok' | 'warn' | 'off')."""
-    pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    pill.set_valign(Gtk.Align.CENTER)
-    pill.add_css_class("pplus-status-pill")
-    pill.add_css_class(f"pplus-status-{state}")
+    """Native elementary/Granite inline status indicator (symbolic icon + plain text)."""
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+    box.set_valign(Gtk.Align.CENTER)
+    box.add_css_class("pplus-status-row")
+    box.add_css_class(f"pplus-status-{state}")
 
-    dot = Gtk.Box()
-    dot.set_valign(Gtk.Align.CENTER)
-    dot.add_css_class("pplus-dot")
-    dot.add_css_class(f"pplus-dot-{state}")
+    icon_name = (
+        "process-completed-symbolic"
+        if state == "ok"
+        else "dialog-warning-symbolic"
+        if state == "warn"
+        else "window-close-symbolic"
+    )
+    icon = Gtk.Image.new_from_icon_name(icon_name)
+    icon.set_pixel_size(14)
+    icon.set_valign(Gtk.Align.CENTER)
 
     lbl = Gtk.Label(label=text)
     lbl.set_valign(Gtk.Align.CENTER)
 
-    pill.append(dot)
-    pill.append(lbl)
-    return pill
+    box.append(icon)
+    box.append(lbl)
+    return box
 
 
 def resolve_icon_name(primary: str, fallback: str) -> str:
@@ -1606,6 +1557,10 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._dock_ws_active_dot_sw: Gtk.Switch | None = None
         self._dock_ws_delete_sw: Gtk.Switch | None = None
         self._tray_click_sw: Gtk.Switch | None = None
+        self._tray_mono_sw: Gtk.Switch | None = None
+        self._panel_idle_bg_dd: Gtk.DropDown | None = None
+        self._panel_idle_fg_dd: Gtk.DropDown | None = None
+        self._panel_max_mode_dd: Gtk.DropDown | None = None
         self._wp_popover_anim_sw: Gtk.Switch | None = None
         self._wp_touch_black_sw: Gtk.Switch | None = None
         self._wp_overlap_autohide_sw: Gtk.Switch | None = None
@@ -1618,6 +1573,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._icon_theme_desc: Gtk.Label | None = None
         self._font_enhance_sw: Gtk.Switch | None = None
         self._font_enhance_desc: Gtk.Label | None = None
+        self._ui_font_btn: Gtk.FontDialogButton | None = None
+        self._mono_font_btn: Gtk.FontDialogButton | None = None
         self._caffeine_sw: Gtk.Switch | None = None
         self._caffeine_status_box: Gtk.Box | None = None
         self._caffeine_desc_lbl: Gtk.Label | None = None
@@ -1735,11 +1692,6 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._nav_list.connect("row-selected", self._on_nav_selected)
         sidebar_box.append(self._nav_list)
 
-        footer = Gtk.Label(label="Pantheon 8 · 原生增强套件")
-        footer.set_xalign(0.0)
-        footer.add_css_class("pplus-sidebar-footer")
-        sidebar_box.append(footer)
-
         # Right Content Stack inside Overlay (for subtle toast pills)
         overlay = Gtk.Overlay()
         overlay.set_hexpand(True)
@@ -1788,18 +1740,16 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         sw.set_child(content)
         return sw
 
-    def _make_page_container(self, title: str, subtitle: str) -> Gtk.Box:
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    def _make_page_container(self, title: str, subtitle: str = "") -> Gtk.Box:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         page.set_margin_top(18)
         page.set_margin_bottom(24)
         page.set_margin_start(24)
         page.set_margin_end(24)
 
-        header_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        header_box.set_margin_bottom(4)
-        header_box.append(make_label(title, css_classes=["pplus-page-title"]))
-        header_box.append(make_label(subtitle, css_classes=["pplus-page-subtitle"], wrap=True))
-        page.append(header_box)
+        title_lbl = make_label(title, css_classes=["pplus-page-title"])
+        title_lbl.set_margin_bottom(4)
+        page.append(title_lbl)
         return page
 
     def _on_nav_selected(self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
@@ -1824,81 +1774,56 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
     # -----------------------------------------------------------------------
 
     def _build_overview_page(self) -> Gtk.Box:
-        page = self._make_page_container(
-            "概览与状态",
-            "实时检测已安装的 Gala 合成器插件、Wingpanel 指示器与桌面增强工具。",
-        )
+        page = self._make_page_container("概览")
 
-        # Hero Summary Card
-        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         hero.add_css_class("pplus-hero-card")
+        hero.set_valign(Gtk.Align.CENTER)
 
-        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        top_row.set_valign(Gtk.Align.CENTER)
-
-        app_icon = make_app_icon(48)
+        app_icon = make_app_icon(40)
         app_icon.set_valign(Gtk.Align.CENTER)
 
-        hero_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        hero_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         hero_text.set_hexpand(True)
         hero_text.set_valign(Gtk.Align.CENTER)
-        hero_text.append(make_label("Pantheon Plus 控制中心", css_classes=["pplus-row-title"]))
+        hero_text.append(make_label("Pantheon Plus", css_classes=["pplus-row-title"]))
         self._overview_summary_lbl = make_label(
-            "正在检测组件运行状态…",
+            "正在检测…",
             css_classes=["pplus-row-desc"],
-            wrap=True,
+            ellipsize=Pango.EllipsizeMode.END,
         )
         hero_text.append(self._overview_summary_lbl)
 
-        top_row.append(app_icon)
-        top_row.append(hero_text)
-        hero.append(top_row)
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_row.set_valign(Gtk.Align.CENTER)
 
-        # Safe Quick Actions (explicitly NEVER kills Gala)
-        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        btn_row.set_halign(Gtk.Align.START)
-
-        btn_wingpanel = Gtk.Button(label="重载顶栏 (Wingpanel)")
+        btn_wingpanel = Gtk.Button(label="重载顶栏")
         btn_wingpanel.connect("clicked", self._on_reload_wingpanel)
 
         btn_dock = Gtk.Button(label="重启 Dock")
         btn_dock.connect("clicked", self._on_restart_dock)
 
-        btn_cfg = Gtk.Button(label="打开配置目录")
+        btn_cfg = Gtk.Button(label="配置目录")
         btn_cfg.connect("clicked", self._on_open_config_dir)
 
         btn_row.append(btn_wingpanel)
         btn_row.append(btn_dock)
         btn_row.append(btn_cfg)
-        hero.append(btn_row)
 
+        hero.append(app_icon)
+        hero.append(hero_text)
+        hero.append(btn_row)
         page.append(hero)
 
-        # Gala Plugins Card
-        page.append(make_label("Gala 合成器插件", css_classes=["pplus-section-title"]))
+        page.append(make_label("Gala 插件", css_classes=["pplus-section-title"]))
         self._gala_card = make_card()
         page.append(self._gala_card)
 
-        note = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        note.add_css_class("pplus-note-bar")
-        note_icon = Gtk.Image.new_from_icon_name("dialog-information-symbolic")
-        note_icon.set_pixel_size(16)
-        note_icon.set_valign(Gtk.Align.START)
-        note_lbl = make_label(
-            "Gala 插件在登录会话启动时由合成器加载；为保护当前 Wayland 会话与已打开窗口，不提供热重启 Gala 按钮。",
-            wrap=True,
-        )
-        note.append(note_icon)
-        note.append(note_lbl)
-        page.append(note)
-
-        # Wingpanel Indicators Card
-        page.append(make_label("Wingpanel 面板指示器", css_classes=["pplus-section-title"]))
+        page.append(make_label("Wingpanel 指示器", css_classes=["pplus-section-title"]))
         self._wingpanel_card = make_card()
         page.append(self._wingpanel_card)
 
-        # Companion Tools Card
-        page.append(make_label("桌面增强工具与 Portal", css_classes=["pplus-section-title"]))
+        page.append(make_label("桌面服务", css_classes=["pplus-section-title"]))
         self._tools_card = make_card()
         page.append(self._tools_card)
 
@@ -1929,24 +1854,24 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             loaded_set: set[str],
             pending_set: set[str],
             host_running: bool,
-            pending_install_label: str = "待重载/注销",
+            pending_install_label: str = "待重载",
         ) -> tuple[Gtk.ListBoxRow, bool]:
             so_name = os.path.basename(path)
             exists = os.path.isfile(path)
             if so_name in loaded_set and so_name in pending_set:
-                pill = make_status_pill("ok", "已运行（已更新·待注销）")
-                return make_setting_row(title, f"{desc} · {path}", pill)[0], True
+                pill = make_status_pill("ok", "已更新·待重载")
+                return make_setting_row(title, "", pill)[0], True
             if so_name in loaded_set:
                 pill = make_status_pill("ok", "已加载")
-                return make_setting_row(title, f"{desc} · {path}", pill)[0], True
+                return make_setting_row(title, "", pill)[0], True
             if exists and host_running:
                 pill = make_status_pill("warn", pending_install_label)
-                return make_setting_row(title, f"{desc} · {path}", pill)[0], False
+                return make_setting_row(title, "", pill)[0], False
             if exists:
                 pill = make_status_pill("warn", "已安装")
-                return make_setting_row(title, f"{desc} · {path}", pill)[0], False
+                return make_setting_row(title, "", pill)[0], False
             pill = make_status_pill("off", "未安装")
-            return make_setting_row(title, f"{desc} · {path}", pill)[0], False
+            return make_setting_row(title, "", pill)[0], False
 
         gala_specs = [
             ("全局统一圆角着色器", "librounded-corners.so", find_gala_plugin("librounded-corners.so")),
@@ -1991,9 +1916,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
 
             # Dock
             dock_pill = make_status_pill("ok", "运行中") if dock_pids else make_status_pill("off", "未运行")
-            self._tools_card.append(
-                make_setting_row("Pantheon Dock", "底部应用栏与托盘联动", dock_pill)[0]
-            )
+            self._tools_card.append(make_setting_row("Pantheon Dock", "", dock_pill)[0])
 
             # Pop!_OS Launcher daemon
             launcher_active = get_launcher_service_active()
@@ -2014,11 +1937,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             )
             shortcut_disp = self._format_launcher_shortcut_short(cur_shortcut)
             self._tools_card.append(
-                make_setting_row(
-                    f"Pop!_OS 快速启动器 ({shortcut_disp})",
-                    f"{LAUNCHER_SERVICE_NAME} · {'pop-launcher 已就绪' if pop_ok else '缺少 pop-launcher 后端'}",
-                    launcher_pill,
-                )[0]
+                make_setting_row(f"快速启动器 ({shortcut_disp})", "", launcher_pill)[0]
             )
 
             # Clip daemon
@@ -2027,8 +1946,8 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             clip_pill = make_status_pill("ok", "运行中") if clip_active else make_status_pill("off", "已停止")
             self._tools_card.append(
                 make_setting_row(
-                    "浮窗剪贴板服务 (Win+V)",
-                    f"pantheon-clip.service · 共 {total_items} 条记录（置顶 {pinned_items} 条）",
+                    "剪贴板服务 (Win+V)",
+                    f"{total_items} 条记录" if total_items else "",
                     clip_pill,
                 )[0]
             )
@@ -2044,7 +1963,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 else make_status_pill("off", "未安装")
             )
             self._tools_card.append(
-                make_setting_row("区域截图与贴图 (Win+Shift+S)", "pantheon-snip / pantheon-pin", snip_pill)[0]
+                make_setting_row("区域截图与贴图 (Win+Shift+S)", "", snip_pill)[0]
             )
 
             # No-flash Portal
@@ -2052,21 +1971,15 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             portal_pids = find_custom_portal_pids()
             portal_installed = os.path.isfile(portal_path) and is_custom_portal_path(portal_path)
             if portal_pids:
-                portal_pill = make_status_pill("ok", "无白闪版运行中")
+                portal_pill = make_status_pill("ok", "运行中")
             elif portal_installed:
-                portal_pill = make_status_pill("warn", "已安装待激活")
+                portal_pill = make_status_pill("warn", "待激活")
             else:
-                portal_pill = make_status_pill("off", "系统默认版")
-            self._tools_card.append(
-                make_setting_row(
-                    "无白闪截图 Portal",
-                    portal_path,
-                    portal_pill,
-                )[0]
-            )
+                portal_pill = make_status_pill("off", "系统默认")
+            self._tools_card.append(make_setting_row("无白闪截图 Portal", "", portal_pill)[0])
 
-            # Caffeine compact status & quick toggle row
-            caff_ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            # Caffeine quick toggle row (native switch only, no redundant off-pill)
+            caff_ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             caff_ctrl.set_valign(Gtk.Align.CENTER)
             self._overview_caffeine_status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
             self._overview_caffeine_status_box.set_valign(Gtk.Align.CENTER)
@@ -2075,17 +1988,15 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             self._overview_caffeine_sw.connect("notify::active", self._on_caffeine_toggled)
             caff_ctrl.append(self._overview_caffeine_status_box)
             caff_ctrl.append(self._overview_caffeine_sw)
-            caff_row, self._overview_caffeine_desc_lbl = make_setting_row(
-                "咖啡因防休眠",
-                "pantheon-caffeine · 后台持久防熄屏与休眠守护进程",
-                caff_ctrl,
-            )
+            caff_row, self._overview_caffeine_desc_lbl = make_setting_row("咖啡因防休眠", "", caff_ctrl)
             self._tools_card.append(caff_row)
 
         if self._overview_summary_lbl is not None:
-            session_txt = "Wayland / Gala 会话运行中" if gala_pids else "未检测到 Gala 进程"
+            raw_sess = (os.environ.get("XDG_SESSION_TYPE") or "").strip().lower()
+            sess_name = "X11" if raw_sess == "x11" else ("Wayland" if raw_sess == "wayland" else "Gala")
+            session_txt = f"{sess_name} 会话" if gala_pids else "未检测到 Gala"
             self._overview_summary_lbl.set_label(
-                f"已载入 {loaded_core}/{total_core} 项核心原生插件 · {session_txt}"
+                f"{loaded_core}/{total_core} 项插件运行中 · {session_txt}"
             )
 
         # Also refresh status widgets on Input page
@@ -2096,27 +2007,16 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
     # -----------------------------------------------------------------------
 
     def _build_windows_page(self) -> Gtk.Box:
-        page = self._make_page_container(
-            "窗口与圆角",
-            "调整 gala-rounded-corners 着色器参数（150ms 内实时热重载），并同步 GTK3/GTK4 窗口圆角半径。",
-        )
+        page = self._make_page_container("窗口与圆角")
 
-        page.append(make_label("全局圆角着色器", css_classes=["pplus-section-title"]))
+        page.append(make_label("窗口圆角", css_classes=["pplus-section-title"]))
         card_rc = make_card()
 
-        # 1. enabled
         self._rc_enabled_sw = Gtk.Switch()
         self._rc_enabled_sw.connect("notify::active", self._on_rc_setting_changed)
-        card_rc.append(
-            make_setting_row(
-                "启用全局窗口圆角",
-                "对普通窗口、对话框及 XWayland / Electron 应用强制统一圆角裁切",
-                self._rc_enabled_sw,
-            )[0]
-        )
+        card_rc.append(make_setting_row("启用全局窗口圆角", "", self._rc_enabled_sw)[0])
 
-        # 2. radius slider + value pill
-        radius_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        radius_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         radius_box.set_valign(Gtk.Align.CENTER)
         adj = Gtk.Adjustment(value=10.0, lower=0.0, upper=24.0, step_increment=1.0, page_increment=2.0)
         self._rc_radius_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adj)
@@ -2128,88 +2028,42 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
 
         self._rc_radius_lbl = Gtk.Label(label="10 px")
         self._rc_radius_lbl.set_width_chars(5)
-        self._rc_radius_lbl.add_css_class("pplus-mono-pill")
+        self._rc_radius_lbl.set_xalign(1.0)
+        self._rc_radius_lbl.add_css_class("pplus-value-label")
 
         radius_box.append(self._rc_radius_scale)
         radius_box.append(self._rc_radius_lbl)
-        card_rc.append(
-            make_setting_row(
-                "统一圆角半径",
-                "同步写入 Gala 着色器及 GTK3 / GTK4 --window-radius（默认 10 px）",
-                radius_box,
-            )[0]
-        )
+        card_rc.append(make_setting_row("圆角半径", "", radius_box)[0])
 
-        # 3. round_in_overview
         self._rc_overview_sw = Gtk.Switch()
         self._rc_overview_sw.connect("notify::active", self._on_rc_setting_changed)
-        card_rc.append(
-            make_setting_row(
-                "概览模式保留最大化窗口圆角",
-                "进入多任务概览缩略图时，为最大化窗口平滑恢复圆角外观",
-                self._rc_overview_sw,
-            )[0]
-        )
+        card_rc.append(make_setting_row("概览模式保留最大化圆角", "", self._rc_overview_sw)[0])
 
-        # 4. keep_csd_shadows
         self._rc_shadows_sw = Gtk.Switch()
         self._rc_shadows_sw.connect("notify::active", self._on_rc_setting_changed)
-        card_rc.append(
-            make_setting_row(
-                "CSD 阴影径向重映射",
-                "圆角裁切时保留客户端自绘（CSD）窗口外阴影不被切平",
-                self._rc_shadows_sw,
-            )[0]
-        )
+        card_rc.append(make_setting_row("保留 CSD 外阴影", "", self._rc_shadows_sw)[0])
 
-        # 5. border_alpha dropdown
         border_model = Gtk.StringList.new([label for _, label in BORDER_ALPHA_OPTIONS])
         self._rc_border_dd = Gtk.DropDown(model=border_model)
         self._rc_border_dd.connect("notify::selected", self._on_rc_setting_changed)
-        card_rc.append(
-            make_setting_row(
-                "Pantheon 细描边模式",
-                "为圆角边缘绘制 1px 细腻描边与暗色高光，提升深色桌面层次感",
-                self._rc_border_dd,
-            )[0]
-        )
+        card_rc.append(make_setting_row("窗口细描边", "", self._rc_border_dd)[0])
 
-        # 6. debug
         self._rc_debug_sw = Gtk.Switch()
         self._rc_debug_sw.connect("notify::active", self._on_rc_setting_changed)
-        card_rc.append(
-            make_setting_row(
-                "着色器调试日志",
-                "向用户 systemd 日志输出窗口圆角绑定与跳过详情（排障时启用）",
-                self._rc_debug_sw,
-            )[0]
-        )
+        card_rc.append(make_setting_row("调试日志", "", self._rc_debug_sw)[0])
 
         page.append(card_rc)
 
-        # Workspaces & Super behavior
-        page.append(make_label("多工作区与窗口管理", css_classes=["pplus-section-title"]))
+        page.append(make_label("工作区", css_classes=["pplus-section-title"]))
         card_wm = make_card()
 
         self._mutter_primary_sw = Gtk.Switch()
         self._mutter_primary_sw.connect("notify::active", self._on_mutter_primary_toggled)
-        card_wm.append(
-            make_setting_row(
-                "仅主屏启用多工作区",
-                "切换工作区时副屏窗口保持固定，适合双屏参考文档与聊天窗口",
-                self._mutter_primary_sw,
-            )[0]
-        )
+        card_wm.append(make_setting_row("仅主屏启用多工作区", "", self._mutter_primary_sw)[0])
 
         self._mutter_super_sw = Gtk.Switch()
         self._mutter_super_sw.connect("notify::active", self._on_mutter_super_toggled)
-        card_wm.append(
-            make_setting_row(
-                "单击 Win 键进入多任务概览",
-                "绑定 org.gnome.mutter overlay-key 为 Super_L（与 Win+数字等组合键无冲突）",
-                self._mutter_super_sw,
-            )[0]
-        )
+        card_wm.append(make_setting_row("单击 Super 键进入多任务概览", "", self._mutter_super_sw)[0])
 
         page.append(card_wm)
         return page
@@ -2219,185 +2073,89 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
     # -----------------------------------------------------------------------
 
     def _build_panel_page(self) -> Gtk.Box:
-        page = self._make_page_container(
-            "顶栏与 Dock",
-            "配置 Wingpanel 顶栏透明样式、中文自然时段时钟，以及 Dock 与系统托盘的联动交互。",
-        )
+        page = self._make_page_container("顶栏与 Dock")
 
-        page.append(make_label("Dock 与系统托盘联动", css_classes=["pplus-section-title"]))
-        card_dock = make_card()
-
-        self._dock_wake_sw = Gtk.Switch()
-        self._dock_wake_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_dock.append(
-            make_setting_row(
-                "Dock 图标单击唤醒托盘应用",
-                "点击已最小化至系统托盘的应用图标时，自动通过 StatusNotifier 唤醒主窗口",
-                self._dock_wake_sw,
-            )[0]
-        )
-
-        self._dock_dot_sw = Gtk.Switch()
-        self._dock_dot_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_dock.append(
-            make_setting_row(
-                "托盘常驻应用显示 Dock 运行指示点",
-                "应用隐藏窗口仅留驻托盘时，在 Dock 图标下方保留蓝色运行指示点",
-                self._dock_dot_sw,
-            )[0]
-        )
-
-        self._dock_hover_zoom_sw = Gtk.Switch()
-        self._dock_hover_zoom_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_dock.append(
-            make_setting_row(
-                "Dock 图标悬停微缩放",
-                "鼠标悬停在 Dock 应用图标上时启用平滑微幅放大动效",
-                self._dock_hover_zoom_sw,
-            )[0]
-        )
-
-        self._dock_pull_to_window_sw = Gtk.Switch()
-        self._dock_pull_to_window_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_dock.append(
-            make_setting_row(
-                "Dock 图标上拉变窗口",
-                "将 Dock 图标向上拖出一定高度时流畅展开为窗口，并防止拖出误取消固定",
-                self._dock_pull_to_window_sw,
-            )[0]
-        )
-
-        self._dock_click_minimize_sw = Gtk.Switch()
-        self._dock_click_minimize_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_dock.append(
-            make_setting_row(
-                "点击前台图标最小化（神奇效果）",
-                "单击已在前台聚焦的 Dock 应用图标将窗口以 macOS 神奇效果最小化到对应图标",
-                self._dock_click_minimize_sw,
-            )[0]
-        )
-
-        self._dock_ws_active_dot_sw = Gtk.Switch()
-        self._dock_ws_active_dot_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_dock.append(
-            make_setting_row(
-                "工作区激活底部小圆点",
-                "用与应用一致的底部小圆点标识当前活动工作区，替代原有卡片阴影区分",
-                self._dock_ws_active_dot_sw,
-            )[0]
-        )
-
-        self._dock_ws_delete_sw = Gtk.Switch()
-        self._dock_ws_delete_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_dock.append(
-            make_setting_row(
-                "中键关闭虚拟桌面",
-                "中键点击 Dock 右侧虚拟桌面即可关闭并迁移窗口，右键展开 macOS 风格窗口网格",
-                self._dock_ws_delete_sw,
-            )[0]
-        )
-
-        self._tray_click_sw = Gtk.Switch()
-        self._tray_click_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_dock.append(
-            make_setting_row(
-                "顶栏托盘图标左键直开窗口",
-                "左键单击系统托盘图标优先直接呼出应用主窗口（右键保留上下文菜单）",
-                self._tray_click_sw,
-            )[0]
-        )
-
-        page.append(card_dock)
-
-        page.append(make_label("顶栏外观与时间格式", css_classes=["pplus-section-title"]))
+        page.append(make_label("顶栏外观", css_classes=["pplus-section-title"]))
         card_wp = make_card()
+
+        idle_bg_model = Gtk.StringList.new([label for _, label in PANEL_IDLE_BG_OPTIONS])
+        self._panel_idle_bg_dd = Gtk.DropDown(model=idle_bg_model)
+        self._panel_idle_bg_dd.connect("notify::selected", self._on_pantheon_plus_conf_changed)
+        card_wp.append(make_setting_row("桌面顶栏背景", "无最大化窗口时的背景风格", self._panel_idle_bg_dd)[0])
+
+        idle_fg_model = Gtk.StringList.new([label for _, label in PANEL_IDLE_FG_OPTIONS])
+        self._panel_idle_fg_dd = Gtk.DropDown(model=idle_fg_model)
+        self._panel_idle_fg_dd.connect("notify::selected", self._on_pantheon_plus_conf_changed)
+        card_wp.append(make_setting_row("桌面顶栏文字与图标", "", self._panel_idle_fg_dd)[0])
+
+        max_mode_model = Gtk.StringList.new([label for _, label in PANEL_MAX_MODE_OPTIONS])
+        self._panel_max_mode_dd = Gtk.DropDown(model=max_mode_model)
+        self._panel_max_mode_dd.connect("notify::selected", self._on_pantheon_plus_conf_changed)
+        card_wp.append(make_setting_row("最大化顶栏样式", "", self._panel_max_mode_dd)[0])
+
+        self._tray_mono_sw = Gtk.Switch()
+        self._tray_mono_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_wp.append(make_setting_row("托盘图标统一单色", "", self._tray_mono_sw)[0])
 
         clock_model = Gtk.StringList.new([label for _, label in CLOCK_FORMAT_OPTIONS])
         self._clock_dd = Gtk.DropDown(model=clock_model)
         self._clock_dd.connect("notify::selected", self._on_clock_format_changed)
-        card_wp.append(
-            make_setting_row(
-                "顶栏中文自然时段制式",
-                "12 小时制自动显示「凌晨 / 上午 / 下午 / 晚上」，同步更新系统与账户时段偏好",
-                self._clock_dd,
-            )[0]
-        )
+        card_wp.append(make_setting_row("时间制式", "", self._clock_dd)[0])
 
         self._hide_app_icon_sw = Gtk.Switch()
         self._hide_app_icon_sw.connect("notify::active", self._on_hide_app_icon_toggled)
-        card_wp.append(
-            make_setting_row(
-                "隐藏顶栏「应用程序」放大镜图标",
-                "仅保留「应用程序」文字入口，不影响下拉菜单内部图标与布局",
-                self._hide_app_icon_sw,
-            )[0]
-        )
-
-        self._panel_trans_sw = Gtk.Switch()
-        self._panel_trans_sw.connect("notify::active", self._on_panel_transparent_toggled)
-        card_wp.append(
-            make_setting_row(
-                "无窗口最大化时顶栏 100% 透明",
-                "桌面态顶栏完全透明并保留文字微阴影，窗口最大化时保持纯黑 0px 无白缝",
-                self._panel_trans_sw,
-            )[0]
-        )
+        card_wp.append(make_setting_row("隐藏「应用程序」图标", "", self._hide_app_icon_sw)[0])
 
         self._wp_popover_anim_sw = Gtk.Switch()
         self._wp_popover_anim_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_wp.append(
-            make_setting_row(
-                "顶栏菜单悬停连贯切换动画",
-                "打开顶栏菜单后移动鼠标切换其他指示器时，浮窗平滑滑动变形并融合箭头（即时热生效）",
-                self._wp_popover_anim_sw,
-            )[0]
-        )
+        card_wp.append(make_setting_row("顶栏菜单悬停连贯切换", "", self._wp_popover_anim_sw)[0])
 
         self._wp_touch_black_sw = Gtk.Switch()
         self._wp_touch_black_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_wp.append(
-            make_setting_row(
-                "窗口接触顶栏时自动变黑",
-                "普通窗口贴近顶栏下沿时，顶栏平滑切换为纯黑实底以增强文字可读性",
-                self._wp_touch_black_sw,
-            )[0]
-        )
+        card_wp.append(make_setting_row("窗口贴近顶栏时切换实底", "", self._wp_touch_black_sw)[0])
 
         self._wp_overlap_autohide_sw = Gtk.Switch()
         self._wp_overlap_autohide_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
-        card_wp.append(
-            make_setting_row(
-                "窗口越过顶栏时自动隐藏",
-                "拖动窗口上移覆盖顶栏区域时自动避让隐藏，移开后恢复显示",
-                self._wp_overlap_autohide_sw,
-            )[0]
-        )
+        card_wp.append(make_setting_row("窗口越过顶栏时自动隐藏", "", self._wp_overlap_autohide_sw)[0])
 
         page.append(card_wp)
 
-        # Inline Quick Reload Bar
-        banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        banner.add_css_class("pplus-action-banner")
-        banner_lbl = make_label(
-            "修改顶栏 CSS 或托盘配置后，点击右侧按钮立即应用生效。",
-            wrap=True,
-        )
-        banner_lbl.set_hexpand(True)
-        banner_lbl.set_valign(Gtk.Align.CENTER)
+        page.append(make_label("Dock 与托盘交互", css_classes=["pplus-section-title"]))
+        card_dock = make_card()
 
-        btn_wp = Gtk.Button(label="重载顶栏")
-        btn_wp.set_valign(Gtk.Align.CENTER)
-        btn_wp.connect("clicked", self._on_reload_wingpanel)
+        self._dock_wake_sw = Gtk.Switch()
+        self._dock_wake_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(make_setting_row("单击 Dock 图标唤醒托盘应用", "", self._dock_wake_sw)[0])
 
-        btn_dk = Gtk.Button(label="重启 Dock")
-        btn_dk.set_valign(Gtk.Align.CENTER)
-        btn_dk.connect("clicked", self._on_restart_dock)
+        self._dock_dot_sw = Gtk.Switch()
+        self._dock_dot_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(make_setting_row("托盘常驻应用显示运行点", "", self._dock_dot_sw)[0])
 
-        banner.append(banner_lbl)
-        banner.append(btn_wp)
-        banner.append(btn_dk)
-        self._panel_reload_banner = banner
-        page.append(banner)
+        self._dock_hover_zoom_sw = Gtk.Switch()
+        self._dock_hover_zoom_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(make_setting_row("图标悬停微缩放", "", self._dock_hover_zoom_sw)[0])
+
+        self._dock_pull_to_window_sw = Gtk.Switch()
+        self._dock_pull_to_window_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(make_setting_row("图标上拉展开窗口", "", self._dock_pull_to_window_sw)[0])
+
+        self._dock_click_minimize_sw = Gtk.Switch()
+        self._dock_click_minimize_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(make_setting_row("点击前台图标最小化", "", self._dock_click_minimize_sw)[0])
+
+        self._dock_ws_active_dot_sw = Gtk.Switch()
+        self._dock_ws_active_dot_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(make_setting_row("工作区激活指示点", "", self._dock_ws_active_dot_sw)[0])
+
+        self._dock_ws_delete_sw = Gtk.Switch()
+        self._dock_ws_delete_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(make_setting_row("中键关闭虚拟桌面", "", self._dock_ws_delete_sw)[0])
+
+        self._tray_click_sw = Gtk.Switch()
+        self._tray_click_sw.connect("notify::active", self._on_pantheon_plus_conf_changed)
+        card_dock.append(make_setting_row("托盘图标左键直开窗口", "", self._tray_click_sw)[0])
+
+        page.append(card_dock)
 
         return page
 
@@ -2406,25 +2164,15 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
     # -----------------------------------------------------------------------
 
     def _build_input_page(self) -> Gtk.Box:
-        page = self._make_page_container(
-            "输入法与效率",
-            "管理 Fcitx5 原生候选面板、Pop!_OS 风格快速启动器，以及 Win+V 剪贴板与 Win+Shift+S 截图工具。",
-        )
+        page = self._make_page_container("输入法与效率")
 
-        page.append(make_label("Fcitx5 输入法集成", css_classes=["pplus-section-title"]))
+        page.append(make_label("Fcitx5 候选框", css_classes=["pplus-section-title"]))
         card_ime = make_card()
 
         self._kimpanel_status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        card_ime.append(
-            make_setting_row(
-                "原生 gala-kimpanel 候选框",
-                "直接由 Gala 合成器渲染清晰 HiDPI 候选词浮窗，支持 Wayland / X11 光标跟随与统一行高",
-                self._kimpanel_status_box,
-            )[0]
-        )
+        card_ime.append(make_setting_row("原生候选面板状态", "", self._kimpanel_status_box)[0])
 
-        # Kimpanel font size slider (0 = follow Fcitx5 classicui.conf)
-        kp_font_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        kp_font_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         kp_font_box.set_valign(Gtk.Align.CENTER)
         kp_font_adj = Gtk.Adjustment(value=0.0, lower=0.0, upper=24.0, step_increment=0.5, page_increment=1.0)
         self._kimpanel_font_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=kp_font_adj)
@@ -2436,19 +2184,13 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._kimpanel_font_scale.connect("value-changed", self._on_kimpanel_slider_changed)
         self._kimpanel_font_lbl = Gtk.Label(label="跟随")
         self._kimpanel_font_lbl.set_width_chars(7)
-        self._kimpanel_font_lbl.add_css_class("pplus-mono-pill")
+        self._kimpanel_font_lbl.set_xalign(1.0)
+        self._kimpanel_font_lbl.add_css_class("pplus-value-label")
         kp_font_box.append(self._kimpanel_font_scale)
         kp_font_box.append(self._kimpanel_font_lbl)
-        card_ime.append(
-            make_setting_row(
-                "候选框字体大小",
-                "覆盖候选词与拼音字号（0 表示跟随 Fcitx5 配置，支持 8–24 pt 实时生效）",
-                kp_font_box,
-            )[0]
-        )
+        card_ime.append(make_setting_row("字体大小", "", kp_font_box)[0])
 
-        # Kimpanel overall scale slider
-        kp_size_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        kp_size_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         kp_size_box.set_valign(Gtk.Align.CENTER)
         kp_size_adj = Gtk.Adjustment(value=1.0, lower=0.70, upper=1.80, step_increment=0.05, page_increment=0.10)
         self._kimpanel_size_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=kp_size_adj)
@@ -2459,19 +2201,13 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._kimpanel_size_scale.connect("value-changed", self._on_kimpanel_slider_changed)
         self._kimpanel_size_lbl = Gtk.Label(label="1.00×")
         self._kimpanel_size_lbl.set_width_chars(7)
-        self._kimpanel_size_lbl.add_css_class("pplus-mono-pill")
+        self._kimpanel_size_lbl.set_xalign(1.0)
+        self._kimpanel_size_lbl.add_css_class("pplus-value-label")
         kp_size_box.append(self._kimpanel_size_scale)
         kp_size_box.append(self._kimpanel_size_lbl)
-        card_ime.append(
-            make_setting_row(
-                "候选框尺寸缩放",
-                "等比调节候选框圆角、外框留白、候选词间距与翻页按钮大小（默认 1.00×）",
-                kp_size_box,
-            )[0]
-        )
+        card_ime.append(make_setting_row("候选框缩放", "", kp_size_box)[0])
 
-        # Kimpanel horizontal padding slider (0 = auto)
-        kp_padx_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        kp_padx_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         kp_padx_box.set_valign(Gtk.Align.CENTER)
         kp_padx_adj = Gtk.Adjustment(value=0.0, lower=0.0, upper=28.0, step_increment=1.0, page_increment=2.0)
         self._kimpanel_padx_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=kp_padx_adj)
@@ -2483,19 +2219,13 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._kimpanel_padx_scale.connect("value-changed", self._on_kimpanel_slider_changed)
         self._kimpanel_padx_lbl = Gtk.Label(label="自动")
         self._kimpanel_padx_lbl.set_width_chars(7)
-        self._kimpanel_padx_lbl.add_css_class("pplus-mono-pill")
+        self._kimpanel_padx_lbl.set_xalign(1.0)
+        self._kimpanel_padx_lbl.add_css_class("pplus-value-label")
         kp_padx_box.append(self._kimpanel_padx_scale)
         kp_padx_box.append(self._kimpanel_padx_lbl)
-        card_ime.append(
-            make_setting_row(
-                "候选词水平内边距",
-                "单独控制每个候选词胶囊的左右留白（0 表示按缩放自动计算）",
-                kp_padx_box,
-            )[0]
-        )
+        card_ime.append(make_setting_row("水平内边距", "", kp_padx_box)[0])
 
-        # Kimpanel vertical padding slider (0 = auto)
-        kp_pady_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        kp_pady_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         kp_pady_box.set_valign(Gtk.Align.CENTER)
         kp_pady_adj = Gtk.Adjustment(value=0.0, lower=0.0, upper=20.0, step_increment=1.0, page_increment=2.0)
         self._kimpanel_pady_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=kp_pady_adj)
@@ -2507,137 +2237,63 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._kimpanel_pady_scale.connect("value-changed", self._on_kimpanel_slider_changed)
         self._kimpanel_pady_lbl = Gtk.Label(label="自动")
         self._kimpanel_pady_lbl.set_width_chars(7)
-        self._kimpanel_pady_lbl.add_css_class("pplus-mono-pill")
+        self._kimpanel_pady_lbl.set_xalign(1.0)
+        self._kimpanel_pady_lbl.add_css_class("pplus-value-label")
         kp_pady_box.append(self._kimpanel_pady_scale)
         kp_pady_box.append(self._kimpanel_pady_lbl)
-        card_ime.append(
-            make_setting_row(
-                "候选词垂直内边距",
-                "单独控制候选词胶囊的上下留白（0 表示按缩放自动计算）",
-                kp_pady_box,
-            )[0]
-        )
+        card_ime.append(make_setting_row("垂直内边距", "", kp_pady_box)[0])
 
         self._quickphrase_sw = Gtk.Switch()
         self._quickphrase_sw.connect("notify::active", self._on_quickphrase_toggled)
-        card_ime.append(
-            make_setting_row(
-                "禁用 Fcitx5「Win+~」快速输入",
-                "清空 ~/.config/fcitx5/conf/quickphrase.conf 触发键，避免与「新建工作区」快捷键冲突",
-                self._quickphrase_sw,
-            )[0]
-        )
+        card_ime.append(make_setting_row("禁用 Fcitx5 Win+~ 快速输入", "", self._quickphrase_sw)[0])
 
         page.append(card_ime)
 
-        # Pop!_OS-style Quick Launcher
-        page.append(make_label("Pop!_OS 风格快速启动器", css_classes=["pplus-section-title"]))
+        page.append(make_label("快速启动器", css_classes=["pplus-section-title"]))
         card_launcher = make_card()
 
         self._launcher_enabled_sw = Gtk.Switch()
         self._launcher_enabled_sw.connect("notify::active", self._on_launcher_enabled_toggled)
-        launcher_row, self._launcher_desc_lbl = make_setting_row(
-            "启用 Pop!_OS 快速启动器 (pantheon-launcher)",
-            "管理 pantheon-launcher.service 守护进程与全局呼出快捷键，支持应用启动、窗口切换与计算器",
-            self._launcher_enabled_sw,
-        )
+        launcher_row, self._launcher_desc_lbl = make_setting_row("启用快速启动器", "", self._launcher_enabled_sw)
         card_launcher.append(launcher_row)
 
         shortcut_model = Gtk.StringList.new([label for _, label in LAUNCHER_SHORTCUT_OPTIONS])
         self._launcher_shortcut_dd = Gtk.DropDown(model=shortcut_model)
         self._launcher_shortcut_dd.connect("notify::selected", self._on_launcher_shortcut_changed)
-        card_launcher.append(
-            make_setting_row(
-                "呼出快捷键",
-                "切换后立即生效；选择 Super + Space 时自动接管应用菜单快捷键，切离后自动恢复",
-                self._launcher_shortcut_dd,
-            )[0]
-        )
+        card_launcher.append(make_setting_row("快捷键", "", self._launcher_shortcut_dd)[0])
 
         self._launcher_backdrop_sw = Gtk.Switch()
         self._launcher_backdrop_sw.connect("notify::active", self._on_launcher_backdrop_toggled)
-        card_launcher.append(
-            make_setting_row(
-                "背景遮罩变暗",
-                "呼出启动器时叠加柔和半透明暗色背景，突出搜索结果并支持实时热重载",
-                self._launcher_backdrop_sw,
-            )[0]
-        )
-
-        # Live component status badges + quick launch button
-        status_row = Gtk.ListBoxRow()
-        status_row.set_activatable(False)
-        status_row.set_selectable(False)
-        status_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-
-        status_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        status_top.set_valign(Gtk.Align.CENTER)
-        status_title = make_label("组件运行状态", css_classes=["pplus-row-title"])
-        status_title.set_hexpand(True)
-        btn_open_launcher_inline = Gtk.Button(label="立即打开启动器")
-        btn_open_launcher_inline.set_valign(Gtk.Align.CENTER)
-        btn_open_launcher_inline.connect("clicked", self._on_open_launcher)
-        status_top.append(status_title)
-        status_top.append(btn_open_launcher_inline)
-
-        self._launcher_status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self._launcher_status_box.set_valign(Gtk.Align.CENTER)
-
-        status_vbox.append(status_top)
-        status_vbox.append(self._launcher_status_box)
-        status_row.set_child(status_vbox)
-        card_launcher.append(status_row)
+        card_launcher.append(make_setting_row("背景变暗遮罩", "", self._launcher_backdrop_sw)[0])
 
         page.append(card_launcher)
 
-        page.append(make_label("剪贴板与截图效率", css_classes=["pplus-section-title"]))
+        page.append(make_label("剪贴板与截图", css_classes=["pplus-section-title"]))
         card_prod = make_card()
 
         self._clip_switch = Gtk.Switch()
         self._clip_switch.connect("notify::active", self._on_clip_service_toggled)
-        clip_row, self._clip_desc_lbl = make_setting_row(
-            "Win+V 浮窗剪贴板后台服务",
-            "管理 pantheon-clip.service 守护进程，持续记录文本与图片剪贴板历史",
-            self._clip_switch,
-        )
+        clip_row, self._clip_desc_lbl = make_setting_row("剪贴板历史服务 (Win+V)", "", self._clip_switch)
         card_prod.append(clip_row)
 
         self._portal_status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        portal_row, self._portal_desc_lbl = make_setting_row(
-            "Win+Shift+S 截图与无白闪 Portal",
-            "检测 pantheon-snip / pantheon-pin 与无白闪 xdg-desktop-portal-pantheon 运行状态",
-            self._portal_status_box,
-        )
+        portal_row, self._portal_desc_lbl = make_setting_row("无白闪截图 Portal (Win+Shift+S)", "", self._portal_status_box)
         card_prod.append(portal_row)
 
         page.append(card_prod)
 
-        # Quick Actions Bar
-        page.append(make_label("快捷操作", css_classes=["pplus-section-title"]))
-        qa_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        qa_banner.add_css_class("pplus-action-banner")
-
-        btn_launcher = Gtk.Button(label="立即打开启动器")
-        btn_launcher.set_valign(Gtk.Align.CENTER)
-        btn_launcher.connect("clicked", self._on_open_launcher)
-
-        btn_clip = Gtk.Button(label="打开剪贴板")
-        btn_clip.set_valign(Gtk.Align.CENTER)
-        btn_clip.connect("clicked", self._on_open_clipboard)
-
-        btn_snip = Gtk.Button(label="立即截图")
-        btn_snip.set_valign(Gtk.Align.CENTER)
-        btn_snip.connect("clicked", self._on_trigger_snip)
-
-        btn_greeter = Gtk.Button(label="同步登录界面")
-        btn_greeter.set_valign(Gtk.Align.CENTER)
-        btn_greeter.connect("clicked", self._on_sync_greeter)
-
-        qa_banner.append(btn_launcher)
-        qa_banner.append(btn_clip)
-        qa_banner.append(btn_snip)
-        qa_banner.append(btn_greeter)
-        page.append(qa_banner)
+        qa_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        qa_row.set_margin_top(4)
+        for label_txt, cb in (
+            ("打开启动器", self._on_open_launcher),
+            ("打开剪贴板", self._on_open_clipboard),
+            ("立即截图", self._on_trigger_snip),
+            ("同步登录界面", self._on_sync_greeter),
+        ):
+            b = Gtk.Button(label=label_txt)
+            b.connect("clicked", cb)
+            qa_row.append(b)
+        page.append(qa_row)
 
         return page
 
@@ -2646,118 +2302,76 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             while (c := self._kimpanel_status_box.get_first_child()) is not None:
                 self._kimpanel_status_box.remove(c)
             if "libkimpanel.so" in gala_libs and "libkimpanel.so" in gala_pending:
-                self._kimpanel_status_box.append(make_status_pill("ok", "已运行（已更新·待注销）"))
+                self._kimpanel_status_box.append(make_status_pill("ok", "已更新·待重载"))
             elif "libkimpanel.so" in gala_libs:
                 self._kimpanel_status_box.append(make_status_pill("ok", "已加载"))
             elif os.path.isfile(find_gala_plugin("libkimpanel.so")):
-                self._kimpanel_status_box.append(make_status_pill("warn", "已安装待重登" if gala_running else "已安装"))
+                self._kimpanel_status_box.append(make_status_pill("warn", "待重载" if gala_running else "已安装"))
             else:
                 self._kimpanel_status_box.append(make_status_pill("off", "未安装"))
 
-        launcher_active = get_launcher_service_active()
-        launcher_installed = get_launcher_service_installed()
-        pop_ok = get_pop_launcher_installed()
         if self._launcher_desc_lbl is not None:
-            state_str = "服务运行中" if launcher_active else ("服务已停止" if launcher_installed else "服务未安装")
-            bound = read_launcher_shortcut_from_gsettings()
-            if bound:
-                bind_txt = f"当前已绑定快捷键 {self._format_launcher_shortcut_short(bound)}"
-            else:
-                bind_txt = "当前未绑定全局快捷键"
-            self._launcher_desc_lbl.set_label(f"{state_str}（{LAUNCHER_SERVICE_NAME}）· {bind_txt}")
-
-        if self._launcher_status_box is not None:
-            while (c := self._launcher_status_box.get_first_child()) is not None:
-                self._launcher_status_box.remove(c)
-            # 1. pop-launcher backend
-            self._launcher_status_box.append(
-                make_status_pill("ok", "pop-launcher 后端就绪")
-                if pop_ok
-                else make_status_pill("off", "缺少 pop-launcher 后端")
-            )
-            # 2. pantheon-launcher.service
-            if launcher_active:
-                self._launcher_status_box.append(make_status_pill("ok", "守护服务运行中"))
-            elif launcher_installed:
-                self._launcher_status_box.append(make_status_pill("warn", "守护服务已停止"))
-            else:
-                self._launcher_status_box.append(make_status_pill("off", "守护服务未安装"))
-            # 3. gala-pop-shell plugin
-            if "libpop-shell.so" in gala_libs and "libpop-shell.so" in gala_pending:
-                self._launcher_status_box.append(make_status_pill("ok", "窗口插件已更新·待重登"))
-            elif "libpop-shell.so" in gala_libs:
-                self._launcher_status_box.append(make_status_pill("ok", "窗口插件已加载"))
-            elif os.path.isfile(find_gala_plugin("libpop-shell.so")):
-                self._launcher_status_box.append(
-                    make_status_pill("warn", "窗口插件待重登" if gala_running else "窗口插件已安装")
-                )
-            else:
-                self._launcher_status_box.append(make_status_pill("off", "窗口插件未安装"))
+            self._launcher_desc_lbl.set_visible(False)
 
         if self._clip_desc_lbl is not None:
-            active = get_clip_service_active()
-            total, pinned = get_clip_history_stats()
-            state_str = "服务运行中" if active else "服务已停止"
-            self._clip_desc_lbl.set_label(
-                f"{state_str}（pantheon-clip.service）· 当前已记录 {total} 条历史，其中置顶 {pinned} 条"
-            )
+            total, _pinned = get_clip_history_stats()
+            if total > 0:
+                self._clip_desc_lbl.set_label(f"{total} 条历史")
+                self._clip_desc_lbl.set_visible(True)
+            else:
+                self._clip_desc_lbl.set_visible(False)
 
-        if self._portal_status_box is not None and self._portal_desc_lbl is not None:
+        if self._portal_status_box is not None:
             while (c := self._portal_status_box.get_first_child()) is not None:
                 self._portal_status_box.remove(c)
             snip_ok = (HOME / ".local" / "bin" / "pantheon-snip").is_file()
-            pin_ok = (HOME / ".local" / "bin" / "pantheon-pin").is_file()
             portal_pids = find_custom_portal_pids()
             if snip_ok and portal_pids:
-                self._portal_status_box.append(make_status_pill("ok", "全部就绪"))
+                self._portal_status_box.append(make_status_pill("ok", "已就绪"))
             elif snip_ok:
                 self._portal_status_box.append(make_status_pill("warn", "Portal 未切换"))
             else:
                 self._portal_status_box.append(make_status_pill("off", "未安装"))
-
-            snip_txt = "pantheon-snip 已安装" if snip_ok else "缺少 pantheon-snip"
-            pin_txt = "pantheon-pin 已安装" if pin_ok else "缺少 pantheon-pin"
-            portal_txt = "无白闪 Portal 运行中" if portal_pids else "使用系统默认 Portal"
-            self._portal_desc_lbl.set_label(f"{snip_txt} · {pin_txt} · {portal_txt}")
+        if self._portal_desc_lbl is not None:
+            self._portal_desc_lbl.set_visible(False)
 
     # -----------------------------------------------------------------------
     # Page 5: 外观与电源
     # -----------------------------------------------------------------------
 
     def _build_appearance_page(self) -> Gtk.Box:
-        page = self._make_page_container(
-            "外观与电源",
-            "切换 Pantheon 8 拟物增强图标主题、全局中英文字体配置，以及咖啡因防休眠与桌面息屏策略。",
-        )
+        page = self._make_page_container("外观与电源")
 
-        page.append(make_label("图标与字体增强", css_classes=["pplus-section-title"]))
+        page.append(make_label("图标与字体", css_classes=["pplus-section-title"]))
         card_look = make_card()
 
         self._icon_theme_sw = Gtk.Switch()
         self._icon_theme_sw.connect("notify::active", self._on_icon_theme_toggled)
-        enhanced_theme_name = discover_enhanced_icon_theme()
-        icon_row, self._icon_theme_desc = make_setting_row(
-            "Pantheon 拟物增强图标主题",
-            f"在 {enhanced_theme_name} 与系统原版 elementary 图标主题之间切换",
-            self._icon_theme_sw,
-        )
+        icon_row, self._icon_theme_desc = make_setting_row("增强图标主题", "", self._icon_theme_sw)
         card_look.append(icon_row)
 
-        self._font_enhance_sw = Gtk.Switch()
-        self._font_enhance_sw.connect("notify::active", self._on_font_enhance_toggled)
-        font_row, self._font_enhance_desc = make_setting_row(
-            "全局字体增强（IBM Plex Sans SC + Maple Mono）",
-            "启用 ~/.config/fontconfig/fonts.conf 字体回退规则并同步系统界面与等宽字体",
-            self._font_enhance_sw,
-        )
-        card_look.append(font_row)
+        ui_font_dialog = Gtk.FontDialog()
+        self._ui_font_btn = Gtk.FontDialogButton(dialog=ui_font_dialog)
+        self._ui_font_btn.set_use_font(False)
+        self._ui_font_btn.connect("notify::font-desc", self._on_ui_font_changed)
+        card_look.append(make_setting_row("界面字体", "", self._ui_font_btn)[0])
+
+        mono_font_dialog = Gtk.FontDialog()
+        self._mono_font_btn = Gtk.FontDialogButton(dialog=mono_font_dialog)
+        self._mono_font_btn.set_use_font(False)
+        self._mono_font_btn.connect("notify::font-desc", self._on_mono_font_changed)
+        card_look.append(make_setting_row("等宽字体", "", self._mono_font_btn)[0])
+
+        reset_font_btn = Gtk.Button(label="恢复默认")
+        reset_font_btn.connect("clicked", self._on_reset_fonts_clicked)
+        card_look.append(make_setting_row("默认字体配置", "IBM Plex Sans SC + 等宽字体", reset_font_btn)[0])
 
         page.append(card_look)
 
-        page.append(make_label("咖啡因（防熄屏与休眠）", css_classes=["pplus-section-title"]))
+        page.append(make_label("咖啡因（防休眠）", css_classes=["pplus-section-title"]))
         card_caffeine = make_card()
 
-        caff_ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        caff_ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         caff_ctrl.set_valign(Gtk.Align.CENTER)
         self._caffeine_status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         self._caffeine_status_box.set_valign(Gtk.Align.CENTER)
@@ -2766,50 +2380,28 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._caffeine_sw.connect("notify::active", self._on_caffeine_toggled)
         caff_ctrl.append(self._caffeine_status_box)
         caff_ctrl.append(self._caffeine_sw)
-        caff_row, self._caffeine_desc_lbl = make_setting_row(
-            "启用咖啡因模式",
-            "关闭控制中心窗口后仍在后台持续保持防熄屏与防休眠状态",
-            caff_ctrl,
-        )
+        caff_row, self._caffeine_desc_lbl = make_setting_row("启用防休眠", "", caff_ctrl)
         card_caffeine.append(caff_row)
 
         caff_dur_model = Gtk.StringList.new([label for _, label in CAFFEINE_DURATION_OPTIONS])
         self._caffeine_duration_dd = Gtk.DropDown(model=caff_dur_model)
         self._caffeine_duration_dd.connect("notify::selected", self._on_caffeine_option_changed)
-        card_caffeine.append(
-            make_setting_row(
-                "持续时长",
-                "定时结束后自动释放抑制锁、恢复系统电源策略并发送桌面通知",
-                self._caffeine_duration_dd,
-            )[0]
-        )
+        card_caffeine.append(make_setting_row("持续时长", "", self._caffeine_duration_dd)[0])
 
         caff_mode_model = Gtk.StringList.new([label for _, label in CAFFEINE_MODE_OPTIONS])
         self._caffeine_mode_dd = Gtk.DropDown(model=caff_mode_model)
         self._caffeine_mode_dd.connect("notify::selected", self._on_caffeine_option_changed)
-        card_caffeine.append(
-            make_setting_row(
-                "阻止范围",
-                "同时阻止空闲熄屏与系统挂起（idle:sleep），或仅阻止自动休眠（sleep）",
-                self._caffeine_mode_dd,
-            )[0]
-        )
+        card_caffeine.append(make_setting_row("阻止范围", "", self._caffeine_mode_dd)[0])
 
         page.append(card_caffeine)
 
-        page.append(make_label("电源与显示", css_classes=["pplus-section-title"]))
+        page.append(make_label("电源", css_classes=["pplus-section-title"]))
         card_power = make_card()
 
         idle_model = Gtk.StringList.new([label for _, label in IDLE_DELAY_OPTIONS])
         self._idle_delay_dd = Gtk.DropDown(model=idle_model)
         self._idle_delay_dd.connect("notify::selected", self._on_idle_delay_changed)
-        card_power.append(
-            make_setting_row(
-                "无操作自动息屏时间",
-                "设置 org.gnome.desktop.session idle-delay 空闲息屏时长",
-                self._idle_delay_dd,
-            )[0]
-        )
+        card_power.append(make_setting_row("无操作自动息屏", "", self._idle_delay_dd)[0])
 
         page.append(card_power)
         return page
@@ -2880,6 +2472,20 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._dock_ws_delete_sw.set_active(parse_bool(ws_del_raw, True))
             if self._tray_click_sw:
                 self._tray_click_sw.set_active(parse_bool(pp.get("tray_left_click_activate"), True))
+            if self._tray_mono_sw:
+                self._tray_mono_sw.set_active(parse_bool(pp.get("tray_monochrome_icons"), True))
+            if self._panel_idle_bg_dd:
+                bg_val = pp.get("panel_idle_bg_mode", "auto").strip().lower()
+                idx = next((i for i, (k, _) in enumerate(PANEL_IDLE_BG_OPTIONS) if k == bg_val), 0)
+                self._panel_idle_bg_dd.set_selected(idx)
+            if self._panel_idle_fg_dd:
+                fg_val = pp.get("panel_idle_fg_mode", "auto").strip().lower()
+                idx = next((i for i, (k, _) in enumerate(PANEL_IDLE_FG_OPTIONS) if k == fg_val), 0)
+                self._panel_idle_fg_dd.set_selected(idx)
+            if self._panel_max_mode_dd:
+                mx_val = pp.get("panel_max_mode", "auto").strip().lower()
+                idx = next((i for i, (k, _) in enumerate(PANEL_MAX_MODE_OPTIONS) if k == mx_val), 0)
+                self._panel_max_mode_dd.set_selected(idx)
             if self._wp_popover_anim_sw:
                 self._wp_popover_anim_sw.set_active(parse_bool(pp.get("wingpanel_popover_animation"), True))
             if self._wp_touch_black_sw:
@@ -2953,16 +2559,13 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 cur_theme = s_iface.get_string("icon-theme")
                 is_enhanced = cur_theme in ENHANCED_ICON_THEMES
                 self._icon_theme_sw.set_active(is_enhanced)
-                if self._icon_theme_desc:
-                    self._icon_theme_desc.set_label(f"当前图标主题：{cur_theme}")
 
-            if self._font_enhance_sw:
-                f_on = read_font_enhancement_enabled()
-                self._font_enhance_sw.set_active(f_on)
-                if self._font_enhance_desc and s_iface:
-                    cur_f = s_iface.get_string("font-name")
-                    cur_m = s_iface.get_string("monospace-font-name")
-                    self._font_enhance_desc.set_label(f"当前字体：{cur_f} · 等宽：{cur_m}")
+            if s_iface and self._ui_font_btn:
+                cur_f = s_iface.get_string("font-name") or "IBM Plex Sans SC Medium 10"
+                self._ui_font_btn.set_font_desc(Pango.FontDescription.from_string(cur_f))
+            if s_iface and self._mono_font_btn:
+                cur_m = s_iface.get_string("monospace-font-name") or "JetBrainsMono Nerd Font 10"
+                self._mono_font_btn.set_font_desc(Pango.FontDescription.from_string(cur_m))
 
             s_sess = get_gsettings("org.gnome.desktop.session")
             if s_sess and self._idle_delay_dd and gsettings_has_key("org.gnome.desktop.session", "idle-delay"):
@@ -3363,6 +2966,23 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             and self._wp_overlap_autohide_sw
         ):
             return
+        idle_bg = "auto"
+        if self._panel_idle_bg_dd is not None:
+            i = self._panel_idle_bg_dd.get_selected()
+            if 0 <= i < len(PANEL_IDLE_BG_OPTIONS):
+                idle_bg = PANEL_IDLE_BG_OPTIONS[i][0]
+        idle_fg = "auto"
+        if self._panel_idle_fg_dd is not None:
+            i = self._panel_idle_fg_dd.get_selected()
+            if 0 <= i < len(PANEL_IDLE_FG_OPTIONS):
+                idle_fg = PANEL_IDLE_FG_OPTIONS[i][0]
+        max_mode = "auto"
+        if self._panel_max_mode_dd is not None:
+            i = self._panel_max_mode_dd.get_selected()
+            if 0 <= i < len(PANEL_MAX_MODE_OPTIONS):
+                max_mode = PANEL_MAX_MODE_OPTIONS[i][0]
+        tray_mono = True if (self._tray_mono_sw is None or self._tray_mono_sw.get_active()) else False
+
         update_kv_file(
             SETTINGS_CONF,
             {
@@ -3374,6 +2994,10 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 "dock_workspace_active_dot": "true" if self._dock_ws_active_dot_sw.get_active() else "false",
                 "dock_workspace_middle_click_delete": "true" if self._dock_ws_delete_sw.get_active() else "false",
                 "tray_left_click_activate": "true" if self._tray_click_sw.get_active() else "false",
+                "tray_monochrome_icons": "true" if tray_mono else "false",
+                "panel_idle_bg_mode": idle_bg,
+                "panel_idle_fg_mode": idle_fg,
+                "panel_max_mode": max_mode,
                 "wingpanel_popover_animation": "true" if self._wp_popover_anim_sw.get_active() else "false",
                 "wingpanel_touch_black": "true" if self._wp_touch_black_sw.get_active() else "false",
                 "wingpanel_overlap_autohide": "true" if self._wp_overlap_autohide_sw.get_active() else "false",
@@ -3381,7 +3005,7 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             header_comment="# Pantheon Plus Dock & Panel settings",
             remove_keys={"dock_workspace_right_click_delete"},
         )
-        self._show_toast("顶栏 / Dock 配置已保存")
+        self._show_toast("已应用")
 
     def _on_clock_format_changed(self, dd: Gtk.DropDown, _pspec: Any) -> None:
         if self._loading:
@@ -3504,6 +3128,96 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
                 self._icon_theme_desc.set_label(f"当前图标主题：{theme}")
             self._show_toast(f"图标主题已切换为 {theme}")
 
+    @staticmethod
+    def _sync_gtk_ini_font(font_str: str) -> None:
+        for ini_path in (XDG_CONFIG_HOME / "gtk-3.0" / "settings.ini", XDG_CONFIG_HOME / "gtk-4.0" / "settings.ini"):
+            if not ini_path.is_file():
+                continue
+            try:
+                lines = ini_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                out_lines: list[str] = []
+                replaced = False
+                for line in lines:
+                    if line.strip().startswith("gtk-font-name"):
+                        out_lines.append(f"gtk-font-name={font_str}")
+                        replaced = True
+                    else:
+                        out_lines.append(line)
+                if not replaced:
+                    out_lines.append(f"gtk-font-name={font_str}")
+                atomic_write_text(ini_path, "\n".join(out_lines) + "\n")
+            except OSError:
+                pass
+
+    @staticmethod
+    def _pick_installed_font(candidates: list[str]) -> str:
+        try:
+            out = subprocess.check_output(["fc-list", ":", "family"], text=True, timeout=3)
+            installed = {f.strip().lower() for line in out.splitlines() for f in line.split(",") if f.strip()}
+        except Exception:
+            installed = set()
+        for cand in candidates:
+            desc = Pango.FontDescription.from_string(cand)
+            fam = (desc.get_family() or "").strip().lower()
+            if fam and fam in installed:
+                return cand
+        return candidates[-1]
+
+    def _on_ui_font_changed(self, btn: Gtk.FontDialogButton, _pspec: Any) -> None:
+        if self._loading:
+            return
+        desc = btn.get_font_desc()
+        if desc is None:
+            return
+        font_str = desc.to_string()
+        s_iface = get_gsettings("org.gnome.desktop.interface")
+        if s_iface:
+            s_iface.set_string("font-name", font_str)
+            s_iface.set_string("document-font-name", font_str)
+        s_wm = get_gsettings("org.gnome.desktop.wm.preferences")
+        if s_wm and gsettings_has_key("org.gnome.desktop.wm.preferences", "titlebar-font"):
+            title_desc = desc.copy()
+            title_desc.set_weight(Pango.Weight.BOLD)
+            s_wm.set_string("titlebar-font", title_desc.to_string())
+        self._sync_gtk_ini_font(font_str)
+        self._show_toast(f"界面字体：{font_str}")
+
+    def _on_mono_font_changed(self, btn: Gtk.FontDialogButton, _pspec: Any) -> None:
+        if self._loading:
+            return
+        desc = btn.get_font_desc()
+        if desc is None:
+            return
+        font_str = desc.to_string()
+        s_iface = get_gsettings("org.gnome.desktop.interface")
+        if s_iface:
+            s_iface.set_string("monospace-font-name", font_str)
+        self._show_toast(f"等宽字体：{font_str}")
+
+    def _on_reset_fonts_clicked(self, _btn: Gtk.Button) -> None:
+        ui_font = self._pick_installed_font(DEFAULT_UI_FONT_CANDIDATES)
+        mono_font = self._pick_installed_font(DEFAULT_MONO_FONT_CANDIDATES)
+        s_iface = get_gsettings("org.gnome.desktop.interface")
+        if s_iface:
+            s_iface.set_string("font-name", ui_font)
+            s_iface.set_string("document-font-name", ui_font)
+            s_iface.set_string("monospace-font-name", mono_font)
+        s_wm = get_gsettings("org.gnome.desktop.wm.preferences")
+        if s_wm and gsettings_has_key("org.gnome.desktop.wm.preferences", "titlebar-font"):
+            td = Pango.FontDescription.from_string(ui_font)
+            td.set_weight(Pango.Weight.BOLD)
+            s_wm.set_string("titlebar-font", td.to_string())
+        self._sync_gtk_ini_font(ui_font)
+        self._loading = True
+        try:
+            if self._ui_font_btn:
+                self._ui_font_btn.set_font_desc(Pango.FontDescription.from_string(ui_font))
+            if self._mono_font_btn:
+                self._mono_font_btn.set_font_desc(Pango.FontDescription.from_string(mono_font))
+        finally:
+            self._loading = False
+        self._show_toast("已恢复默认字体")
+
     def _on_font_enhance_toggled(self, sw: Gtk.Switch, _pspec: Any) -> None:
         if self._loading:
             return
@@ -3612,47 +3326,32 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         finally:
             self._loading = prev_loading
 
-        # Appearance page status pill & description
+        # Clean native status text only when active (no redundant AI off-pills next to switches)
         if self._caffeine_status_box is not None:
             while (c := self._caffeine_status_box.get_first_child()) is not None:
                 self._caffeine_status_box.remove(c)
             if active:
-                pill = make_status_pill("ok", f"已开启 · {rem_text}")
-            else:
-                pill = make_status_pill("off", "已关闭")
-            self._caffeine_status_box.append(pill)
+                lbl = Gtk.Label(label=rem_text)
+                lbl.add_css_class("pplus-value-label")
+                self._caffeine_status_box.append(lbl)
 
         if self._caffeine_desc_lbl is not None:
             if active:
-                extra = " · 顶栏「阻止睡眠」同步生效中" if qs_active else ""
-                self._caffeine_desc_lbl.set_label(
-                    f"后台守护进程运行中（{mode_cn}），关闭窗口后仍持续生效{extra}"
-                )
+                self._caffeine_desc_lbl.set_label(mode_cn)
+                self._caffeine_desc_lbl.set_visible(True)
             else:
-                extra = " · 检测到顶栏快捷设置「阻止睡眠」处于开启状态" if qs_active else ""
-                self._caffeine_desc_lbl.set_label(
-                    f"关闭控制中心窗口后仍在后台持续保持防熄屏与防休眠状态{extra}"
-                )
+                self._caffeine_desc_lbl.set_visible(False)
 
-        # Overview page compact status pill & description
         if self._overview_caffeine_status_box is not None:
             while (c := self._overview_caffeine_status_box.get_first_child()) is not None:
                 self._overview_caffeine_status_box.remove(c)
             if active:
-                ov_pill = make_status_pill("ok", "已开启")
-            else:
-                ov_pill = make_status_pill("off", "已关闭")
-            self._overview_caffeine_status_box.append(ov_pill)
+                lbl = Gtk.Label(label=rem_text)
+                lbl.add_css_class("pplus-value-label")
+                self._overview_caffeine_status_box.append(lbl)
 
         if self._overview_caffeine_desc_lbl is not None:
-            if active:
-                self._overview_caffeine_desc_lbl.set_label(
-                    f"pantheon-caffeine · {mode_cn} · {rem_text}"
-                )
-            else:
-                self._overview_caffeine_desc_lbl.set_label(
-                    "pantheon-caffeine · 后台持久防熄屏与休眠守护进程"
-                )
+            self._overview_caffeine_desc_lbl.set_visible(False)
 
     def _set_caffeine_controls_sensitive(self, sensitive: bool) -> None:
         for w in (

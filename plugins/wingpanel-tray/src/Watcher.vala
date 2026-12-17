@@ -372,10 +372,16 @@ namespace Tray {
                 object_path = service;
             } else if ("/" in service) {
                 int slash = service.index_of_char ('/');
-                bus_name = service.substring (0, slash);
+                bus_name = service.substring (0, slash).strip ();
+                while (bus_name.has_suffix (":")) {
+                    bus_name = bus_name.substring (0, bus_name.length - 1);
+                }
                 object_path = service.substring (slash);
             } else {
-                bus_name = service;
+                bus_name = service.strip ();
+                while (bus_name.has_suffix (":")) {
+                    bus_name = bus_name.substring (0, bus_name.length - 1);
+                }
                 object_path = "/StatusNotifierItem";
             }
 

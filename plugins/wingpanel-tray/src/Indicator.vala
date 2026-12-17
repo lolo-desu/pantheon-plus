@@ -18,6 +18,7 @@ namespace Tray {
             visible = false;
 
             Idle.add (() => {
+                PanelStyleManager.get_default ();
                 watcher = new Watcher ();
                 watcher.start ();
                 return Source.REMOVE;

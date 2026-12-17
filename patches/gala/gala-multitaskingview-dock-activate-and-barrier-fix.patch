@@ -14,29 +14,37 @@ index 1ebb42d..d976b7d 100644
  
      private void on_hit (Meta.BarrierEvent event) {
 diff --git a/src/Misc/DesktopIntegration.vala b/src/Misc/DesktopIntegration.vala
-index 8bd2880..cf0b631 100644
+index 8bd2880..30484d8 100644
 --- a/src/Misc/DesktopIntegration.vala
 +++ b/src/Misc/DesktopIntegration.vala
-@@ -157,9 +157,18 @@ public class Gala.DesktopIntegration : GLib.Object {
+@@ -157,10 +157,24 @@ public class Gala.DesktopIntegration : GLib.Object {
  
      public void focus_window (uint64 uid) throws GLib.DBusError, GLib.IOError {
          var window = find_window_by_uid (uid);
+-        if (window.has_focus ()) {
 +        unowned var multitasking_view = wm.multitasking_view;
 +        if (multitasking_view != null && multitasking_view.opened) {
 +            multitasking_view.activate_window (window);
 +            return;
 +        }
 +
-         if (window.has_focus ()) {
++        if (!window.minimized && window.has_focus ()) {
              notify_already_focused (window);
          } else {
+-            window.get_workspace ().activate_with_focus (window, wm.get_display ().get_current_time ());
 +            if (window.minimized) {
 +                window.unminimize ();
 +            }
-             window.get_workspace ().activate_with_focus (window, wm.get_display ().get_current_time ());
++            var time = wm.get_display ().get_current_time ();
++            unowned var ws = window.get_workspace ();
++            if (ws != null) {
++                ws.activate_with_focus (window, time);
++            }
++            window.activate (time);
          }
      }
-@@ -244,12 +253,46 @@ public class Gala.DesktopIntegration : GLib.Object {
+ 
+@@ -244,12 +258,46 @@ public class Gala.DesktopIntegration : GLib.Object {
          ((Meta.WindowActor) window.get_compositor_private ()).add_transition ("notify-already-focused", transition);
      }
  
