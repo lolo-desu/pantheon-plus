@@ -1,113 +1,174 @@
 /*
- * Pantheon Plus Semi-Skeuomorphic macOS-Layout Control Center (GTK4 / Wingpanel 9 Wayland)
- * SPDX-License-Identifier: MIT
+ * ControlCenterGtk4.vala — macOS-layout, Pantheon semi-skeuomorphic Control Center
+ * indicator for GTK4 Wingpanel (wingpanel-9 / Wayland).
+ *
+ * Placement: Uses Wingpanel.Indicator.SESSION (rightmost system indicator slot,
+ * immediately beside the Clock — never mixed into third-party tray icons) and
+ * suppresses elementary's duplicate quick-settings icon while enabled.
+ *
+ * Grid geometry (strict 4-column bento, cell = 64px, gap = 10px):
+ *   2-col span = 64 + 10 + 64 = 138px
+ *   4-col span = 138 + 10 + 138 = 286px
  */
 
 namespace PantheonControlCenter {
 
     private const string CC_CSS_GTK4 = """
 .pcc-root {
-    padding: 12px;
+    padding: 10px 12px 12px 12px;
+    background-color: transparent;
 }
 
-.pcc-card {
-    border-radius: 13px;
-    border: 1px solid rgba(0, 0, 0, 0.16);
-    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.92), rgba(244, 244, 247, 0.88));
-    box-shadow:
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.90),
-        0 1px 2px rgba(0, 0, 0, 0.08),
-        0 2px 6px rgba(0, 0, 0, 0.05);
-    padding: 10px 12px;
-}
-
-.pcc-root.pcc-dark .pcc-card {
-    border: 1px solid rgba(0, 0, 0, 0.58);
-    background-image: linear-gradient(to bottom, rgba(56, 56, 60, 0.92), rgba(44, 44, 48, 0.90));
-    box-shadow:
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.11),
-        0 1px 3px rgba(0, 0, 0, 0.28);
-}
-
+.pcc-card,
 button.pcc-pill-btn {
-    border-radius: 13px;
-    border: 1px solid rgba(0, 0, 0, 0.16);
-    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.92), rgba(242, 243, 246, 0.88));
+    border-radius: 18px;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    background-image: linear-gradient(to bottom, #ffffff, #f2f4f8);
     box-shadow:
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.90),
-        0 1px 2px rgba(0, 0, 0, 0.08);
-    padding: 8px 10px;
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+        0 1px 2px rgba(0, 0, 0, 0.08),
+        0 3px 6px rgba(0, 0, 0, 0.03);
     color: #1c1c1e;
 }
 
+button.pcc-pill-btn {
+    border-radius: 32px;
+    padding: 0 12px 0 10px;
+    min-height: 62px;
+}
+
+.pcc-card {
+    padding: 10px 12px;
+}
+
+.pcc-media-card {
+    border-radius: 20px;
+    padding: 10px 12px;
+}
+
+.pcc-root.pcc-dark .pcc-card,
 .pcc-root.pcc-dark button.pcc-pill-btn {
-    border: 1px solid rgba(0, 0, 0, 0.58);
-    background-image: linear-gradient(to bottom, rgba(56, 56, 60, 0.92), rgba(44, 44, 48, 0.90));
+    border: 1px solid rgba(0, 0, 0, 0.62);
+    background-image: linear-gradient(to bottom, #3a3c43, #2f3137);
     box-shadow:
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.11),
-        0 1px 3px rgba(0, 0, 0, 0.28);
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.10),
+        0 1px 3px rgba(0, 0, 0, 0.34);
     color: #f2f2f7;
 }
 
+button.pcc-pill-btn:hover,
+button.pcc-circle-btn:hover {
+    background-image: linear-gradient(to bottom, #ffffff, #eceff4);
+}
+
+.pcc-root.pcc-dark button.pcc-pill-btn:hover,
+.pcc-root.pcc-dark button.pcc-circle-btn:hover {
+    background-image: linear-gradient(to bottom, #43454e, #363840);
+}
+
+button.pcc-pill-btn:active,
+button.pcc-circle-btn:active {
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
 .pcc-icon-well {
-    min-width: 32px;
-    min-height: 32px;
+    min-width: 38px;
+    min-height: 38px;
     border-radius: 999px;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.02));
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
+    color: #3a3a3c;
+}
+
+.pcc-art-well {
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 10px;
     border: 1px solid rgba(0, 0, 0, 0.14);
-    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.02));
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+    background-image: linear-gradient(to bottom, #e8ecf2, #d8dee8);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 1px 2px rgba(0, 0, 0, 0.08);
     color: #3a3a3c;
 }
 
 .pcc-root.pcc-dark .pcc-icon-well {
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.05));
     color: #e5e5ea;
 }
 
+.pcc-root.pcc-dark .pcc-art-well {
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background-image: linear-gradient(to bottom, #4b4e58, #3d4049);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    color: #e5e5ea;
+}
+
 .pcc-active .pcc-icon-well,
-button.pcc-circle-btn.pcc-active {
-    border: 1px solid rgba(13, 82, 191, 0.58);
-    background-image: linear-gradient(to bottom, #54a5f8, #3689e6);
+.pcc-root.pcc-dark .pcc-active .pcc-icon-well,
+button.pcc-circle-btn.pcc-active,
+.pcc-root.pcc-dark button.pcc-circle-btn.pcc-active {
+    border: 1px solid rgba(13, 82, 191, 0.62);
+    background-image: linear-gradient(to bottom, #59a9fa, #3689e6);
     box-shadow:
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.42),
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.44),
         0 1px 3px rgba(54, 137, 230, 0.36);
     color: #ffffff;
 }
 
+button.pcc-circle-btn.pcc-active:hover,
+.pcc-root.pcc-dark button.pcc-circle-btn.pcc-active:hover {
+    background-image: linear-gradient(to bottom, #64b1ff, #3e91ee);
+}
+
 button.pcc-circle-btn {
-    min-width: 56px;
-    min-height: 56px;
+    min-width: 62px;
+    min-height: 62px;
     border-radius: 999px;
-    border: 1px solid rgba(0, 0, 0, 0.16);
-    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.92), rgba(240, 241, 245, 0.88));
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    background-image: linear-gradient(to bottom, #ffffff, #f2f4f8);
     box-shadow:
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.88),
-        0 1px 2px rgba(0, 0, 0, 0.09);
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+        0 1px 2px rgba(0, 0, 0, 0.08),
+        0 3px 6px rgba(0, 0, 0, 0.03);
     color: #1c1c1e;
     padding: 0;
 }
 
-.pcc-dim-icon {
-    opacity: 0.55;
-}
-
 .pcc-root.pcc-dark button.pcc-circle-btn {
-    border: 1px solid rgba(0, 0, 0, 0.58);
-    background-image: linear-gradient(to bottom, rgba(58, 58, 63, 0.92), rgba(45, 45, 50, 0.90));
+    border: 1px solid rgba(0, 0, 0, 0.62);
+    background-image: linear-gradient(to bottom, #3a3c43, #2f3137);
     box-shadow:
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
-        0 1px 3px rgba(0, 0, 0, 0.28);
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.10),
+        0 1px 3px rgba(0, 0, 0, 0.34);
     color: #f2f2f7;
 }
 
 button.pcc-mini-btn {
     border-radius: 999px;
-    border: none;
+    border: 1px solid transparent;
     background: transparent;
-    padding: 4px;
-    min-width: 28px;
-    min-height: 28px;
+    padding: 0;
+    min-width: 30px;
+    min-height: 30px;
+    box-shadow: none;
+    color: #1c1c1e;
+}
+
+.pcc-root.pcc-dark button.pcc-mini-btn {
+    color: #f2f2f7;
+}
+
+button.pcc-mini-btn:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+}
+
+.pcc-root.pcc-dark button.pcc-mini-btn:hover {
+    background-color: rgba(255, 255, 255, 0.11);
+}
+
+.pcc-dim-icon {
+    opacity: 0.52;
 }
 
 .pcc-title {
@@ -117,46 +178,92 @@ button.pcc-mini-btn {
 
 .pcc-sub {
     font-size: 11px;
-    opacity: 0.68;
+    opacity: 0.64;
 }
 
 .pcc-section-hdr {
     font-weight: 600;
     font-size: 11.5px;
-    opacity: 0.82;
-    margin-bottom: 4px;
+    opacity: 0.72;
+    margin-bottom: 2px;
 }
 
-.pcc-scale trough {
-    min-height: 18px;
+scale.pcc-scale {
+    padding: 4px 0;
+}
+
+scale.pcc-scale > trough {
+    min-height: 14px;
     border-radius: 999px;
-    border: 1px solid rgba(0, 0, 0, 0.16);
-    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.11), rgba(0, 0, 0, 0.05));
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.10), rgba(0, 0, 0, 0.05));
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.11);
 }
 
-.pcc-root.pcc-dark .pcc-scale trough {
-    border: 1px solid rgba(0, 0, 0, 0.55);
-    background-image: linear-gradient(to bottom, rgba(16, 16, 18, 0.72), rgba(26, 26, 30, 0.62));
+.pcc-root.pcc-dark scale.pcc-scale > trough {
+    border: 1px solid rgba(0, 0, 0, 0.56);
+    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.36), rgba(0, 0, 0, 0.22));
 }
 
-.pcc-scale highlight {
+scale.pcc-scale > trough > highlight {
     border-radius: 999px;
     border: none;
-    background-image: linear-gradient(to bottom, #54a5f8, #3689e6);
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.35);
+    background-image: linear-gradient(to bottom, #5caafb, #3689e6);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.34);
 }
 
-.pcc-scale slider {
+scale.pcc-scale > trough > slider {
     min-width: 18px;
     min-height: 18px;
+    margin: -3px;
     border-radius: 999px;
     border: 1px solid rgba(0, 0, 0, 0.22);
-    background-image: linear-gradient(to bottom, #ffffff, #eceef2);
+    background-image: linear-gradient(to bottom, #ffffff, #eaedf2);
     box-shadow:
-        inset 0 1px 0 0 #ffffff,
-        0 1px 3px rgba(0, 0, 0, 0.26);
-    margin: -1px;
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.98),
+        0 1px 3px rgba(0, 0, 0, 0.24);
+}
+
+.pcc-root.pcc-dark scale.pcc-scale > trough > slider {
+    border: 1px solid rgba(0, 0, 0, 0.65);
+    background-image: linear-gradient(to bottom, #f4f6fa, #d8dce4);
+}
+
+.pcc-footer {
+    border-radius: 14px;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.80), rgba(240, 242, 246, 0.72));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    padding: 3px;
+}
+
+.pcc-root.pcc-dark .pcc-footer {
+    border: 1px solid rgba(0, 0, 0, 0.55);
+    background-image: linear-gradient(to bottom, rgba(56, 58, 66, 0.82), rgba(44, 46, 52, 0.78));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+button.pcc-footer-btn {
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    box-shadow: none;
+    padding: 5px 8px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #1c1c1e;
+}
+
+.pcc-root.pcc-dark button.pcc-footer-btn {
+    color: #f2f2f7;
+}
+
+button.pcc-footer-btn:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+}
+
+.pcc-root.pcc-dark button.pcc-footer-btn:hover {
+    background-color: rgba(255, 255, 255, 0.09);
 }
 """;
 
@@ -187,7 +294,7 @@ button.pcc-mini-btn {
         private bool syncing = false;
 
         public ControlCenterIndicator () {
-            Object (code_name: "pantheon-control-center");
+            Object (code_name: "session");
         }
 
         construct {
@@ -208,10 +315,40 @@ button.pcc-mini-btn {
             panel_icon.pixel_size = 16;
 
             visible = backend.control_center_enabled;
+            sync_quick_settings_visibility ();
+
+            var mgr = Wingpanel.IndicatorManager.get_default ();
+            mgr.indicator_added.connect ((ind) => {
+                if (ind != this && ind.code_name == "quick-settings") {
+                    Idle.add (() => {
+                        sync_quick_settings_visibility ();
+                        return Source.REMOVE;
+                    });
+                }
+            });
+
+            Timeout.add (400, () => {
+                sync_quick_settings_visibility ();
+                return Source.REMOVE;
+            });
+
             backend.config_changed.connect (() => {
                 visible = backend.control_center_enabled;
+                sync_quick_settings_visibility ();
             });
             backend.state_updated.connect (sync_ui);
+        }
+
+        private void sync_quick_settings_visibility () {
+            var mgr = Wingpanel.IndicatorManager.get_default ();
+            foreach (var ind in mgr.get_indicators ()) {
+                if (ind != this && ind.code_name == "quick-settings") {
+                    bool want_qs = !backend.control_center_enabled;
+                    if (ind.visible != want_qs) {
+                        ind.visible = want_qs;
+                    }
+                }
+            }
         }
 
         public override Gtk.Widget get_display_widget () {
@@ -225,38 +362,37 @@ button.pcc-mini-btn {
 
             root_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 10);
             root_box.add_css_class ("pcc-root");
-            root_box.width_request = 324;
+            root_box.width_request = 310;
 
-            var top_grid = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 10);
-            top_grid.homogeneous = true;
+            var top_grid = new Gtk.Grid ();
+            top_grid.row_spacing = 10;
+            top_grid.column_spacing = 10;
+            top_grid.row_homogeneous = true;
+            top_grid.column_homogeneous = true;
 
-            var left_col = new Gtk.Box (Gtk.Orientation.VERTICAL, 10);
             wifi_btn = make_pill_toggle ("network-wireless-symbolic", "Wi-Fi", "未连接", out wifi_sub_lbl);
             wifi_btn.clicked.connect (() => backend.toggle_wifi ());
-            left_col.append (wifi_btn);
+            top_grid.attach (wifi_btn, 0, 0, 2, 1);
 
-            var circle_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 16);
-            circle_row.halign = Gtk.Align.CENTER;
             bt_btn = make_circle_toggle ("bluetooth-active-symbolic", "蓝牙");
             bt_btn.clicked.connect (() => backend.toggle_bluetooth ());
+            top_grid.attach (bt_btn, 0, 1, 1, 1);
+
             caff_btn = make_circle_toggle ("pantheon-caffeine-symbolic", "咖啡因防休眠");
             caff_btn.clicked.connect (() => backend.toggle_caffeine ());
-            circle_row.append (bt_btn);
-            circle_row.append (caff_btn);
-            left_col.append (circle_row);
+            top_grid.attach (caff_btn, 1, 1, 1, 1);
 
             dnd_btn = make_pill_toggle ("notification-disabled-symbolic", "勿扰专注", "已关闭", out dnd_sub_lbl);
             dnd_btn.clicked.connect (() => backend.toggle_dnd ());
-            left_col.append (dnd_btn);
+            top_grid.attach (dnd_btn, 0, 2, 2, 1);
 
-            var right_col = new Gtk.Box (Gtk.Orientation.VERTICAL, 10);
             var media_card = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
             media_card.add_css_class ("pcc-card");
-            media_card.vexpand = true;
+            media_card.add_css_class ("pcc-media-card");
 
             var media_top = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
             var media_art = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
-            media_art.add_css_class ("pcc-icon-well");
+            media_art.add_css_class ("pcc-art-well");
             media_art.halign = Gtk.Align.START;
             media_art.valign = Gtk.Align.CENTER;
             var note_img = new Gtk.Image.from_icon_name ("audio-x-generic-symbolic");
@@ -271,12 +407,12 @@ button.pcc-mini-btn {
             media_title_lbl = new Gtk.Label ("暂无播放");
             media_title_lbl.xalign = 0.0f;
             media_title_lbl.ellipsize = Pango.EllipsizeMode.END;
-            media_title_lbl.max_width_chars = 12;
+            media_title_lbl.max_width_chars = 9;
             media_title_lbl.add_css_class ("pcc-title");
             media_artist_lbl = new Gtk.Label ("媒体控制");
             media_artist_lbl.xalign = 0.0f;
             media_artist_lbl.ellipsize = Pango.EllipsizeMode.END;
-            media_artist_lbl.max_width_chars = 13;
+            media_artist_lbl.max_width_chars = 10;
             media_artist_lbl.add_css_class ("pcc-sub");
             media_text.append (media_title_lbl);
             media_text.append (media_artist_lbl);
@@ -302,20 +438,16 @@ button.pcc-mini-btn {
             media_ctrls.append (next_btn);
             media_card.append (media_ctrls);
 
-            right_col.append (media_card);
+            top_grid.attach (media_card, 2, 0, 2, 2);
 
-            var right_circles = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 16);
-            right_circles.halign = Gtk.Align.CENTER;
             dark_btn = make_circle_toggle ("weather-clear-night-symbolic", "深色外观");
             dark_btn.clicked.connect (() => backend.toggle_dark_mode ());
+            top_grid.attach (dark_btn, 2, 2, 1, 1);
+
             night_btn = make_circle_toggle ("night-light-symbolic", "护眼夜间模式");
             night_btn.clicked.connect (() => backend.toggle_night_light ());
-            right_circles.append (dark_btn);
-            right_circles.append (night_btn);
-            right_col.append (right_circles);
+            top_grid.attach (night_btn, 3, 2, 1, 1);
 
-            top_grid.append (left_col);
-            top_grid.append (right_col);
             root_box.append (top_grid);
 
             brightness_card = new Gtk.Box (Gtk.Orientation.VERTICAL, 4);
@@ -371,14 +503,14 @@ button.pcc-mini-btn {
             vol_card.append (vol_row);
             root_box.append (vol_card);
 
-            var bottom_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 18);
-            bottom_row.halign = Gtk.Align.CENTER;
+            var bottom_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 10);
+            bottom_row.homogeneous = true;
             var snip_btn = make_circle_toggle ("applets-screenshooter-symbolic", "冻结截屏 (Win+Shift+S)");
             snip_btn.clicked.connect (() => {
                 close ();
                 Timeout.add (120, () => { backend.trigger_screenshot (); return Source.REMOVE; });
             });
-            var clip_btn = make_circle_toggle ("edit-paste-symbolic", "剪贴板历史");
+            var clip_btn = make_circle_toggle ("edit-paste-symbolic", "剪贴板历史 (Win+V)");
             clip_btn.clicked.connect (() => {
                 close ();
                 backend.trigger_clipboard ();
@@ -388,7 +520,7 @@ button.pcc-mini-btn {
                 close ();
                 backend.trigger_overview ();
             });
-            var cfg_btn = make_circle_toggle ("preferences-system-symbolic", "Pantheon Plus 设置");
+            var cfg_btn = make_circle_toggle ("preferences-system-symbolic", "系统设置");
             cfg_btn.clicked.connect (() => {
                 close ();
                 backend.open_settings ();
@@ -399,16 +531,31 @@ button.pcc-mini-btn {
             bottom_row.append (cfg_btn);
             root_box.append (bottom_row);
 
+            var footer = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 4);
+            footer.homogeneous = true;
+            footer.add_css_class ("pcc-footer");
+            var lock_btn = make_footer_btn ("system-lock-screen-symbolic", "锁屏");
+            lock_btn.clicked.connect (() => { close (); backend.lock_screen (); });
+            var logout_btn = make_footer_btn ("system-log-out-symbolic", "注销");
+            logout_btn.clicked.connect (() => { close (); backend.logout_session (); });
+            var pwr_btn = make_footer_btn ("system-shutdown-symbolic", "电源");
+            pwr_btn.clicked.connect (() => { close (); backend.open_power_dialog (); });
+            footer.append (lock_btn);
+            footer.append (logout_btn);
+            footer.append (pwr_btn);
+            root_box.append (footer);
+
             sync_ui ();
             return root_box;
         }
 
-        private Gtk.Button make_pill_toggle (string icon_name, string title, string subtitle, out Gtk.Label sub_lbl) {
+        private Gtk.Button make_pill_toggle (string icon_name, string title, string sub, out Gtk.Label sub_out) {
             var btn = new Gtk.Button ();
             btn.add_css_class ("pcc-pill-btn");
-            var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
+            var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 9);
             var well = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
             well.add_css_class ("pcc-icon-well");
+            well.halign = Gtk.Align.CENTER;
             well.valign = Gtk.Align.CENTER;
             var img = new Gtk.Image.from_icon_name (icon_name);
             img.hexpand = true;
@@ -416,22 +563,22 @@ button.pcc-mini-btn {
             img.valign = Gtk.Align.CENTER;
             well.append (img);
 
-            var col = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-            col.valign = Gtk.Align.CENTER;
-            col.hexpand = true;
+            var txt = new Gtk.Box (Gtk.Orientation.VERTICAL, 1);
+            txt.valign = Gtk.Align.CENTER;
+            txt.hexpand = true;
             var t_lbl = new Gtk.Label (title);
             t_lbl.xalign = 0.0f;
             t_lbl.add_css_class ("pcc-title");
-            sub_lbl = new Gtk.Label (subtitle);
-            sub_lbl.xalign = 0.0f;
-            sub_lbl.ellipsize = Pango.EllipsizeMode.END;
-            sub_lbl.max_width_chars = 10;
-            sub_lbl.add_css_class ("pcc-sub");
-            col.append (t_lbl);
-            col.append (sub_lbl);
+            sub_out = new Gtk.Label (sub);
+            sub_out.xalign = 0.0f;
+            sub_out.ellipsize = Pango.EllipsizeMode.END;
+            sub_out.max_width_chars = 9;
+            sub_out.add_css_class ("pcc-sub");
+            txt.append (t_lbl);
+            txt.append (sub_out);
 
             row.append (well);
-            row.append (col);
+            row.append (txt);
             btn.child = row;
             return btn;
         }
@@ -441,7 +588,7 @@ button.pcc-mini-btn {
             btn.add_css_class ("pcc-circle-btn");
             btn.tooltip_text = tooltip;
             var img = new Gtk.Image.from_icon_name (icon_name);
-            img.pixel_size = 18;
+            img.pixel_size = 20;
             btn.child = img;
             return btn;
         }
@@ -454,7 +601,21 @@ button.pcc-mini-btn {
             return btn;
         }
 
-        private static void set_active_class (Gtk.Widget w, bool active) {
+        private Gtk.Button make_footer_btn (string icon_name, string label_txt) {
+            var btn = new Gtk.Button ();
+            btn.add_css_class ("pcc-footer-btn");
+            var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 5);
+            row.halign = Gtk.Align.CENTER;
+            var img = new Gtk.Image.from_icon_name (icon_name);
+            img.pixel_size = 14;
+            var lbl = new Gtk.Label (label_txt);
+            row.append (img);
+            row.append (lbl);
+            btn.child = row;
+            return btn;
+        }
+
+        private void set_active_class (Gtk.Widget w, bool active) {
             if (active) {
                 w.add_css_class ("pcc-active");
             } else {
@@ -467,6 +628,7 @@ button.pcc-mini-btn {
                 return;
             }
             syncing = true;
+
             if (backend.dark_mode) {
                 root_box.add_css_class ("pcc-dark");
             } else {
@@ -474,23 +636,36 @@ button.pcc-mini-btn {
             }
 
             set_active_class (wifi_btn, backend.wifi_enabled);
-            wifi_sub_lbl.label = backend.wifi_ssid;
+            wifi_sub_lbl.label = backend.wifi_enabled
+                ? (backend.wifi_ssid.length > 0 ? backend.wifi_ssid : "已开启")
+                : "已关闭";
 
             set_active_class (bt_btn, backend.bt_enabled);
             set_active_class (caff_btn, backend.caffeine_active);
             set_active_class (dnd_btn, backend.dnd_enabled);
             dnd_sub_lbl.label = backend.dnd_enabled ? "已开启" : "已关闭";
+
             set_active_class (dark_btn, backend.dark_mode);
             set_active_class (night_btn, backend.night_light);
 
-            media_title_lbl.label = backend.media.title;
-            media_artist_lbl.label = backend.media.artist.length > 0 ? backend.media.artist : (backend.media.active ? "媒体" : "媒体控制");
-            media_play_icon.icon_name = backend.media.playing ? "media-playback-pause-symbolic" : "media-playback-start-symbolic";
+            if (backend.media.active) {
+                media_title_lbl.label = backend.media.title.length > 0 ? backend.media.title : "正在播放";
+                media_artist_lbl.label = backend.media.artist.length > 0 ? backend.media.artist : "媒体控制";
+                media_play_icon.icon_name = backend.media.playing
+                    ? "media-playback-pause-symbolic"
+                    : "media-playback-start-symbolic";
+            } else {
+                media_title_lbl.label = "暂无播放";
+                media_artist_lbl.label = "媒体控制";
+                media_play_icon.icon_name = "media-playback-start-symbolic";
+            }
 
             brightness_card.visible = backend.has_brightness;
-            brightness_scale.set_value (backend.brightness);
+            if (backend.has_brightness) {
+                brightness_scale.set_value (backend.brightness);
+            }
 
-            volume_scale.set_value (backend.volume);
+            volume_scale.set_value (backend.muted ? 0.0 : backend.volume);
             if (backend.muted || backend.volume <= 0.01) {
                 volume_icon.icon_name = "audio-volume-muted-symbolic";
             } else if (backend.volume < 0.35) {
@@ -508,8 +683,7 @@ button.pcc-mini-btn {
             backend.refresh_all ();
         }
 
-        public override void closed () {
-        }
+        public override void closed () {}
     }
 }
 

@@ -1,5 +1,5 @@
 diff --git a/src/Misc/BlurManager.vala b/src/Misc/BlurManager.vala
-index 594b754..bebd854 100644
+index 594b754..183cd77 100644
 --- a/src/Misc/BlurManager.vala
 +++ b/src/Misc/BlurManager.vala
 @@ -4,17 +4,49 @@
@@ -60,7 +60,7 @@ index 594b754..bebd854 100644
  
      private static BlurManager instance;
  
-@@ -32,76 +64,874 @@ public class Gala.BlurManager : Object {
+@@ -32,76 +64,872 @@ public class Gala.BlurManager : Object {
  
      public WindowManager wm { get; construct; }
  
@@ -546,14 +546,12 @@ index 594b754..bebd854 100644
 +
 +            var fade_delay = Utils.get_animation_duration (DOCK_POPOVER_BLUR_FADE_DELAY_MS);
 +            var fade_dur = Utils.get_animation_duration (DOCK_POPOVER_BLUR_FADE_MS);
-+            var op_trans = new Clutter.PropertyTransition ("opacity");
-+            op_trans.set_from_value ((uint) blur_data.actor.opacity);
-+            op_trans.set_to_value (target_opacity);
-+            op_trans.set_delay (fade_delay);
-+            op_trans.set_duration (fade_dur > 0U ? fade_dur : duration);
-+            op_trans.set_progress_mode (Clutter.AnimationMode.EASE_OUT_CUBIC);
-+            op_trans.remove_on_complete = true;
-+            blur_data.actor.add_transition ("opacity", op_trans);
++            blur_data.actor.save_easing_state ();
++            blur_data.actor.set_easing_delay (fade_delay);
++            blur_data.actor.set_easing_duration (fade_dur > 0U ? fade_dur : duration);
++            blur_data.actor.set_easing_mode (Clutter.AnimationMode.EASE_OUT_CUBIC);
++            blur_data.actor.opacity = target_opacity;
++            blur_data.actor.restore_easing_state ();
 +        } else {
 +            blur_data.actor.set_scale (1.0, 1.0);
 +            blur_data.actor.translation_y = 0.0f;
@@ -958,7 +956,7 @@ index 594b754..bebd854 100644
      }
  
      private void on_size_changed (Meta.Window window) {
-@@ -110,7 +940,11 @@ public class Gala.BlurManager : Object {
+@@ -110,7 +938,11 @@ public class Gala.BlurManager : Object {
              return;
          }
  

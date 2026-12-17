@@ -569,5 +569,28 @@ namespace PantheonControlCenter {
                 run_async_fire ({ "pantheon-plus" });
             }
         }
+
+        public void lock_screen () {
+            run_async_fire ({ "loginctl", "lock-session" });
+        }
+
+        public void open_power_dialog () {
+            // Invoke elementary's native EndSessionDialog via Gala / gnome-session
+            run_async_fire ({
+                "gdbus", "call", "--session",
+                "--dest", "org.gnome.SessionManager",
+                "--object-path", "/org/gnome/SessionManager",
+                "--method", "org.gnome.SessionManager.Shutdown"
+            });
+        }
+
+        public void logout_session () {
+            run_async_fire ({
+                "gdbus", "call", "--session",
+                "--dest", "org.gnome.SessionManager",
+                "--object-path", "/org/gnome/SessionManager",
+                "--method", "org.gnome.SessionManager.Logout", "0"
+            });
+        }
     }
 }
