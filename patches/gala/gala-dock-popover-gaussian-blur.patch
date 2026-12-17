@@ -1,8 +1,8 @@
 diff --git a/src/Misc/BlurManager.vala b/src/Misc/BlurManager.vala
-index 594b754..3a0ac36 100644
+index 594b754..1d09662 100644
 --- a/src/Misc/BlurManager.vala
 +++ b/src/Misc/BlurManager.vala
-@@ -4,17 +4,45 @@
+@@ -4,17 +4,47 @@
   */
  
  public class Gala.BlurManager : Object {
@@ -24,6 +24,7 @@ index 594b754..3a0ac36 100644
 +        public uint top;
 +        public uint bottom;
 +        public uint clip_radius;
++        public float blur_radius = BLUR_RADIUS;
 +        public ulong size_changed_id = 0;
 +        public ulong unmanaging_id = 0;
 +        public ulong actor_destroy_id = 0;
@@ -44,6 +45,7 @@ index 594b754..3a0ac36 100644
      }
  
      private const int BLUR_RADIUS = 12;
++    private const float WINGPANEL_BLUR_RADIUS = 32.0f;
 +    private const uint DOCK_POPOVER_ARM_TIMEOUT_MS = 2500;
 +    private const uint DOCK_POPOVER_REOPEN_FALLBACK_MS = 30;
 +    private const uint DOCK_POPOVER_OPEN_ANIM_MS = 230;
@@ -56,7 +58,7 @@ index 594b754..3a0ac36 100644
  
      private static BlurManager instance;
  
-@@ -32,76 +60,771 @@ public class Gala.BlurManager : Object {
+@@ -32,76 +62,774 @@ public class Gala.BlurManager : Object {
  
      public WindowManager wm { get; construct; }
  
@@ -99,7 +101,7 @@ index 594b754..3a0ac36 100644
 +
 +                try_attach_armed_dock_popover (window);
 +                if (wingpanel_blur_enabled && is_wingpanel_window (window)) {
-+                    add_blur (window, 0, 0, 0, 0, 0);
++                    add_blur (window, 0, 0, 0, 0, 0, WINGPANEL_BLUR_RADIUS);
 +                }
 +            });
          });
@@ -282,9 +284,10 @@ index 594b754..3a0ac36 100644
      /**
       * Blurs the given region of the given window.
       */
-     public void add_blur (Meta.Window window, uint left, uint right, uint top, uint bottom, uint clip_radius) {
+-    public void add_blur (Meta.Window window, uint left, uint right, uint top, uint bottom, uint clip_radius) {
 -        unowned var window_actor = (Meta.WindowActor) window.get_compositor_private ();
 -        if (window_actor == null) {
++    public void add_blur (Meta.Window window, uint left, uint right, uint top, uint bottom, uint clip_radius, float blur_radius_override = -1.0f) {
 +        unowned var window_actor = window.get_compositor_private () as Meta.WindowActor;
 +        if (window_actor == null || window_actor.is_destroyed ()) {
              critical ("Cannot blur actor: Actor is null");
@@ -292,10 +295,11 @@ index 594b754..3a0ac36 100644
          }
  
 +        var ui_scale = get_window_ui_scale (window);
++        float target_blur_radius = blur_radius_override > 0.0f ? blur_radius_override : (float) BLUR_RADIUS;
          var blur_data = blurred_windows[window];
          if (blur_data == null) {
 -            var blur_effect = new BackgroundBlurEffect (BLUR_RADIUS, (int) clip_radius, 1.0f);
-+            var blur_effect = new BackgroundBlurEffect (BLUR_RADIUS, (float) clip_radius, ui_scale);
++            var blur_effect = new BackgroundBlurEffect (target_blur_radius, (float) clip_radius, ui_scale);
  
              var blurred_actor = new Clutter.Actor ();
              blurred_actor.add_effect (blur_effect);
@@ -312,6 +316,7 @@ index 594b754..3a0ac36 100644
 +            blur_data.top = top;
 +            blur_data.bottom = bottom;
 +            blur_data.clip_radius = clip_radius;
++            blur_data.blur_radius = target_blur_radius;
              blurred_windows[window] = blur_data;
  
 -            window.size_changed.connect (on_size_changed);
@@ -337,11 +342,12 @@ index 594b754..3a0ac36 100644
 +            blur_data.top = top;
 +            blur_data.bottom = bottom;
 +
-+            if (blur_data.clip_radius != clip_radius) {
++            if (blur_data.clip_radius != clip_radius || Math.fabsf (blur_data.blur_radius - target_blur_radius) > 0.1f) {
 +                blur_data.actor.remove_effect (blur_data.blur_effect);
-+                blur_data.blur_effect = new BackgroundBlurEffect (BLUR_RADIUS, (float) clip_radius, ui_scale);
++                blur_data.blur_effect = new BackgroundBlurEffect (target_blur_radius, (float) clip_radius, ui_scale);
 +                blur_data.actor.add_effect (blur_data.blur_effect);
 +                blur_data.clip_radius = clip_radius;
++                blur_data.blur_radius = target_blur_radius;
 +            } else if (Math.fabsf (blur_data.blur_effect.monitor_scale - ui_scale) > 1e-4f) {
 +                blur_data.blur_effect.monitor_scale = ui_scale;
 +            }
@@ -841,7 +847,7 @@ index 594b754..3a0ac36 100644
 +            if (active) {
 +                unowned var actor = window.get_compositor_private () as Meta.WindowActor;
 +                if (actor != null && !actor.is_destroyed ()) {
-+                    add_blur (window, 0, 0, 0, 0, 0);
++                    add_blur (window, 0, 0, 0, 0, 0, WINGPANEL_BLUR_RADIUS);
 +                }
 +            } else {
 +                remove_blur (window);
@@ -850,7 +856,7 @@ index 594b754..3a0ac36 100644
      }
  
      private void on_size_changed (Meta.Window window) {
-@@ -110,7 +833,11 @@ public class Gala.BlurManager : Object {
+@@ -110,7 +838,11 @@ public class Gala.BlurManager : Object {
              return;
          }
  
