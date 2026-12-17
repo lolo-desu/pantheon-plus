@@ -1,5 +1,5 @@
 diff --git a/src/Misc/BlurManager.vala b/src/Misc/BlurManager.vala
-index 594b754..1d09662 100644
+index 594b754..2387d0c 100644
 --- a/src/Misc/BlurManager.vala
 +++ b/src/Misc/BlurManager.vala
 @@ -4,17 +4,47 @@
@@ -58,7 +58,7 @@ index 594b754..1d09662 100644
  
      private static BlurManager instance;
  
-@@ -32,76 +62,774 @@ public class Gala.BlurManager : Object {
+@@ -32,76 +62,796 @@ public class Gala.BlurManager : Object {
  
      public WindowManager wm { get; construct; }
  
@@ -93,6 +93,12 @@ index 594b754..1d09662 100644
 +        display.window_created.connect ((window) => {
              window.notify["mutter-hints"].connect ((obj, pspec) => parse_mutter_hints ((Meta.Window) obj));
              parse_mutter_hints (window);
++
++            window.shown.connect ((w) => {
++                if (wingpanel_blur_enabled && is_wingpanel_window (w) && !blurred_windows.contains (w)) {
++                    add_blur (w, 0, 0, 0, 0, 0, WINGPANEL_BLUR_RADIUS);
++                }
++            });
 +
 +            InternalUtils.wait_for_window_actor (window, (window_actor) => {
 +                if (window_actor.is_destroyed ()) {
@@ -800,8 +806,24 @@ index 594b754..1d09662 100644
 +    }
 +
 +    private static bool is_wingpanel_window (Meta.Window window) {
-+        if (window.window_type != Meta.WindowType.DOCK) {
++        // Never match Wingpanel popovers, menus, tooltips, or transient sub-windows.
++        if (window.get_transient_for () != null || window.is_override_redirect ()) {
 +            return false;
++        }
++
++        switch (window.window_type) {
++            case Meta.WindowType.DOCK:
++                break;
++            case Meta.WindowType.NORMAL:
++                // On Wayland, pantheon-shell PanelWindow surfaces use WindowType.NORMAL
++                // and are registered with ShellClientsManager.
++                unowned var shell_clients = ShellClientsManager.get_instance ();
++                if (shell_clients == null || !shell_clients.is_shell_window (window)) {
++                    return false;
++                }
++                break;
++            default:
++                return false;
 +        }
 +
 +        unowned var gtk_id = window.get_gtk_application_id ();
@@ -856,7 +878,7 @@ index 594b754..1d09662 100644
      }
  
      private void on_size_changed (Meta.Window window) {
-@@ -110,7 +838,11 @@ public class Gala.BlurManager : Object {
+@@ -110,7 +860,11 @@ public class Gala.BlurManager : Object {
              return;
          }
  

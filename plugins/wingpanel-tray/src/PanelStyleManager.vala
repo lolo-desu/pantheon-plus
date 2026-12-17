@@ -409,7 +409,10 @@ panel.translucent.color-light:not(.maximized) > box {
             }
 
             // 2. Idle / over-wallpaper text & icon foreground
+            // GTK4 (wingpanel-9 on Wayland) uses revealer.composited-indicator + CSS filter: drop-shadow(),
+            // while GTK3 (wingpanel 8.0.x on X11) uses .composited-indicator + -gtk-icon-shadow.
             if (idle_fg_mode == "white") {
+#if WINGPANEL_GTK3
                 sb.append ("""
 panel:not(.maximized) .composited-indicator,
 panel.color-light:not(.maximized) .composited-indicator,
@@ -422,7 +425,28 @@ panel.color-light:not(.maximized) .composited-indicator image {
     -gtk-icon-shadow: 0 0 2px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.70);
 }
 """);
+#else
+                sb.append ("""
+panel:not(.maximized) revealer.composited-indicator,
+panel:not(.maximized) .composited-indicator,
+panel.color-light:not(.maximized) revealer.composited-indicator,
+panel.translucent.color-light:not(.maximized) revealer.composited-indicator {
+    color: #ffffff;
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.70);
+}
+panel:not(.maximized) revealer.composited-indicator image,
+panel:not(.maximized) revealer.composited-indicator spinner,
+panel.color-light:not(.maximized) revealer.composited-indicator image,
+panel.color-light:not(.maximized) revealer.composited-indicator spinner,
+panel.translucent.color-light:not(.maximized) revealer.composited-indicator image,
+panel.translucent.color-light:not(.maximized) revealer.composited-indicator spinner {
+    -gtk-icon-shadow: none;
+    filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.45)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.70));
+}
+""");
+#endif
             } else if (idle_fg_mode == "black") {
+#if WINGPANEL_GTK3
                 sb.append ("""
 panel:not(.maximized) .composited-indicator,
 panel.color-dark:not(.maximized) .composited-indicator,
@@ -435,8 +459,29 @@ panel.color-dark:not(.maximized) .composited-indicator image {
     -gtk-icon-shadow: 0 1px 1px rgba(255, 255, 255, 0.35);
 }
 """);
+#else
+                sb.append ("""
+panel:not(.maximized) revealer.composited-indicator,
+panel:not(.maximized) .composited-indicator,
+panel.color-dark:not(.maximized) revealer.composited-indicator,
+panel.translucent.color-dark:not(.maximized) revealer.composited-indicator {
+    color: #141416;
+    text-shadow: 0 1px 1px rgba(255, 255, 255, 0.45);
+}
+panel:not(.maximized) revealer.composited-indicator image,
+panel:not(.maximized) revealer.composited-indicator spinner,
+panel.color-dark:not(.maximized) revealer.composited-indicator image,
+panel.color-dark:not(.maximized) revealer.composited-indicator spinner,
+panel.translucent.color-dark:not(.maximized) revealer.composited-indicator image,
+panel.translucent.color-dark:not(.maximized) revealer.composited-indicator spinner {
+    -gtk-icon-shadow: none;
+    filter: drop-shadow(0 1px 1px rgba(255, 255, 255, 0.35));
+}
+""");
+#endif
             } else {
                 // "auto": crisp white on dark wallpaper, crisp black on light wallpaper
+#if WINGPANEL_GTK3
                 sb.append ("""
 panel.color-light:not(.maximized) .composited-indicator,
 panel.translucent.color-light:not(.maximized) .composited-indicator {
@@ -448,10 +493,27 @@ panel.translucent.color-light:not(.maximized) .composited-indicator image {
     -gtk-icon-shadow: 0 1px 1px rgba(255, 255, 255, 0.35);
 }
 """);
+#else
+                sb.append ("""
+panel.color-light:not(.maximized) revealer.composited-indicator,
+panel.translucent.color-light:not(.maximized) revealer.composited-indicator {
+    color: #141416;
+    text-shadow: 0 1px 1px rgba(255, 255, 255, 0.45);
+}
+panel.color-light:not(.maximized) revealer.composited-indicator image,
+panel.color-light:not(.maximized) revealer.composited-indicator spinner,
+panel.translucent.color-light:not(.maximized) revealer.composited-indicator image,
+panel.translucent.color-light:not(.maximized) revealer.composited-indicator spinner {
+    -gtk-icon-shadow: none;
+    filter: drop-shadow(0 1px 1px rgba(255, 255, 255, 0.35));
+}
+""");
+#endif
             }
 
             // 3. Maximized panel style (Light mode: off-white #f3f3f3 + black text/icons; Dark mode: #18181a + white)
             if (max_is_light) {
+#if WINGPANEL_GTK3
                 sb.append ("""
 panel.maximized,
 panel.maximized > box {
@@ -473,12 +535,39 @@ panel.maximized.color-light .composited-indicator image {
     -gtk-icon-shadow: none;
 }
 """);
+#else
+                sb.append ("""
+panel.maximized,
+panel.maximized > box {
+    background-color: #f3f3f3;
+    background-image: none;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.18);
+    box-shadow: none;
+}
+panel.maximized revealer.composited-indicator,
+panel.maximized .composited-indicator,
+panel.maximized.color-dark revealer.composited-indicator,
+panel.maximized.color-light revealer.composited-indicator {
+    color: #1c1c1e;
+    text-shadow: none;
+}
+panel.maximized revealer.composited-indicator image,
+panel.maximized revealer.composited-indicator spinner,
+panel.maximized.color-dark revealer.composited-indicator image,
+panel.maximized.color-light revealer.composited-indicator image {
+    -gtk-icon-shadow: none;
+    filter: none;
+}
+""");
+#endif
             } else {
+#if WINGPANEL_GTK3
                 sb.append ("""
 panel.maximized,
 panel.maximized > box {
     background-color: #18181a;
     background-image: none;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.55);
     box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.06);
 }
 panel.maximized .composited-indicator,
@@ -492,17 +581,40 @@ panel.maximized .composited-indicator spinner {
     -gtk-icon-shadow: none;
 }
 """);
+#else
+                sb.append ("""
+panel.maximized,
+panel.maximized > box {
+    background-color: #18181a;
+    background-image: none;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.55);
+    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.06);
+}
+panel.maximized revealer.composited-indicator,
+panel.maximized .composited-indicator,
+panel.maximized.color-dark revealer.composited-indicator,
+panel.maximized.color-light revealer.composited-indicator {
+    color: #ffffff;
+    text-shadow: none;
+}
+panel.maximized revealer.composited-indicator image,
+panel.maximized revealer.composited-indicator spinner {
+    -gtk-icon-shadow: none;
+    filter: none;
+}
+""");
+#endif
             }
 
-            try {
 #if WINGPANEL_GTK3
+            try {
                 css_provider.load_from_data (sb.str, -1);
-#else
-                css_provider.load_from_string (sb.str);
-#endif
             } catch (Error e) {
                 warning ("wingpanel-tray: failed to apply panel CSS: %s", e.message);
             }
+#else
+            css_provider.load_from_string (sb.str);
+#endif
         }
     }
 }

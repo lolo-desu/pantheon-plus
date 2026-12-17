@@ -275,20 +275,6 @@ _HIDE_APP_ICON_RULES = """\
     padding-left: 0;
 }"""
 
-_PANEL_TRANSPARENT_RULES = """\
-panel {
-    background-color: transparent;
-}
-
-panel > box,
-panel.translucent > box,
-panel.translucent.color-dark > box,
-panel.translucent.color-light > box {
-    background-color: transparent;
-    background-image: none;
-    box-shadow: none;
-}"""
-
 
 def _format_px(radius: float) -> str:
     if abs(radius - round(radius)) < 0.05:
@@ -351,54 +337,6 @@ def set_hide_app_icon_enabled(enabled: bool) -> None:
             new_text = legacy_pat.sub(lambda _m: managed_block, text, count=1)
         else:
             new_text = _replace_or_append_managed_block(text, "hide-app-icon", body)
-
-    atomic_write_text(GTK4_CSS_PATH, new_text)
-
-
-def read_panel_transparent_enabled() -> bool:
-    if not GTK4_CSS_PATH.is_file():
-        return False
-    text = GTK4_CSS_PATH.read_text(encoding="utf-8", errors="replace")
-    managed = _get_managed_block(text, "panel-transparent")
-    if managed is not None:
-        return "background-color: transparent" in _strip_css_comments(managed)
-    uncommented = _strip_css_comments(text)
-    return bool(re.search(r"panel\.translucent\s*>\s*box[^{]*\{[^}]*background-color\s*:\s*transparent", uncommented, re.DOTALL))
-
-
-def set_panel_transparent_enabled(enabled: bool) -> None:
-    text = GTK4_CSS_PATH.read_text(encoding="utf-8", errors="replace") if GTK4_CSS_PATH.is_file() else ""
-    body = _PANEL_TRANSPARENT_RULES if enabled else "/* 桌面态顶栏透明已关闭，使用系统默认半透明顶栏（由 Pantheon Plus 管理） */"
-    start_marker = "/* pantheon-plus:start panel-transparent */"
-    end_marker = "/* pantheon-plus:end panel-transparent */"
-
-    if start_marker in text and end_marker in text:
-        new_text = _replace_or_append_managed_block(text, "panel-transparent", body)
-    else:
-        # Preserve the 32px/0px-gap geometry rule and isolate transparency cleanly.
-        legacy_pat = re.compile(
-            r"panel\s*\{\s*background-color\s*:\s*transparent;\s*\}\s*"
-            r"panel\s*>\s*box,\s*panel\.translucent\s*>\s*box,\s*"
-            r"panel\.translucent\.color-dark\s*>\s*box,\s*"
-            r"panel\.translucent\.color-light\s*>\s*box\s*\{[^}]*\}",
-            re.DOTALL,
-        )
-        geometry_block = (
-            "panel > box,\n"
-            "panel.translucent > box,\n"
-            "panel.translucent.color-dark > box,\n"
-            "panel.translucent.color-light > box {\n"
-            "    min-height: 32px;\n"
-            "    margin-top: 0;\n"
-            "    margin-bottom: 0;\n"
-            "    border-radius: 0;\n"
-            "}\n\n"
-            f"{start_marker}\n{body}\n{end_marker}"
-        )
-        if legacy_pat.search(text):
-            new_text = legacy_pat.sub(lambda _m: geometry_block, text, count=1)
-        else:
-            new_text = _replace_or_append_managed_block(text, "panel-transparent", body)
 
     atomic_write_text(GTK4_CSS_PATH, new_text)
 
@@ -1567,7 +1505,6 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
         self._wp_overlap_autohide_sw: Gtk.Switch | None = None
         self._clock_dd: Gtk.DropDown | None = None
         self._hide_app_icon_sw: Gtk.Switch | None = None
-        self._panel_trans_sw: Gtk.Switch | None = None
 
         self._quickphrase_sw: Gtk.Switch | None = None
         self._icon_theme_sw: Gtk.Switch | None = None
@@ -2542,8 +2479,6 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
 
             if self._hide_app_icon_sw:
                 self._hide_app_icon_sw.set_active(read_hide_app_icon_enabled())
-            if self._panel_trans_sw:
-                self._panel_trans_sw.set_active(read_panel_transparent_enabled())
 
             # 6. Input & productivity
             if self._quickphrase_sw:
@@ -3033,12 +2968,6 @@ class PantheonPlusWindow(Gtk.ApplicationWindow):
             return
         set_hide_app_icon_enabled(sw.get_active())
         self._show_toast("顶栏 CSS 已更新，点击「重载顶栏」立即生效")
-
-    def _on_panel_transparent_toggled(self, sw: Gtk.Switch, _pspec: Any) -> None:
-        if self._loading:
-            return
-        set_panel_transparent_enabled(sw.get_active())
-        self._show_toast("顶栏透明规则已更新，点击「重载顶栏」立即生效")
 
     def _commit_kimpanel_settings(self, *, show_toast: bool = True) -> None:
         if not (
