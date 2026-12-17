@@ -63,4 +63,4 @@ fi
 
 sudo install -Dm755 "$BIN" /usr/local/bin/io.elementary.wingpanel
 echo "Installed /usr/local/bin/io.elementary.wingpanel."
-echo "Restart wingpanel (e.g. \"pkill -f '^io\\.elementary\\.wingpanel$'\" — Gala respawns it automatically) to activate."
+echo "Restart wingpanel (e.g. \"pkill -f '(^|/)io\\.elementary\\.wingpanel($| )'\" — Gala respawns it automatically) to activate."

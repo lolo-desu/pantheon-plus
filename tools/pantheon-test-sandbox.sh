@@ -57,9 +57,24 @@ cmd_stop() {
         tac "${sdir}/pids" 2>/dev/null | while read -r pid; do
             [[ -n "$pid" ]] && kill -TERM "$pid" 2>/dev/null || true
         done
+        # Also terminate any D-Bus-activated sandbox helpers (e.g., appcenter, notifications)
+        for p in /proc/[0-9]*; do
+            local pid="${p#/proc/}"
+            [[ "$pid" == "$$" ]] && continue
+            if grep -qz "XDG_RUNTIME_DIR=${sdir}/runtime" "${p}/environ" 2>/dev/null; then
+                kill -TERM "$pid" 2>/dev/null || true
+            fi
+        done
         sleep 0.5
         tac "${sdir}/pids" 2>/dev/null | while read -r pid; do
             [[ -n "$pid" ]] && kill -KILL "$pid" 2>/dev/null || true
+        done
+        for p in /proc/[0-9]*; do
+            local pid="${p#/proc/}"
+            [[ "$pid" == "$$" ]] && continue
+            if grep -qz "XDG_RUNTIME_DIR=${sdir}/runtime" "${p}/environ" 2>/dev/null; then
+                kill -KILL "$pid" 2>/dev/null || true
+            fi
         done
     fi
     rm -rf "$sdir"
@@ -95,9 +110,16 @@ cmd_start() {
         fi
     done
 
-    # Start isolated D-Bus session daemon
+    # Start isolated D-Bus session daemon with sandbox XDG_* & keyfile GSettings backend
+    # so D-Bus-activated services (like dconf-service) can NEVER touch host ~/.config/dconf/user!
     local dbus_addr dbus_pid
-    dbus_addr=$(dbus-daemon --session --fork --print-address=1 --print-pid=3 \
+    dbus_addr=$(env \
+        XDG_RUNTIME_DIR="${sdir}/runtime" \
+        XDG_CONFIG_HOME="${sdir}/config" \
+        XDG_CACHE_HOME="${sdir}/cache" \
+        XDG_DATA_HOME="${sdir}/data" \
+        GSETTINGS_BACKEND="keyfile" \
+        dbus-daemon --session --fork --print-address=1 --print-pid=3 \
         3>"${sdir}/dbus.pid" 2>"${sdir}/logs/dbus.log")
     dbus_pid=$(cat "${sdir}/dbus.pid")
     echo "$dbus_pid" >> "${sdir}/pids"
@@ -151,6 +173,7 @@ export XDG_RUNTIME_DIR="${sdir}/runtime"
 export XDG_CONFIG_HOME="${sdir}/config"
 export XDG_CACHE_HOME="${sdir}/cache"
 export XDG_DATA_HOME="${sdir}/data"
+export GSETTINGS_BACKEND="keyfile"
 export XDG_CURRENT_DESKTOP="Pantheon"
 export XDG_SESSION_DESKTOP="pantheon"
 export XDG_SESSION_TYPE="$([ "$MODE" = "wayland" ] && echo wayland || echo x11)"
@@ -168,7 +191,8 @@ EOF
     gsettings set org.gnome.desktop.interface gtk-theme 'io.elementary.stylesheet.blueberry' 2>/dev/null || true
     gsettings set org.gnome.desktop.interface font-name 'IBM Plex Sans SC Medium 10' 2>/dev/null || true
     gsettings set org.gnome.desktop.wm.preferences button-layout 'close:maximize' 2>/dev/null || true
-    gsettings set io.elementary.dock hide-mode 'none' 2>/dev/null || true
+    gsettings set io.elementary.dock autohide-mode 'none' 2>/dev/null || \
+        gsettings set io.elementary.dock hide-mode 'none' 2>/dev/null || true
     # Seed valid installed pinned launchers for Dock testing
     local launchers=()
     for d in io.elementary.files.desktop io.elementary.terminal.desktop io.elementary.code.desktop io.elementary.music.desktop io.elementary.calculator.desktop; do
@@ -182,12 +206,18 @@ EOF
         gsettings set io.elementary.dock launchers "$joined" 2>/dev/null || true
     fi
 
-    # Start Gala inside sandbox
+    # Start Gala inside sandbox (only pass --sm-disable if this Gala build supports it)
+    local sm_args=()
+    if gala --help 2>&1 | grep -q -- '--sm-disable'; then
+        sm_args+=(--sm-disable)
+    fi
     if [[ "$MODE" == "wayland" ]]; then
-        gala --wayland --headless --virtual-monitor "${SIZE}@60" --wayland-display "$wayland_disp" --sm-disable \
+        # Headless Mutter/Gala must not inherit DISPLAY / WAYLAND_DISPLAY / CLUTTER_BACKEND=wayland
+        env -u DISPLAY -u WAYLAND_DISPLAY -u CLUTTER_BACKEND -u GDK_BACKEND \
+            gala --wayland --headless --virtual-monitor "${SIZE}@60" --wayland-display "$wayland_disp" "${sm_args[@]}" \
             >"${sdir}/logs/gala.log" 2>&1 &
     else
-        gala --x11 --display="$DISP" --sm-disable \
+        gala --x11 --display="$DISP" "${sm_args[@]}" \
             >"${sdir}/logs/gala.log" 2>&1 &
     fi
     local gala_pid=$!

@@ -106,4 +106,4 @@ fi
 sudo install -Dm755 "$BIN" /usr/local/bin/io.elementary.dock.new
 sudo mv -f /usr/local/bin/io.elementary.dock.new /usr/local/bin/io.elementary.dock
 echo "Installed /usr/local/bin/io.elementary.dock."
-echo "Restart dock (e.g. 'pkill -f \"^io\\.elementary\\.dock\"' — Gala respawns it automatically) to activate."
+echo "Restart dock (e.g. \"pkill -f '(^|/)io\\.elementary\\.dock($| )'\" — Gala respawns it automatically) to activate."

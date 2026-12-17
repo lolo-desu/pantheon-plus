@@ -205,12 +205,24 @@ namespace PantheonControlCenter {
             }
         }
 
+        private static string? resolve_tool (string name) {
+            string local_p = Path.build_filename (Environment.get_home_dir (), ".local", "bin", name);
+            if (FileUtils.test (local_p, FileTest.IS_EXECUTABLE)) {
+                return local_p;
+            }
+            string usr_local_p = Path.build_filename ("/usr/local/bin", name);
+            if (FileUtils.test (usr_local_p, FileTest.IS_EXECUTABLE)) {
+                return usr_local_p;
+            }
+            return Environment.find_program_in_path (name);
+        }
+
         public void refresh_all () {
-            // Wi-Fi
+            // Wi-Fi (use --rescan no so opening Control Center never blocks 1.5s+ on active Wi-Fi scan)
             string wifi_radio = run_sync ({ "nmcli", "radio", "wifi" }).down ();
             wifi_enabled = (wifi_radio == "enabled");
             if (wifi_enabled) {
-                string active_ssids = run_sync ({ "nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi" });
+                string active_ssids = run_sync ({ "nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi", "list", "--rescan", "no" });
                 string found_ssid = "已开启";
                 foreach (var ln in active_ssids.split ("\n")) {
                     if (ln.has_prefix ("yes:") || ln.has_prefix ("是:")) {
@@ -245,8 +257,9 @@ namespace PantheonControlCenter {
             }
 
             // Caffeine
-            string caff_out = run_sync ({ "pantheon-caffeine", "status" }).down ();
-            caffeine_active = caff_out.contains ("active") && !caff_out.contains ("inactive");
+            string caff_bin = resolve_tool ("pantheon-caffeine") ?? "pantheon-caffeine";
+            string caff_out = run_sync ({ caff_bin, "status", "--json" });
+            caffeine_active = caff_out.contains ("\"active\": true") || caff_out.contains ("\"active\":true");
 
             // Brightness
             if (has_brightness && backlight_dir.length > 0 && backlight_max > 0) {
@@ -433,7 +446,33 @@ namespace PantheonControlCenter {
 
         public void toggle_caffeine () {
             caffeine_active = !caffeine_active;
-            run_async_fire ({ "pantheon-caffeine", caffeine_active ? "on" : "off" });
+            string caff_bin = resolve_tool ("pantheon-caffeine") ?? "pantheon-caffeine";
+            if (caffeine_active) {
+                int dur = 0;
+                string mode = "idle-sleep";
+                try {
+                    string contents = "";
+                    if (FileUtils.test (config_path, FileTest.IS_REGULAR) &&
+                        FileUtils.get_contents (config_path, out contents)) {
+                        foreach (var raw in contents.split ("\n")) {
+                            string line = raw.strip ();
+                            if (line.length == 0 || line.has_prefix ("#") || line.has_prefix (";")) continue;
+                            int eq = line.index_of_char ('=');
+                            if (eq <= 0) continue;
+                            string k = line.substring (0, eq).strip ().down ();
+                            string v = line.substring (eq + 1).strip ();
+                            if (k == "caffeine_duration_minutes" || k == "caffeine_duration_min") {
+                                dur = int.parse (v);
+                            } else if (k == "caffeine_mode" && (v == "idle-sleep" || v == "sleep-only")) {
+                                mode = v;
+                            }
+                        }
+                    }
+                } catch (Error e) {}
+                run_async_fire ({ caff_bin, "on", "--duration", dur.to_string (), "--mode", mode });
+            } else {
+                run_async_fire ({ caff_bin, "off" });
+            }
             state_updated ();
         }
 
@@ -535,8 +574,14 @@ namespace PantheonControlCenter {
         }
 
         public void trigger_screenshot () {
-            if (Environment.find_program_in_path ("pantheon-snip") != null) {
-                run_async_fire ({ "pantheon-snip" });
+            string? snip_trigger = resolve_tool ("pantheon-snip-trigger");
+            if (snip_trigger != null) {
+                run_async_fire ({ snip_trigger });
+                return;
+            }
+            string? snip_bin = resolve_tool ("pantheon-snip");
+            if (snip_bin != null) {
+                run_async_fire ({ snip_bin });
             } else {
                 run_async_fire ({ "io.elementary.screenshot" });
             }
@@ -566,7 +611,8 @@ namespace PantheonControlCenter {
             if (Environment.find_program_in_path ("io.elementary.settings") != null) {
                 run_async_fire ({ "io.elementary.settings", "settings://personal/pantheon-plus" });
             } else {
-                run_async_fire ({ "pantheon-plus" });
+                string plus_bin = resolve_tool ("pantheon-plus") ?? "pantheon-plus";
+                run_async_fire ({ plus_bin });
             }
         }
 

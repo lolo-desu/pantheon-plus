@@ -151,7 +151,10 @@ namespace Tray {
     internal class TraySettings : Object {
         private static TraySettings? instance = null;
 
+        public signal void changed ();
+
         public bool tray_left_click_activate { get; private set; default = true; }
+        public bool tray_monochrome_icons { get; private set; default = true; }
 
         private FileMonitor? config_dir_monitor = null;
         private string config_file_path = "";
@@ -195,6 +198,7 @@ namespace Tray {
 
         private void reload () {
             bool activate = true;
+            bool mono = true;
             try {
                 string contents = "";
                 if (FileUtils.test (config_file_path, FileTest.IS_REGULAR) &&
@@ -212,13 +216,20 @@ namespace Tray {
                         string v = line.substring (eq + 1).strip ().down ();
                         if (k == "tray_left_click_activate") {
                             activate = !(v == "false" || v == "0" || v == "no" || v == "off");
+                        } else if (k == "tray_monochrome_icons") {
+                            mono = !(v == "false" || v == "0" || v == "no" || v == "off");
                         }
                     }
                 }
             } catch (Error e) {
                 debug ("wingpanel-tray: failed to read settings.conf: %s", e.message);
             }
+            bool diff = (activate != tray_left_click_activate || mono != tray_monochrome_icons);
             tray_left_click_activate = activate;
+            tray_monochrome_icons = mono;
+            if (diff) {
+                changed ();
+            }
         }
     }
 
@@ -254,6 +265,7 @@ namespace Tray {
         private uint signal_sub_id = 0;
         private uint refresh_timeout_id = 0;
         private ulong icon_theme_changed_id = 0;
+        private ulong tray_settings_changed_id = 0;
         private bool is_registered = false;
         private bool is_ready = false;
         private bool active = false;
@@ -469,6 +481,10 @@ namespace Tray {
                 SignalHandler.disconnect (UserIconTheme.get_default (), icon_theme_changed_id);
                 icon_theme_changed_id = 0;
             }
+            if (tray_settings_changed_id != 0) {
+                SignalHandler.disconnect (TraySettings.get_default (), tray_settings_changed_id);
+                tray_settings_changed_id = 0;
+            }
         }
 
         public override void dispose () {
@@ -530,6 +546,11 @@ namespace Tray {
                 });
                 if (icon_theme_changed_id == 0) {
                     icon_theme_changed_id = UserIconTheme.get_default ().changed.connect (() => {
+                        update_icon ();
+                    });
+                }
+                if (tray_settings_changed_id == 0) {
+                    tray_settings_changed_id = TraySettings.get_default ().changed.connect (() => {
                         update_icon ();
                     });
                 }
@@ -1593,7 +1614,9 @@ namespace Tray {
             int target_px = ICON_PIXEL_SIZE * scale;
 
             // Unified monochrome white symbolic override for Antigravity, Feishu, Discord, WeChat, QQ
-            string? symbolic_override = resolve_symbolic_tray_override ();
+            string? symbolic_override = TraySettings.get_default ().tray_monochrome_icons
+                ? resolve_symbolic_tray_override ()
+                : null;
             if (symbolic_override != null) {
                 if (UserIconTheme.get_default ().apply_to_image (icon_image, symbolic_override, ICON_PIXEL_SIZE, scale, false, true)) {
                     if (display_box != null) {

@@ -433,6 +433,9 @@ namespace PantheonPlusPlug {
                 if (loading) return;
                 bool en = launcher_sw.active;
                 ConfigStore.set_user_service_enabled ("pantheon-launcher.service", en);
+                uint idx = launcher_shortcut_dd.selected;
+                string accel = (idx < LAUNCHER_KEYS.length) ? LAUNCHER_KEYS[idx] : "<Super>space";
+                ConfigStore.apply_launcher_shortcut (en, accel);
                 var upd = new Gee.HashMap<string, string> ();
                 upd.set ("launcher_enabled", en ? "true" : "false");
                 ConfigStore.update_kv (store.settings_conf_path, upd);
@@ -443,6 +446,7 @@ namespace PantheonPlusPlug {
                 if (loading) return;
                 uint idx = launcher_shortcut_dd.selected;
                 if (idx < LAUNCHER_KEYS.length) {
+                    ConfigStore.apply_launcher_shortcut (launcher_sw.active, LAUNCHER_KEYS[idx]);
                     var upd = new Gee.HashMap<string, string> ();
                     upd.set ("launcher_shortcut", LAUNCHER_KEYS[idx]);
                     ConfigStore.update_kv (store.settings_conf_path, upd);
@@ -530,18 +534,24 @@ namespace PantheonPlusPlug {
 
             var reset_btn = new Gtk.Button.with_label ("恢复默认");
             reset_btn.clicked.connect (() => {
-                string ui_f = "IBM Plex Sans SC Medium 10";
-                string mono_f = "JetBrainsMono Nerd Font 10";
+                string ui_f = ConfigStore.pick_default_ui_font ();
+                string mono_f = ConfigStore.pick_default_mono_font ();
                 var s = ConfigStore.get_gsettings ("org.gnome.desktop.interface");
                 if (s != null) {
                     s.set_string ("font-name", ui_f);
                     s.set_string ("document-font-name", ui_f);
                     s.set_string ("monospace-font-name", mono_f);
                 }
+                var wm = ConfigStore.get_gsettings ("org.gnome.desktop.wm.preferences");
+                if (wm != null && ConfigStore.gsettings_has_key ("org.gnome.desktop.wm.preferences", "titlebar-font")) {
+                    var td = Pango.FontDescription.from_string (ui_f);
+                    td.set_weight (Pango.Weight.BOLD);
+                    wm.set_string ("titlebar-font", td.to_string ());
+                }
                 store.sync_gtk_ini_key ("gtk-font-name", ui_f);
                 load_all_state ();
             });
-            look_sec.append (UiHelpers.make_row ("推荐字体预设", "IBM Plex Sans SC + 等宽字体", reset_btn));
+            look_sec.append (UiHelpers.make_row ("推荐字体预设", "IBM Plex Sans + 等宽字体", reset_btn));
 
             var pwr_sec = page.add_section ("电源与咖啡因");
             idle_delay_dd = UiHelpers.add_dropdown_row (pwr_sec, "无操作自动息屏", IDLE_LABELS);
@@ -673,7 +683,8 @@ namespace PantheonPlusPlug {
             quickphrase_sw.active = store.read_quickphrase_disabled ();
 
             launcher_sw.active = ConfigStore.is_user_service_active ("pantheon-launcher.service");
-            launcher_shortcut_dd.selected = find_str_index (LAUNCHER_KEYS, pp.get ("launcher_shortcut") ?? "<Super>space", 0);
+            string cur_accel = ConfigStore.read_launcher_shortcut_from_gsettings () ?? pp.get ("launcher_shortcut") ?? "<Super>space";
+            launcher_shortcut_dd.selected = find_str_index (LAUNCHER_KEYS, cur_accel, 0);
             launcher_backdrop_sw.active = ConfigStore.parse_bool (pp.get ("launcher_backdrop_dim"), false);
             clip_sw.active = ConfigStore.is_user_service_active ("pantheon-clip.service");
 
@@ -706,7 +717,8 @@ namespace PantheonPlusPlug {
             }
 
             caffeine_sw.active = ConfigStore.is_caffeine_active ();
-            int caff_dur = int.parse (pp.get ("caffeine_duration_min") ?? "0");
+            string? caff_dur_str = pp.get ("caffeine_duration_minutes") ?? pp.get ("caffeine_duration_min");
+            int caff_dur = int.parse (caff_dur_str ?? "0");
             uint caff_di = 0;
             for (uint i = 0; i < CAFF_DURS.length; i++) {
                 if (CAFF_DURS[i] == caff_dur) { caff_di = i; break; }
@@ -796,7 +808,7 @@ namespace PantheonPlusPlug {
             int dur = (caffeine_dur_dd.selected < CAFF_DURS.length) ? CAFF_DURS[caffeine_dur_dd.selected] : 0;
             string mode = (caffeine_mode_dd.selected < CAFF_MODE_KEYS.length) ? CAFF_MODE_KEYS[caffeine_mode_dd.selected] : "idle-sleep";
             var upd = new Gee.HashMap<string, string> ();
-            upd.set ("caffeine_duration_min", dur.to_string ());
+            upd.set ("caffeine_duration_minutes", dur.to_string ());
             upd.set ("caffeine_mode", mode);
             ConfigStore.update_kv (store.settings_conf_path, upd);
             if (caffeine_sw.active) {

@@ -54,7 +54,7 @@ This installs `libtray.so` into `/usr/lib/wingpanel-9/libtray.so` (queried autom
 Restart Wingpanel (Gala respawns it automatically):
 
 ```bash
-killall io.elementary.wingpanel
+pkill -f '(^|/)io\.elementary\.wingpanel($| )'
 ```
 
 ---
@@ -81,7 +81,7 @@ gdbus call --session \
 
 ```bash
 sudo rm -f /usr/lib/wingpanel-9/libtray.so
-killall io.elementary.wingpanel
+pkill -f '(^|/)io\.elementary\.wingpanel($| )'
 ```
 
 ## License

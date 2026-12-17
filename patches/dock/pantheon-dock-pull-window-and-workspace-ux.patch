@@ -1495,7 +1495,7 @@ new file mode 100644
 index 0000000..0547e0c
 --- /dev/null
 +++ b/src/ImmediateDragSource.vala
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,258 @@
 +/*
 + * SPDX-License-Identifier: GPL-3.0
 + *
@@ -1508,6 +1508,9 @@ index 0000000..0547e0c
 + * Wayland/X11 DnD on the very first motion crossing a crisp 4px threshold with
 + * 0ms hold delay.
 + */
++
++[CCode (cname = "gtk_drag_icon_get_for_drag", cheader_filename = "gtk/gtk.h")]
++private extern unowned Gtk.Widget? pantheon_dock_gtk_drag_icon_get_for_drag (Gdk.Drag drag);
 +
 +public class Dock.ImmediateDragSource : GLib.Object {
 +    public delegate bool DragStartValidator (double offset_x, double offset_y, Gdk.ModifierType start_modifiers);
@@ -1712,7 +1715,7 @@ index 0000000..0547e0c
 +            return;
 +        }
 +
-+        unowned var drag_icon = Gtk.DragIcon.get_for_drag (drag) as Gtk.DragIcon;
++        unowned var drag_icon = pantheon_dock_gtk_drag_icon_get_for_drag (drag) as Gtk.DragIcon;
 +        if (drag_icon != null && drag_icon.get_child () == null && icon_paintable != null) {
 +            Gtk.DragIcon.set_from_paintable (drag, icon_paintable, icon_hot_x, icon_hot_y);
 +        }

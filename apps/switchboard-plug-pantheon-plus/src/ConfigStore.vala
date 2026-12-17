@@ -414,11 +414,11 @@ namespace PantheonPlusPlug {
         }
 
         public static void restart_wingpanel () {
-            run_detached ({ "pkill", "-TERM", "-x", "io.elementary.wingpanel" });
+            run_detached ({ "pkill", "-TERM", "-f", "(^|/)io\\.elementary\\.wingpanel($| )" });
         }
 
         public static void restart_dock () {
-            run_detached ({ "pkill", "-TERM", "-x", "io.elementary.dock" });
+            run_detached ({ "pkill", "-TERM", "-f", "(^|/)io\\.elementary\\.dock($| )" });
         }
 
         public static Gee.ArrayList<int> find_pids_by_comm (string exact_basename) {
@@ -501,18 +501,103 @@ namespace PantheonPlusPlug {
             return Path.build_filename (dirs[0], so_name);
         }
 
+        // ---- Font & Launcher shortcut helpers ----
+
+        private static bool font_family_installed (string family) {
+            string out_s = run_sync_stdout ({ "fc-list", ":family=" + family, "family" });
+            return out_s.length > 0;
+        }
+
+        public static string pick_default_ui_font () {
+            string[] cands = { "IBM Plex Sans", "IBM Plex Sans SC", "Inter" };
+            foreach (unowned string fam in cands) {
+                if (font_family_installed (fam)) {
+                    return "%s 10".printf (fam);
+                }
+            }
+            return "Sans 10";
+        }
+
+        public static string pick_default_mono_font () {
+            string[] cands = { "Maple Mono NF CN", "JetBrainsMono Nerd Font", "IBM Plex Mono" };
+            foreach (unowned string fam in cands) {
+                if (font_family_installed (fam)) {
+                    return "%s 10".printf (fam);
+                }
+            }
+            return "Monospace 10";
+        }
+
+        private static bool is_launcher_shortcut_target (string target) {
+            return Path.get_basename (target.strip ()) == "pantheon-launcher-trigger";
+        }
+
+        public static string? read_launcher_shortcut_from_gsettings () {
+            var s = get_gsettings ("io.elementary.settings-daemon.applications");
+            if (s == null || !gsettings_has_key ("io.elementary.settings-daemon.applications", "application-shortcuts")) {
+                return null;
+            }
+            var val = s.get_value ("application-shortcuts");
+            for (size_t i = 0; i < val.n_children (); i++) {
+                var item = val.get_child_value (i);
+                string target = item.get_child_value (1).get_string ();
+                if (is_launcher_shortcut_target (target)) {
+                    var accels = item.get_child_value (3);
+                    if (accels.n_children () > 0) {
+                        return accels.get_child_value (0).get_string ();
+                    }
+                }
+            }
+            return null;
+        }
+
+        public static void apply_launcher_shortcut (bool enabled, string shortcut) {
+            var s = get_gsettings ("io.elementary.settings-daemon.applications");
+            if (s == null || !gsettings_has_key ("io.elementary.settings-daemon.applications", "application-shortcuts")) {
+                return;
+            }
+            var cur = s.get_value ("application-shortcuts");
+            var builder = new VariantBuilder (new VariantType ("a(isa{sv}as)"));
+            for (size_t i = 0; i < cur.n_children (); i++) {
+                var item = cur.get_child_value (i);
+                string target = item.get_child_value (1).get_string ();
+                if (is_launcher_shortcut_target (target)) {
+                    continue;
+                }
+                builder.add_value (item);
+            }
+            if (enabled && shortcut.strip ().length > 0) {
+                // pantheon-settings-daemon 8.5.0 requires strictly ONE accelerator per tuple
+                var dict_b = new VariantBuilder (new VariantType ("a{sv}"));
+                var acc_b = new VariantBuilder (new VariantType ("as"));
+                acc_b.add ("s", shortcut.strip ());
+                builder.add ("(is@a{sv}@as)", 1, "/usr/local/bin/pantheon-launcher-trigger", dict_b.end (), acc_b.end ());
+            }
+            s.set_value ("application-shortcuts", builder.end ());
+        }
+
         // ---- Caffeine helpers ----
 
+        private static string resolve_local_bin (string name) {
+            string local_p = Path.build_filename (Environment.get_home_dir (), ".local", "bin", name);
+            if (FileUtils.test (local_p, FileTest.IS_EXECUTABLE)) {
+                return local_p;
+            }
+            return name;
+        }
+
         public static bool is_caffeine_active () {
-            string out_s = run_sync_stdout ({ "pantheon-caffeine", "status", "--json" });
+            string bin = resolve_local_bin ("pantheon-caffeine");
+            string out_s = run_sync_stdout ({ bin, "status", "--json" });
             return out_s.contains ("\"active\": true") || out_s.contains ("\"active\":true");
         }
 
         public static void set_caffeine_active (bool active, int duration_min, string mode) {
+            string bin = resolve_local_bin ("pantheon-caffeine");
             if (active) {
-                run_detached ({ "pantheon-caffeine", "on", "--duration", duration_min.to_string (), "--mode", mode });
+                run_detached ({ bin, "on", "--duration", duration_min.to_string (), "--mode", mode });
             } else {
-                run_detached ({ "pantheon-caffeine", "off" });
+                run_detached ({ bin, "off" });
             }
         }
     }
