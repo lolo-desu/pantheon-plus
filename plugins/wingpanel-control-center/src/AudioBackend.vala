@@ -105,12 +105,21 @@ namespace PantheonControlCenter {
 
             init_sound_settings ();
 
+#if WINGPANEL_GTK3
+            var default_theme = Gtk.IconTheme.get_default ();
+            if (default_theme != null) {
+                default_theme.changed.connect (() => {
+                    stream_icon_cache.clear ();
+                });
+            }
+#else
             var display = Gdk.Display.get_default ();
             if (display != null) {
                 Gtk.IconTheme.get_for_display (display).changed.connect (() => {
                     stream_icon_cache.clear ();
                 });
             }
+#endif
 
             loop = new PulseAudio.GLibMainLoop ();
             connect_to_pulse ();
@@ -572,8 +581,12 @@ namespace PantheonControlCenter {
         }
 
         private static GLib.Icon resolve_stream_icon (PulseAudio.SinkInputInfo info, DesktopAppInfo? desktop_info, string app_name, out string icon_name) {
+#if WINGPANEL_GTK3
+            Gtk.IconTheme? theme = Gtk.IconTheme.get_default ();
+#else
             var display = Gdk.Display.get_default ();
             Gtk.IconTheme? theme = (display != null) ? Gtk.IconTheme.get_for_display (display) : null;
+#endif
 
             unowned string? raw_icon = info.proplist.gets (PulseAudio.Proplist.PROP_APPLICATION_ICON_NAME);
             if (raw_icon != null && raw_icon != "" && (theme == null || theme.has_icon (raw_icon))) {

@@ -22,12 +22,23 @@ namespace PantheonControlCenter {
         }
 
         protected AnimatedVectorIcon (int size = 16) {
+#if WINGPANEL_GTK3
+            set_size_request (size, size);
+#else
             content_width = size;
             content_height = size;
+#endif
             halign = Gtk.Align.CENTER;
             valign = Gtk.Align.CENTER;
 
+#if WINGPANEL_GTK3
+            draw.connect ((cr) => {
+                on_draw (this, cr, get_allocated_width (), get_allocated_height ());
+                return false;
+            });
+#else
             set_draw_func (on_draw);
+#endif
             unmap.connect (() => {
                 stop_animation (true);
             });
@@ -130,7 +141,12 @@ namespace PantheonControlCenter {
             if (width <= 0 || height <= 0) {
                 return;
             }
+#if WINGPANEL_GTK3
+            var style_ctx = get_style_context ();
+            var rgba = style_ctx.get_color (style_ctx.get_state ());
+#else
             var rgba = get_color ();
+#endif
             cr.save ();
             double scale = double.min ((double) width, (double) height) / 16.0;
             double ox = ((double) width - 16.0 * scale) * 0.5;

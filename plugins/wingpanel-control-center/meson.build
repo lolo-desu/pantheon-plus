@@ -57,12 +57,20 @@ endif
 if wingpanel_is_gtk3
     cc_vala_args += ['-D', 'WINGPANEL_GTK3']
     cc_sources = [
+        'src/AudioBackend.vala',
+        'src/NetworkBackend.vala',
         'src/SystemBackend.vala',
+        'src/DynamicIcons.vala',
         'src/ControlCenterGtk3.vala',
     ]
     cc_ui_deps = [
         dependency('gtk+-3.0'),
         dependency('granite'),
+        dependency('libpulse'),
+        dependency('libpulse-mainloop-glib'),
+        dependency('libnm'),
+        dependency('gee-0.8'),
+        dependency('cairo'),
     ]
 else
     cc_sources = [

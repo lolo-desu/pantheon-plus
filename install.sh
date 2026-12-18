@@ -129,6 +129,7 @@ install_deps() {
             git meson ninja-build valac build-essential pkg-config patch
             libgtk-4-dev libgranite-7-dev libwingpanel-dev libgala-dev
             libgee-0.8-dev libjson-glib-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev
+            libpulse-dev libnm-dev
             libfcitx5core-dev libfcitx5utils-dev libxcb1-dev libxcb-randr0-dev
             libwayland-dev wayland-protocols
             python3 python3-gi python3-cairo python3-pil python3-xlib
