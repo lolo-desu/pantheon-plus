@@ -320,6 +320,9 @@ def _strip_css_comments(css: str) -> str:
 
 
 def read_hide_app_icon_enabled() -> bool:
+    kv = read_kv_file(SETTINGS_CONF)
+    if "panel_hide_app_icon" in kv:
+        return parse_bool(kv.get("panel_hide_app_icon"), False)
     if not GTK4_CSS_PATH.is_file():
         return False
     text = GTK4_CSS_PATH.read_text(encoding="utf-8", errors="replace")
@@ -331,6 +334,7 @@ def read_hide_app_icon_enabled() -> bool:
 
 
 def set_hide_app_icon_enabled(enabled: bool) -> None:
+    update_kv_file(SETTINGS_CONF, {"panel_hide_app_icon": "true" if enabled else "false"}, header_comment="# Pantheon Plus Dock & Panel settings")
     text = GTK4_CSS_PATH.read_text(encoding="utf-8", errors="replace") if GTK4_CSS_PATH.is_file() else ""
     body = _HIDE_APP_ICON_RULES if enabled else "/* 隐藏「应用程序」放大镜图标已关闭（由 Pantheon Plus 管理） */"
     start_marker = "/* pantheon-plus:start hide-app-icon */"

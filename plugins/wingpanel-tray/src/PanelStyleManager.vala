@@ -21,6 +21,7 @@ namespace Tray {
         private string idle_fg_mode = "auto";      // auto | white | black
         private string max_mode = "auto";          // auto | light | dark
         private string clock_position = "center";  // center | right
+        private bool hide_app_icon = false;
         private bool system_is_dark = false;
 
 #if WINGPANEL_GTK3
@@ -245,11 +246,34 @@ namespace Tray {
             }
         }
 
+        private static bool detect_legacy_hide_app_icon () {
+            string p = Path.build_filename (Environment.get_user_config_dir (), "gtk-4.0", "gtk.css");
+            string content = "";
+            try {
+                if (!FileUtils.test (p, FileTest.IS_REGULAR) || !FileUtils.get_contents (p, out content)) {
+                    return false;
+                }
+            } catch (Error e) {
+                return false;
+            }
+            string start_m = "/* pantheon-plus:start hide-app-icon */";
+            string end_m = "/* pantheon-plus:end hide-app-icon */";
+            int s = content.index_of (start_m);
+            int e = content.index_of (end_m);
+            if (s >= 0 && e > s) {
+                string blk = content.substring (s + start_m.length, e - (s + start_m.length));
+                return blk.contains ("#app-launcher");
+            }
+            return content.contains ("#app-launcher\\/entry");
+        }
+
         private void reload_and_apply () {
             string new_idle_bg = "auto";
             string new_idle_fg = "auto";
             string new_max = "auto";
             string new_clock_pos = "center";
+            bool has_hide_app_key = false;
+            bool new_hide_app = false;
 
             try {
                 string contents = "";
@@ -287,6 +311,10 @@ namespace Tray {
                                     new_clock_pos = v;
                                 }
                                 break;
+                            case "panel_hide_app_icon":
+                                has_hide_app_key = true;
+                                new_hide_app = (v == "true" || v == "1" || v == "yes" || v == "on");
+                                break;
                         }
                     }
                 }
@@ -294,10 +322,15 @@ namespace Tray {
                 // ignore
             }
 
+            if (!has_hide_app_key) {
+                new_hide_app = detect_legacy_hide_app_icon ();
+            }
+
             idle_bg_mode = new_idle_bg;
             idle_fg_mode = new_idle_fg;
             max_mode = new_max;
             clock_position = new_clock_pos;
+            hide_app_icon = new_hide_app;
             apply_css ();
             apply_clock_position ();
         }
@@ -451,6 +484,32 @@ namespace Tray {
 
             for (int i = 0; i < children.length; i++) {
                 right_bar.reorder_child (children[i], i);
+            }
+            apply_gtk3_hide_app_icon ();
+        }
+
+        private void apply_gtk3_hide_app_icon () {
+            if (panel_box == null) {
+                return;
+            }
+            apply_hide_app_icon_walk (panel_box, false);
+        }
+
+        private void apply_hide_app_icon_walk (Gtk.Widget w, bool inside_app_entry) {
+            bool is_app = inside_app_entry;
+            string? wname = w.name;
+            if (wname == "app-launcher/entry" || wname == "applications-menu/entry" || wname == "slingshot/entry") {
+                is_app = true;
+            }
+            if (is_app && w is Gtk.Image) {
+                w.no_show_all = hide_app_icon;
+                w.visible = !hide_app_icon;
+                return;
+            }
+            if (w is Gtk.Container) {
+                foreach (unowned Gtk.Widget ch in ((Gtk.Container) w).get_children ()) {
+                    apply_hide_app_icon_walk (ch, is_app);
+                }
             }
         }
 
@@ -675,10 +734,44 @@ panel.translucent > box {
     min-width: 18px;
     min-height: 18px;
 }
-#nightlight\/entry image {
+""");
+#if !WINGPANEL_GTK3
+            sb.append ("""
+panel #nightlight\/entry image {
     -gtk-icon-size: 16px;
 }
 """);
+#endif
+            if (hide_app_icon) {
+#if WINGPANEL_GTK3
+                sb.append ("""
+panel #app-launcher\/entry .composited-indicator {
+    padding-left: 10px;
+}
+panel #app-launcher\/entry .composited-indicator image + label {
+    padding-left: 0;
+}
+""");
+#else
+                sb.append ("""
+panel #app-launcher\/entry > revealer.composited-indicator {
+    padding-left: 10px;
+}
+panel #app-launcher\/entry > revealer.composited-indicator > grid > image {
+    -gtk-icon-size: 1px;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    margin-left: -1px;
+    padding: 0;
+    opacity: 0;
+}
+panel #app-launcher\/entry > revealer.composited-indicator > grid > image + label {
+    padding-left: 0;
+}
+""");
+#endif
+            }
 
             // Wingpanel indicator popover & arrow crisp continuous outline (fixes missing/faint arrow stroke)
             if (system_is_dark) {
@@ -804,12 +897,18 @@ panel.translucent.color-light:not(.maximized) > box {
                 sb.append ("""
 panel:not(.maximized) .composited-indicator,
 panel.color-light:not(.maximized) .composited-indicator,
-panel.translucent.color-light:not(.maximized) .composited-indicator {
+panel.translucent.color-light:not(.maximized) .composited-indicator,
+panel.color-dark:not(.maximized) .composited-indicator,
+panel.translucent.color-dark:not(.maximized) .composited-indicator {
     color: #ffffff;
     text-shadow: 0 0 2px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.70);
 }
 panel:not(.maximized) .composited-indicator image,
-panel.color-light:not(.maximized) .composited-indicator image {
+panel:not(.maximized) .composited-indicator spinner,
+panel.color-light:not(.maximized) .composited-indicator image,
+panel.color-light:not(.maximized) .composited-indicator spinner,
+panel.translucent.color-light:not(.maximized) .composited-indicator image,
+panel.translucent.color-light:not(.maximized) .composited-indicator spinner {
     -gtk-icon-shadow: 0 0 2px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.70);
 }
 """);
@@ -838,12 +937,18 @@ panel.translucent.color-light:not(.maximized) revealer.composited-indicator spin
                 sb.append ("""
 panel:not(.maximized) .composited-indicator,
 panel.color-dark:not(.maximized) .composited-indicator,
-panel.translucent.color-dark:not(.maximized) .composited-indicator {
+panel.translucent.color-dark:not(.maximized) .composited-indicator,
+panel.color-light:not(.maximized) .composited-indicator,
+panel.translucent.color-light:not(.maximized) .composited-indicator {
     color: #141416;
     text-shadow: 0 1px 1px rgba(255, 255, 255, 0.45);
 }
 panel:not(.maximized) .composited-indicator image,
-panel.color-dark:not(.maximized) .composited-indicator image {
+panel:not(.maximized) .composited-indicator spinner,
+panel.color-dark:not(.maximized) .composited-indicator image,
+panel.color-dark:not(.maximized) .composited-indicator spinner,
+panel.translucent.color-dark:not(.maximized) .composited-indicator image,
+panel.translucent.color-dark:not(.maximized) .composited-indicator spinner {
     -gtk-icon-shadow: 0 1px 1px rgba(255, 255, 255, 0.35);
 }
 """);

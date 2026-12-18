@@ -305,6 +305,10 @@ namespace PantheonPlusPlug {
         }
 
         public bool read_hide_app_icon () {
+            var kv = read_kv (settings_conf_path);
+            if (kv.has_key ("panel_hide_app_icon")) {
+                return parse_bool (kv.get ("panel_hide_app_icon"), false);
+            }
             string t4 = "";
             try {
                 if (!FileUtils.get_contents (gtk4_css_path, out t4)) return false;
@@ -323,6 +327,10 @@ namespace PantheonPlusPlug {
         }
 
         public void set_hide_app_icon (bool enabled) {
+            var updates = new Gee.HashMap<string, string> ();
+            updates.set ("panel_hide_app_icon", enabled ? "true" : "false");
+            update_kv (settings_conf_path, updates, "# Pantheon Plus Dock & Panel settings");
+
             string t4 = "";
             try { FileUtils.get_contents (gtk4_css_path, out t4); } catch (Error e) {}
             string body = enabled
