@@ -633,9 +633,6 @@ scale.pcc-native-scale {
         private Gtk.Label audio_summary_dev_lbl;
         private Gtk.Label audio_summary_badge;
 
-        private Gtk.Box brightness_row;
-        private Gtk.Scale brightness_scale;
-
         private Gtk.Box media_box;
         private Gtk.Box media_art_frame;
         private CoverArtWidget media_art_pic;
@@ -1208,30 +1205,6 @@ scale.pcc-native-scale {
             sum_btn.add (sum_row);
             sum_btn.clicked.connect (() => navigate_to ("sound"));
             audio_box.pack_start (sum_btn, false, false, 0);
-
-            // Optional Brightness row
-            brightness_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
-            brightness_row.no_show_all = true;
-            brightness_row.visible = false;
-            var br_ico = new Gtk.Image.from_icon_name ("display-brightness-symbolic", Gtk.IconSize.MENU);
-            br_ico.pixel_size = 16;
-            br_ico.margin_start = 10;
-            br_ico.margin_end = 6;
-            brightness_scale = new Gtk.Scale.with_range (Gtk.Orientation.HORIZONTAL, 0.05, 1.0, 0.02);
-            brightness_scale.draw_value = false;
-            brightness_scale.hexpand = true;
-            brightness_scale.valign = Gtk.Align.CENTER;
-            add_cls (brightness_scale, "pcc-native-scale");
-            brightness_scale.value_changed.connect (() => {
-                if (!syncing_ui) {
-                    sys.set_brightness_fraction (brightness_scale.get_value ());
-                }
-            });
-            brightness_row.pack_start (br_ico, false, false, 0);
-            brightness_row.pack_start (brightness_scale, true, true, 0);
-            br_ico.show ();
-            brightness_scale.show ();
-            audio_box.pack_start (brightness_row, false, false, 0);
 
             page.pack_start (audio_box, false, false, 0);
 
@@ -1872,11 +1845,6 @@ scale.pcc-native-scale {
 
             set_active_cls (dnd_tile, sys.dnd_enabled);
             dnd_tile_icon.set_active (sys.dnd_enabled);
-
-            brightness_row.visible = sys.has_brightness;
-            if (sys.has_brightness) {
-                brightness_scale.set_value (sys.brightness);
-            }
 
             syncing_ui = false;
         }

@@ -621,9 +621,6 @@ scale.pcc-native-scale {
         private Gtk.Label audio_summary_dev_lbl;
         private Gtk.Label audio_summary_badge;
 
-        private Gtk.Box brightness_row;
-        private Gtk.Scale brightness_scale;
-
         private Gtk.Box media_box;
         private Gtk.Box media_art_frame;
         private CoverArtWidget media_art_pic;
@@ -1190,30 +1187,6 @@ scale.pcc-native-scale {
             sum_btn.child = sum_row;
             sum_btn.clicked.connect (() => navigate_to ("sound"));
             audio_box.append (sum_btn);
-
-            // Optional Brightness row (auto-hidden on desktop without backlight)
-            brightness_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8) {
-                visible = false
-            };
-            var br_ico = new Gtk.Image.from_icon_name ("display-brightness-symbolic") {
-                pixel_size = 16,
-                margin_start = 10,
-                margin_end = 6
-            };
-            brightness_scale = new Gtk.Scale.with_range (Gtk.Orientation.HORIZONTAL, 0.05, 1.0, 0.02) {
-                draw_value = false,
-                hexpand = true,
-                valign = Gtk.Align.CENTER
-            };
-            brightness_scale.add_css_class ("pcc-native-scale");
-            brightness_scale.value_changed.connect (() => {
-                if (!syncing_ui) {
-                    sys.set_brightness_fraction (brightness_scale.get_value ());
-                }
-            });
-            brightness_row.append (br_ico);
-            brightness_row.append (brightness_scale);
-            audio_box.append (brightness_row);
 
             page.append (audio_box);
 
@@ -1907,11 +1880,6 @@ scale.pcc-native-scale {
 
             set_active_class (dnd_tile, sys.dnd_enabled);
             dnd_tile_icon.set_active (sys.dnd_enabled);
-
-            brightness_row.visible = sys.has_brightness;
-            if (sys.has_brightness) {
-                brightness_scale.set_value (sys.brightness);
-            }
 
             syncing_ui = false;
         }
