@@ -26,13 +26,20 @@ namespace Tray {
 #if WINGPANEL_GTK3
         private weak Gtk.Box? panel_box = null;
         private Gtk.Widget? clock_bar = null;
+        private weak Gtk.Box? right_bar = null;
+        private Gtk.Box? far_right_box = null;
+        private Gtk.Widget? messages_entry = null;
+        private bool right_bar_hooked = false;
 #else
         private weak Gtk.CenterBox? panel_center_box = null;
         private Gtk.Widget? clock_bar = null;
         private Gtk.Widget? right_bar = null;
         private Gtk.Box? right_clock_wrapper = null;
+        private Gtk.Box? far_right_box = null;
+        private Gtk.Widget? messages_entry = null;
 #endif
         private uint clock_retry_id = 0;
+        private uint layout_sync_idle_id = 0;
 
         public static PanelStyleManager get_default () {
             if (instance == null) {
@@ -301,7 +308,7 @@ namespace Tray {
 
 #if WINGPANEL_GTK3
         private bool locate_panel_clock_containers () {
-            if (panel_box != null && clock_bar != null) {
+            if (panel_box != null && clock_bar != null && right_bar != null) {
                 return true;
             }
             foreach (unowned Gtk.Window win in Gtk.Window.list_toplevels ()) {
@@ -311,11 +318,127 @@ namespace Tray {
                     if (center_w != null) {
                         panel_box = found;
                         clock_bar = center_w;
-                        return true;
+                        // Locate the right IndicatorBar (pack_end child of panel_box)
+                        foreach (unowned Gtk.Widget ch in found.get_children ()) {
+                            if (ch == center_w || ch == far_right_box) {
+                                continue;
+                            }
+                            Gtk.PackType ptype;
+                            bool exp, fill;
+                            uint pad;
+                            found.query_child_packing (ch, out exp, out fill, out pad, out ptype);
+                            if (ptype == Gtk.PackType.END && ch is Gtk.Box) {
+                                right_bar = (Gtk.Box) ch;
+                                break;
+                            }
+                        }
+                        if (right_bar != null && !right_bar_hooked) {
+                            right_bar_hooked = true;
+                            right_bar.add.connect ((w) => {
+                                schedule_layout_sync ();
+                            });
+                        }
+                        if (right_bar != null) {
+                            return true;
+                        }
                     }
                 }
             }
             return false;
+        }
+
+        private void schedule_layout_sync () {
+            if (layout_sync_idle_id != 0) {
+                return;
+            }
+            layout_sync_idle_id = Idle.add (() => {
+                layout_sync_idle_id = 0;
+                apply_clock_position ();
+                return Source.REMOVE;
+            });
+        }
+
+        private static Gtk.CssProvider? nightlight_fix_provider = null;
+
+        private static void normalize_nightlight_entry (Gtk.Widget w) {
+            if (w is Gtk.Spinner || w.get_style_context ().has_class ("night-light-icon")) {
+                if (nightlight_fix_provider == null) {
+                    nightlight_fix_provider = new Gtk.CssProvider ();
+                    try {
+                        // libnightlight.so draws a 24x24 SVG (19px ink span) via Gtk.Spinner CSS
+                        // min-width: 24px. Clamping to 18x18 yields 14.25px optical ink diameter,
+                        // matching Bluetooth, Notifications, and the 3 Control Center icons.
+                        nightlight_fix_provider.load_from_data (
+                            ".night-light-icon { min-width: 18px; min-height: 18px; }",
+                            -1
+                        );
+                    } catch (Error e) {}
+                }
+                w.get_style_context ().add_provider (
+                    nightlight_fix_provider,
+                    Gtk.STYLE_PROVIDER_PRIORITY_USER + 1
+                );
+                w.halign = Gtk.Align.CENTER;
+                w.valign = Gtk.Align.CENTER;
+                w.set_size_request (18, 18);
+            } else if (w is Gtk.Image) {
+                var img = (Gtk.Image) w;
+                if (img.pixel_size != 16) {
+                    img.pixel_size = 16;
+                }
+            }
+            if (w is Gtk.Container) {
+                foreach (unowned Gtk.Widget ch in ((Gtk.Container) w).get_children ()) {
+                    normalize_nightlight_entry (ch);
+                }
+            }
+        }
+
+        private void normalize_gtk3_right_bar () {
+            if (right_bar == null) {
+                return;
+            }
+            Gtk.Widget? found_messages = null;
+            Gtk.Widget? found_cc = null;
+            int child_count = 0;
+
+            foreach (unowned Gtk.Widget ch in right_bar.get_children ()) {
+                child_count++;
+                string? wname = ch.name;
+                if (wname == null) {
+                    continue;
+                }
+                if (wname == "nightlight/entry") {
+                    normalize_nightlight_entry (ch);
+                } else if (wname == "messages/entry") {
+                    found_messages = ch;
+                } else if (wname == "session/entry" || wname == "control-center/entry") {
+                    found_cc = ch;
+                }
+            }
+
+            // Keep Control Center at the right end of right_bar (just left of Clock & Notifications)
+            if (found_cc != null && child_count > 1) {
+                right_bar.reorder_child (found_cc, child_count - 1);
+            }
+
+            // Extract messages/entry into far_right_box so Notifications is ALWAYS pinned
+            // at the absolute far-right edge of the top bar (right of Clock when clock is right).
+            if (found_messages != null) {
+                if (far_right_box == null) {
+                    far_right_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+                    far_right_box.valign = Gtk.Align.CENTER;
+                }
+                messages_entry = found_messages;
+                if (messages_entry.get_parent () == right_bar) {
+                    right_bar.remove (messages_entry);
+                }
+                if (messages_entry.get_parent () == null) {
+                    far_right_box.pack_start (messages_entry, false, false, 0);
+                }
+                far_right_box.show ();
+                messages_entry.show ();
+            }
         }
 
         private Gtk.Box? find_gtk3_panel_box (Gtk.Widget widget) {
@@ -357,6 +480,26 @@ namespace Tray {
             return false;
         }
 
+        private void extract_gtk4_messages_entry () {
+            if (right_bar == null || !(right_bar is Gtk.Box)) {
+                return;
+            }
+            var rbox = (Gtk.Box) right_bar;
+            for (var ch = rbox.get_first_child (); ch != null; ch = ch.get_next_sibling ()) {
+                if (ch.name == "messages/entry") {
+                    messages_entry = ch;
+                    rbox.remove (messages_entry);
+                    if (far_right_box == null) {
+                        far_right_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+                    }
+                    if (messages_entry.get_parent () == null) {
+                        far_right_box.append (messages_entry);
+                    }
+                    break;
+                }
+            }
+        }
+
         private Gtk.CenterBox? find_gtk4_center_box (Gtk.Widget widget) {
             if (widget is Gtk.CenterBox) {
                 return (Gtk.CenterBox) widget;
@@ -387,16 +530,41 @@ namespace Tray {
 
             bool want_right = (clock_position == "right");
 #if WINGPANEL_GTK3
-            if (panel_box == null || clock_bar == null) {
+            if (panel_box == null || clock_bar == null || right_bar == null) {
                 return;
             }
+
+            normalize_gtk3_right_bar ();
+
+            // Ensure far_right_box (Notifications) is packed at the absolute far-right end (end-index 0)
+            if (far_right_box != null) {
+                if (far_right_box.get_parent () != panel_box) {
+                    panel_box.pack_end (far_right_box, false, false, 0);
+                }
+                panel_box.reorder_child (far_right_box, 0);
+                far_right_box.show ();
+            }
+
             if (want_right) {
                 if (panel_box.get_center_widget () == clock_bar) {
                     panel_box.set_center_widget (null);
-                    panel_box.pack_end (clock_bar, false, false, 0);
-                    panel_box.reorder_child (clock_bar, 0);
-                    clock_bar.show ();
                 }
+                if (clock_bar.get_parent () != panel_box) {
+                    panel_box.pack_end (clock_bar, false, false, 0);
+                }
+                // Order from right to left (GTK3 pack_end index 0 = farthest right):
+                //   0: far_right_box (Notifications bell)
+                //   1: clock_bar (Date & Time)
+                //   2: right_bar (Tray, IM, Night Light, BT, Battery, Control Center)
+                if (far_right_box != null && far_right_box.get_parent () == panel_box) {
+                    panel_box.reorder_child (far_right_box, 0);
+                    panel_box.reorder_child (clock_bar, 1);
+                    panel_box.reorder_child (right_bar, 2);
+                } else {
+                    panel_box.reorder_child (clock_bar, 0);
+                    panel_box.reorder_child (right_bar, 1);
+                }
+                clock_bar.show ();
             } else {
                 if (panel_box.get_center_widget () != clock_bar) {
                     if (clock_bar.get_parent () == panel_box) {
@@ -405,40 +573,65 @@ namespace Tray {
                     panel_box.set_center_widget (clock_bar);
                     clock_bar.show ();
                 }
+                if (far_right_box != null && far_right_box.get_parent () == panel_box) {
+                    panel_box.reorder_child (far_right_box, 0);
+                    panel_box.reorder_child (right_bar, 1);
+                }
+            }
+
+            // Re-check once after late-loading indicators (e.g. nightlight/messages) settle
+            if (messages_entry == null && clock_retry_id == 0) {
+                clock_retry_id = Timeout.add (350, () => {
+                    clock_retry_id = 0;
+                    apply_clock_position ();
+                    return Source.REMOVE;
+                });
             }
 #else
             if (panel_center_box == null || clock_bar == null || right_bar == null) {
                 return;
             }
+            extract_gtk4_messages_entry ();
+
+            if (right_clock_wrapper == null) {
+                right_clock_wrapper = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 4);
+            }
+
+            // Clear wrapper safely before re-assembling exact left-to-right order:
+            // [right_bar (others + Control Center)] -> [clock_bar (if right)] -> [far_right_box (Notifications)]
+            if (right_bar.get_parent () == right_clock_wrapper) {
+                right_clock_wrapper.remove (right_bar);
+            }
+            if (clock_bar.get_parent () == right_clock_wrapper) {
+                right_clock_wrapper.remove (clock_bar);
+            }
+            if (far_right_box != null && far_right_box.get_parent () == right_clock_wrapper) {
+                right_clock_wrapper.remove (far_right_box);
+            }
+
             if (want_right) {
                 if (panel_center_box.get_center_widget () == clock_bar) {
                     panel_center_box.set_center_widget (null);
+                }
+                if (panel_center_box.get_end_widget () == right_bar) {
                     panel_center_box.set_end_widget (null);
-                    if (right_clock_wrapper == null) {
-                        right_clock_wrapper = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 4);
-                    }
-                    if (right_bar.get_parent () == null) {
-                        right_clock_wrapper.append (right_bar);
-                    }
-                    if (clock_bar.get_parent () == null) {
-                        right_clock_wrapper.append (clock_bar);
-                    }
-                    panel_center_box.set_end_widget (right_clock_wrapper);
                 }
+                right_clock_wrapper.append (right_bar);
+                right_clock_wrapper.append (clock_bar);
+                if (far_right_box != null) {
+                    right_clock_wrapper.append (far_right_box);
+                }
+                panel_center_box.set_end_widget (right_clock_wrapper);
             } else {
-                if (panel_center_box.get_center_widget () != clock_bar) {
-                    if (right_clock_wrapper != null) {
-                        if (clock_bar.get_parent () == right_clock_wrapper) {
-                            right_clock_wrapper.remove (clock_bar);
-                        }
-                        if (right_bar.get_parent () == right_clock_wrapper) {
-                            right_clock_wrapper.remove (right_bar);
-                        }
-                        panel_center_box.set_end_widget (null);
-                    }
-                    panel_center_box.set_center_widget (clock_bar);
-                    panel_center_box.set_end_widget (right_bar);
+                if (panel_center_box.get_end_widget () == right_bar) {
+                    panel_center_box.set_end_widget (null);
                 }
+                panel_center_box.set_center_widget (clock_bar);
+                right_clock_wrapper.append (right_bar);
+                if (far_right_box != null) {
+                    right_clock_wrapper.append (far_right_box);
+                }
+                panel_center_box.set_end_widget (right_clock_wrapper);
             }
 #endif
         }
@@ -492,6 +685,15 @@ panel.translucent > box {
     margin-top: 0;
     margin-bottom: 0;
     border-radius: 0;
+}
+.night-light-icon,
+#nightlight\/entry .night-light-icon,
+#nightlight\/entry spinner {
+    min-width: 18px;
+    min-height: 18px;
+}
+#nightlight\/entry image {
+    -gtk-icon-size: 16px;
 }
 """);
 

@@ -709,9 +709,15 @@ scale.pcc-native-scale {
                 apply_suppression_state ();
             });
 
-            sys.state_updated.connect (sync_system_ui);
+            sys.state_updated.connect (() => {
+                sync_panel_icons ();
+                sync_system_ui ();
+            });
             sys.media_updated.connect (sync_media_ui);
-            sys.caffeine_updated.connect (sync_caffeine_ui);
+            sys.caffeine_updated.connect (() => {
+                sync_panel_icons ();
+                sync_caffeine_ui ();
+            });
 
             audio.state_changed.connect (sync_audio_ui);
             audio.devices_changed.connect (sync_sound_devices_ui);
@@ -750,14 +756,14 @@ scale.pcc-native-scale {
         // =====================================================================
 
         private void build_panel_cluster () {
-            panel_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6) {
+            panel_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8) {
                 valign = Gtk.Align.CENTER
             };
             panel_box.add_css_class ("pcc-panel-cluster");
 
-            panel_net_icon = new DynamicNetworkIcon (16);
-            panel_vol_icon = new DynamicVolumeIcon (16);
-            panel_cc_icon = new DynamicControlIcon (16);
+            panel_net_icon = new DynamicNetworkIcon (18);
+            panel_vol_icon = new DynamicVolumeIcon (18);
+            panel_cc_icon = new DynamicControlIcon (18);
 
             panel_box.append (panel_net_icon);
             panel_box.append (panel_vol_icon);
@@ -797,6 +803,7 @@ scale.pcc-native-scale {
         private void sync_panel_icons () {
             panel_net_icon.set_state (net.primary_type, net.wifi_strength);
             panel_vol_icon.set_state (audio.volume, audio.muted);
+            panel_cc_icon.set_active_state (sys.night_light || sys.dnd_enabled || sys.caffeine_active);
             int vol_pct = (int) Math.round (audio.volume * 100.0);
             panel_box.tooltip_text = "%s · 音量 %s".printf (
                 net.primary_title,

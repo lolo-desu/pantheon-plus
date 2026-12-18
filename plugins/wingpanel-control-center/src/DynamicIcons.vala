@@ -239,13 +239,13 @@ namespace PantheonControlCenter {
                 return;
             }
 
-            // Wi-Fi / Connecting / Disconnected arcs
+            // Wi-Fi / Connecting / Disconnected arcs (calibrated ~12u optical height to match system icons)
             double cx = 8.0;
-            double cy = 12.6;
+            double cy = 13.0;
             double a_start = -Math.PI * 0.77;
             double a_end = -Math.PI * 0.23;
 
-            double[] radii = { 3.3, 6.0, 8.7 };
+            double[] radii = { 3.4, 6.2, 9.0 };
             double[] thresholds = { 0.15, 0.45, 0.75 };
 
             // Base dot
@@ -254,10 +254,10 @@ namespace PantheonControlCenter {
                 dot_alpha = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin (pulse_phase));
             }
             cr.set_source_rgba (c.red, c.green, c.blue, c.alpha * dot_alpha);
-            cr.arc (cx, cy, 1.25, 0.0, Math.PI * 2.0);
+            cr.arc (cx, cy, 1.35, 0.0, Math.PI * 2.0);
             cr.fill ();
 
-            cr.set_line_width (1.55);
+            cr.set_line_width (1.60);
             for (int i = 0; i < 3; i++) {
                 double level;
                 if (connecting) {
@@ -367,59 +367,60 @@ namespace PantheonControlCenter {
         }
 
         protected override void draw_vector (Cairo.Context cr, Gdk.RGBA c) {
-            // Compact crisp elementary speaker body (x=1.4..6.5)
+            // Crisp elementary speaker body (calibrated ~11.4u optical height to match Wi-Fi & Sliders)
             double body_alpha = lerp (1.0, 0.72, cur_mute);
             cr.set_source_rgba (c.red, c.green, c.blue, c.alpha * body_alpha);
             cr.new_path ();
-            cr.move_to (1.5, 5.6);
-            cr.line_to (3.7, 5.6);
-            cr.line_to (6.5, 2.9);
-            cr.line_to (6.5, 13.1);
-            cr.line_to (3.7, 10.4);
-            cr.line_to (1.5, 10.4);
+            cr.move_to (1.2, 5.3);
+            cr.line_to (3.7, 5.3);
+            cr.line_to (6.8, 2.3);
+            cr.line_to (6.8, 13.7);
+            cr.line_to (3.7, 10.7);
+            cr.line_to (1.2, 10.7);
             cr.close_path ();
             cr.fill ();
 
-            // 3 well-separated crisp acoustic arcs (2.6px pitch -> clean 1.2px air gap at 16px)
+            // 3 acoustic arcs with subtle inactive guide rings (keeps optical size constant like Wi-Fi)
             double wave_vis = 1.0 - cur_mute;
             if (wave_vis > 0.01) {
-                double[] radii = { 2.4, 5.0, 7.6 };
+                double[] radii = { 2.5, 5.1, 7.7 };
                 double[] lo = { 0.01, 0.30, 0.65 };
                 double[] hi = { 0.22, 0.55, 0.92 };
-                double a_start = -Math.PI * 0.31;
-                double a_end = Math.PI * 0.31;
+                double a_start = -Math.PI * 0.34;
+                double a_end = Math.PI * 0.34;
 
-                cr.set_line_width (1.38);
+                cr.set_line_width (1.48);
                 for (int i = 0; i < 3; i++) {
                     double tier = ((cur_vol - lo[i]) / (hi[i] - lo[i])).clamp (0.0, 1.0);
-                    double alpha = tier * wave_vis;
+                    double level = 0.22 + 0.78 * tier;
+                    double alpha = level * wave_vis;
                     if (alpha < 0.02) {
                         continue;
                     }
-                    double r = radii[i] - (1.0 - tier) * 0.5;
+                    double r = radii[i] - (1.0 - tier) * 0.25;
                     cr.set_source_rgba (c.red, c.green, c.blue, c.alpha * alpha);
                     cr.new_sub_path ();
-                    cr.arc (6.7, 8.0, r, a_start, a_end);
+                    cr.arc (7.0, 8.0, r, a_start, a_end);
                     cr.stroke ();
                 }
             }
 
             // Crisp mute cross on the right side
             if (cur_mute > 0.01) {
-                cr.set_line_width (1.55);
+                cr.set_line_width (1.65);
                 cr.set_source_rgba (c.red, c.green, c.blue, c.alpha * cur_mute);
-                double x0 = 9.4;
-                double y0 = 5.7;
-                double x1 = lerp (x0, 14.0, cur_mute);
-                double y1 = lerp (y0, 10.3, cur_mute);
+                double x0 = 9.2;
+                double y0 = 5.4;
+                double x1 = lerp (x0, 14.4, cur_mute);
+                double y1 = lerp (y0, 10.6, cur_mute);
                 cr.move_to (x0, y0);
                 cr.line_to (x1, y1);
                 cr.stroke ();
 
-                double rx0 = 14.0;
-                double ry0 = 5.7;
-                double rx1 = lerp (rx0, 9.4, cur_mute);
-                double ry1 = lerp (ry0, 10.3, cur_mute);
+                double rx0 = 14.4;
+                double ry0 = 5.4;
+                double rx1 = lerp (rx0, 9.2, cur_mute);
+                double ry1 = lerp (ry0, 10.6, cur_mute);
                 cr.move_to (rx0, ry0);
                 cr.line_to (rx1, ry1);
                 cr.stroke ();
@@ -428,12 +429,18 @@ namespace PantheonControlCenter {
     }
 
     // =========================================================================
-    // 3. DynamicControlIcon — Refined Pantheon dual-slider emblem (knobs glide on open)
+    // 3. DynamicControlIcon — Refined Pantheon dual-slider emblem
+    //    Top knob reflects active system toggles (DND / Night Light / Caffeine);
+    //    bottom knob glides smoothly when Control Center opens/closes.
     // =========================================================================
     public class DynamicControlIcon : AnimatedVectorIcon {
         private double cur_open = 0.0;
         private double from_open = 0.0;
         private double target_open = 0.0;
+
+        private double cur_active = 0.0;
+        private double from_active = 0.0;
+        private double target_active = 0.0;
 
         public DynamicControlIcon (int size = 16) {
             base (size);
@@ -446,29 +453,44 @@ namespace PantheonControlCenter {
             }
             from_open = cur_open;
             target_open = target;
+            from_active = cur_active;
             start_transition (190);
+        }
+
+        public void set_active_state (bool active) {
+            double target = active ? 1.0 : 0.0;
+            if ((target - target_active).abs () < 0.01) {
+                return;
+            }
+            from_active = cur_active;
+            target_active = target;
+            from_open = cur_open;
+            start_transition (200);
         }
 
         protected override void on_transition_tick (double t) {
             cur_open = lerp (from_open, target_open, t);
+            cur_active = lerp (from_active, target_active, t);
         }
 
         protected override void finish_transition () {
             cur_open = target_open;
+            cur_active = target_active;
         }
 
         protected override void draw_vector (Cairo.Context cr, Gdk.RGBA c) {
-            double top_y = 4.5;
-            double bot_y = 11.5;
-            double left_x = 1.8;
-            double right_x = 14.2;
-            double knob_r = 2.15;
+            double top_y = 4.3;
+            double bot_y = 11.7;
+            double left_x = 1.4;
+            double right_x = 14.6;
+            double knob_r = 2.3;
 
-            double top_kx = lerp (10.5, 5.5, cur_open);
-            double bot_kx = lerp (5.5, 10.5, cur_open);
+            double top_rest = lerp (5.2, 10.8, cur_active);
+            double top_kx = lerp (top_rest, 16.0 - top_rest, cur_open);
+            double bot_kx = lerp (5.2, 10.8, cur_open);
 
-            draw_slider_row (cr, c, left_x, right_x, top_y, top_kx, knob_r);
-            draw_slider_row (cr, c, left_x, right_x, bot_y, bot_kx, knob_r);
+            draw_slider_row (cr, c, left_x, right_x, top_y, top_kx, knob_r, cur_active > 0.5);
+            draw_slider_row (cr, c, left_x, right_x, bot_y, bot_kx, knob_r, cur_open > 0.5);
         }
 
         private static void draw_slider_row (
@@ -478,27 +500,33 @@ namespace PantheonControlCenter {
             double x1,
             double y,
             double kx,
-            double r
+            double r,
+            bool filled_knob
         ) {
             cr.set_line_width (1.6);
             cr.set_source_rgba (c.red, c.green, c.blue, c.alpha);
 
-            if (kx - r - 1.1 > x0) {
+            if (kx - r - 0.9 > x0) {
                 cr.move_to (x0, y);
-                cr.line_to (kx - r - 1.1, y);
+                cr.line_to (kx - r - 0.9, y);
                 cr.stroke ();
             }
-            if (kx + r + 1.1 < x1) {
-                cr.move_to (kx + r + 1.1, y);
+            if (kx + r + 0.9 < x1) {
+                cr.move_to (kx + r + 0.9, y);
                 cr.line_to (x1, y);
                 cr.stroke ();
             }
 
-            // Crisp ring knob matched to native elementary symbolic weight
-            cr.set_line_width (1.6);
-            cr.new_sub_path ();
-            cr.arc (kx, y, r, 0.0, Math.PI * 2.0);
-            cr.stroke ();
+            if (filled_knob) {
+                cr.new_sub_path ();
+                cr.arc (kx, y, r, 0.0, Math.PI * 2.0);
+                cr.fill ();
+            } else {
+                cr.set_line_width (1.6);
+                cr.new_sub_path ();
+                cr.arc (kx, y, r - 0.2, 0.0, Math.PI * 2.0);
+                cr.stroke ();
+            }
         }
     }
 
