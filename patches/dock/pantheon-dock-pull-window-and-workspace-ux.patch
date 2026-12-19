@@ -1917,7 +1917,7 @@ index 79220e2..4e9818b 100644
              uint n = background_group.get_n_items ();
              for (uint i = 0; i < n; i++) {
 diff --git a/src/MainWindow.vala b/src/MainWindow.vala
-index 2d05ae0..87022d3 100644
+index 2d05ae0..cc00392 100644
 --- a/src/MainWindow.vala
 +++ b/src/MainWindow.vala
 @@ -27,6 +27,30 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
@@ -2007,7 +2007,7 @@ index 2d05ae0..87022d3 100644
          launcher_manager.add_controller (drop_target_launcher);
  
          launcher_manager.realize.connect (init_panel);
-@@ -78,6 +149,56 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
+@@ -78,6 +149,64 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
          }
  
          window_drag_manager = new WindowDragManager (this);
@@ -2046,6 +2046,14 @@ index 2d05ae0..87022d3 100644
 +                var active_grid = WorkspaceGridPopover.active_popover;
 +                if (active_grid != null && active_grid.handle_escape_key ()) {
 +                    return true;
++                }
++            }
++            if (keyval == Gdk.Key.Return || keyval == Gdk.Key.KP_Enter || keyval == Gdk.Key.ISO_Enter) {
++                if ((state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)) == 0) {
++                    var active_grid = WorkspaceGridPopover.active_popover;
++                    if (active_grid != null && active_grid.handle_activate_key ()) {
++                        return true;
++                    }
 +                }
 +            }
 +            return false;
@@ -2847,10 +2855,10 @@ index 1243d06..93e8fd0 100644
      public void window_entered (Window window) {
 diff --git a/src/WorkspaceSystem/WorkspaceGridPopover.vala b/src/WorkspaceSystem/WorkspaceGridPopover.vala
 new file mode 100644
-index 0000000..89f9a67
+index 0000000..924b5c8
 --- /dev/null
 +++ b/src/WorkspaceSystem/WorkspaceGridPopover.vala
-@@ -0,0 +1,2182 @@
+@@ -0,0 +1,2277 @@
 +/*
 + * SPDX-License-Identifier: GPL-3.0
 + *
@@ -3556,6 +3564,8 @@ index 0000000..89f9a67
 +
 +    private GenericArray<uint64?> selected_uids = new GenericArray<uint64?> ();
 +    private uint64 selection_anchor_uid = 0;
++    private uint64 last_plain_click_uid = 0;
++    private int64 last_plain_click_time_us = 0;
 +    private uint64[] active_drag_uids = {};
 +    private WindowDragBatch? active_drag_batch = null;
 +    private Gdk.ModifierType live_modifiers = 0;
@@ -3728,6 +3738,11 @@ index 0000000..89f9a67
 +            sync_main_window_modifiers (live_modifiers);
 +            if (keyval == Gdk.Key.Escape) {
 +                return handle_escape_key ();
++            }
++            if (keyval == Gdk.Key.Return || keyval == Gdk.Key.KP_Enter || keyval == Gdk.Key.ISO_Enter) {
++                if ((state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)) == 0) {
++                    return handle_activate_key ();
++                }
 +            }
 +            return false;
 +        });
@@ -4297,6 +4312,29 @@ index 0000000..89f9a67
 +        return true;
 +    }
 +
++    public bool handle_activate_key () {
++        if (!visible || dragging_out || morph_bin.is_closing () || selected_uids.length == 0) {
++            return false;
++        }
++        uint64 target_uid = 0;
++        if (selection_anchor_uid != 0 && is_uid_selected (selection_anchor_uid) && find_tile_index (selection_anchor_uid) >= 0) {
++            target_uid = selection_anchor_uid;
++        } else {
++            for (uint i = 0; i < selected_uids.length; i++) {
++                uint64 u = selected_uids[i];
++                if (u != 0 && find_tile_index (u) >= 0) {
++                    target_uid = u;
++                    break;
++                }
++            }
++        }
++        if (target_uid == 0) {
++            return false;
++        }
++        activate_window_tile (target_uid);
++        return true;
++    }
++
 +    private bool is_point_over_tile (double x, double y) {
 +        var picked = root_box.pick (x, y, Gtk.PickFlags.DEFAULT);
 +        for (Gtk.Widget? cur = picked; cur != null && cur != root_box; cur = cur.get_parent ()) {
@@ -4352,9 +4390,53 @@ index 0000000..89f9a67
 +        }
 +    }
 +
++    private static int64 get_double_click_time_us () {
++        unowned var settings = Gtk.Settings.get_default ();
++        int ms = (settings != null) ? settings.gtk_double_click_time : 400;
++        return (int64) ms.clamp (200, 1000) * 1000;
++    }
++
++    private bool is_within_double_click_window (uint64 uid) {
++        if (uid == 0 || last_plain_click_uid != uid || last_plain_click_time_us == 0) {
++            return false;
++        }
++        int64 elapsed_us = GLib.get_monotonic_time () - last_plain_click_time_us;
++        return elapsed_us >= 0 && elapsed_us <= get_double_click_time_us ();
++    }
++
++    private void record_plain_click (uint64 uid) {
++        last_plain_click_uid = uid;
++        last_plain_click_time_us = GLib.get_monotonic_time ();
++    }
++
++    private void reset_double_click_tracking () {
++        last_plain_click_uid = 0;
++        last_plain_click_time_us = 0;
++    }
++
++    private void activate_window_tile (uint64 uid) {
++        if (uid == 0 || morph_bin.is_closing ()) {
++            return;
++        }
++        reset_double_click_tracking ();
++        clear_selection ();
++        close_grid_animated ();
++        WindowSystem.get_default ().focus_window.begin (uid);
++    }
++
 +    private void clear_selection () {
++        reset_double_click_tracking ();
 +        selected_uids.length = 0;
 +        selection_anchor_uid = 0;
++        update_selection_visuals ();
++    }
++
++    private void select_single_uid (uint64 uid) {
++        selected_uids.length = 0;
++        if (uid != 0) {
++            selected_uids.add (uid);
++        }
++        selection_anchor_uid = uid;
 +        update_selection_visuals ();
 +    }
 +
@@ -4605,6 +4687,7 @@ index 0000000..89f9a67
 +        tile_boxes.length = 0;
 +
 +        prune_selection_to_workspace ();
++        reset_double_click_tracking ();
 +
 +        Gtk.Widget? child_widget;
 +        while ((child_widget = flow_box.get_first_child ()) != null) {
@@ -4740,6 +4823,7 @@ index 0000000..89f9a67
 +        tile_boxes.add (tile_box);
 +
 +        Gdk.ModifierType tile_press_mods = 0;
++        bool pending_double_click = false;
 +
 +        var click = new Gtk.GestureClick () {
 +            button = 0
@@ -4751,42 +4835,59 @@ index 0000000..89f9a67
 +                click.set_state (Gtk.EventSequenceState.CLAIMED);
 +            } else if (btn == Gdk.BUTTON_PRIMARY) {
 +                tile_press_mods = query_current_modifiers (click);
++                bool mod_held = (tile_press_mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)) != 0;
++                bool is_repeat_plain = (last_plain_click_uid == win.uid) && (n_press >= 2 || is_within_double_click_window (win.uid));
++                pending_double_click = !mod_held && is_repeat_plain;
 +            }
 +        });
 +        click.released.connect ((n_press, x, y) => {
 +            if (dragging_out || morph_bin.is_closing () || !tile_box.contains (x, y)) {
 +                tile_press_mods = 0;
++                pending_double_click = false;
 +                return;
 +            }
 +            switch (click.get_current_button ()) {
 +                case Gdk.BUTTON_PRIMARY:
 +                    click.set_state (Gtk.EventSequenceState.CLAIMED);
 +                    var mods = tile_press_mods | query_current_modifiers (click);
++                    bool should_activate = pending_double_click;
 +                    tile_press_mods = 0;
++                    pending_double_click = false;
 +                    bool shift = (mods & Gdk.ModifierType.SHIFT_MASK) != 0;
 +                    bool ctrl = (mods & Gdk.ModifierType.CONTROL_MASK) != 0;
 +                    if (shift) {
++                        reset_double_click_tracking ();
 +                        select_range_to (win.uid, ctrl);
 +                    } else if (ctrl) {
++                        reset_double_click_tracking ();
 +                        toggle_uid_selection (win.uid);
++                    } else if (should_activate) {
++                        activate_window_tile (win.uid);
 +                    } else {
-+                        clear_selection ();
-+                        close_grid_animated ();
-+                        WindowSystem.get_default ().focus_window.begin (win.uid);
++                        select_single_uid (win.uid);
++                        record_plain_click (win.uid);
 +                    }
 +                    break;
 +                case Gdk.BUTTON_MIDDLE:
 +                    tile_press_mods = 0;
++                    pending_double_click = false;
++                    reset_double_click_tracking ();
 +                    click.set_state (Gtk.EventSequenceState.CLAIMED);
 +                    WindowSystem.get_default ().close_window.begin (win.uid);
 +                    break;
 +                default:
 +                    tile_press_mods = 0;
++                    pending_double_click = false;
 +                    break;
 +            }
 +        });
++        click.cancel.connect (() => {
++            tile_press_mods = 0;
++            pending_double_click = false;
++        });
 +        click.stopped.connect (() => {
 +            tile_press_mods = 0;
++            pending_double_click = false;
 +        });
 +        tile_box.add_controller (click);
 +
@@ -4795,8 +4896,8 @@ index 0000000..89f9a67
 +        };
 +        tile_drag.set_start_validator ((ox, oy, start_mods) => {
 +            var mods = tile_press_mods | start_mods | query_current_modifiers (tile_drag.gesture);
-+            if ((mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)) != 0) {
-+                // Slightly wider dead-zone while holding Ctrl/Shift so quick multi-select clicks never misfire drags
++            if (pending_double_click || (mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)) != 0) {
++                // Slightly wider dead-zone during double-click or Ctrl/Shift multi-select so tiny pointer jitter never misfires drags
 +                return (ox * ox + oy * oy) >= (14.0 * 14.0);
 +            }
 +            return true;
@@ -4804,6 +4905,8 @@ index 0000000..89f9a67
 +        tile_drag.prepare.connect ((x, y) => {
 +            var mods = tile_press_mods | tile_drag.start_modifiers | query_current_modifiers (tile_drag.gesture);
 +            tile_press_mods = 0;
++            pending_double_click = false;
++            reset_double_click_tracking ();
 +            bool mod_held = (mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)) != 0;
 +
 +            uint64[] drag_uids;

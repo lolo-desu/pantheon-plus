@@ -24,8 +24,9 @@ set -euo pipefail
 #       * Middle-click closes virtual desktop (dock_workspace_middle_click_delete=true, fallback
 #         dock_workspace_right_click_delete) and migrates all non-sticky windows to adjacent workspace
 #       * Right-click virtual desktop expands a macOS Dock folder-grid popover with draggable 48px
-#         window tiles (left-click focus, middle-click close, Ctrl/Shift multi-select with stacked
-#         batch drag preview, drag single or batch onto workspaces/'+' new workspace or out to desktop)
+#         window tiles (left-click single-select, double-click/Enter focus, middle-click close,
+#         Ctrl/Shift multi-select with stacked batch drag preview, drag single or batch onto
+#         workspaces/'+' new workspace or out to desktop)
 #       * Drag Dock app icons onto right-side virtual desktops (or '+' new workspace) to move windows
 #       * Pull Dock app icons upward to smoothly morph into continuously dragged windows (dock_pull_to_window=true)
 #       * Modifier-key (Ctrl/Shift/Alt) Dock icon reordering on Wayland + clean dimmed placeholder
