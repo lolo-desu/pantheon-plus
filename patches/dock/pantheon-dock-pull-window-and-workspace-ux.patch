@@ -1,5 +1,5 @@
 diff --git a/data/Application.css b/data/Application.css
-index bfd5c8a..69db6ba 100644
+index bfd5c8a..87daea6 100644
 --- a/data/Application.css
 +++ b/data/Application.css
 @@ -45,6 +45,20 @@ launcher {
@@ -157,7 +157,7 @@ index bfd5c8a..69db6ba 100644
      -gtk-icon-shadow: 0 1px 0 alpha(@highlight_color, 0.2);
  }
  
-@@ -176,3 +224,98 @@ backgrounditem .close-button {
+@@ -176,3 +224,166 @@ backgrounditem .close-button {
  .running-indicator:disabled {
      color: @fg_color;
  }
@@ -206,30 +206,53 @@ index bfd5c8a..69db6ba 100644
 +    opacity: 0.42;
 +}
 +
++.workspace-window-tile-wrap {
++    transition: opacity 120ms ease;
++}
++
++.workspace-window-tile-wrap.batch-dragging {
++    opacity: 0.35;
++}
++
++.workspace-tile-check {
++    opacity: 0;
++    transition: opacity 120ms ease;
++}
++
++.workspace-window-tile-wrap.selected .workspace-tile-check {
++    opacity: 1;
++}
++
 +.workspace-window-tile {
 +    min-width: 88px;
 +    padding: 8px 6px;
-+    border-radius: 6px;
++    border-radius: 7px;
++    border: 1px solid transparent;
 +    transition:
 +        background 120ms ease,
++        border-color 120ms ease,
 +        box-shadow 120ms ease;
 +}
 +
 +.workspace-grid-flowbox flowboxchild {
 +    padding: 0;
-+    border-radius: 6px;
++    border-radius: 7px;
 +    outline: none;
 +    outline-width: 0;
 +    box-shadow: none;
 +}
 +
 +.workspace-grid-flowbox flowboxchild:focus,
-+.workspace-grid-flowbox flowboxchild:focus-visible,
++.workspace-grid-flowbox flowboxchild:focus-visible {
++    outline: none;
++    outline-width: 0;
++    box-shadow: none;
++}
++
 +.workspace-window-tile:focus,
 +.workspace-window-tile:focus-visible {
 +    outline: none;
 +    outline-width: 0;
-+    box-shadow: none;
 +}
 +
 +.workspace-window-tile:hover {
@@ -247,6 +270,51 @@ index bfd5c8a..69db6ba 100644
 +
 +.workspace-window-tile.focused:hover {
 +    background: alpha(@fg_color, 0.15);
++}
++
++.workspace-window-tile.selected {
++    background-image: linear-gradient(
++        to bottom,
++        rgba(70, 115, 158, 0.30),
++        rgba(55, 95, 135, 0.24)
++    );
++    border-color: rgba(70, 115, 158, 0.62);
++    box-shadow:
++        inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
++        0 1px 2px rgba(0, 0, 0, 0.16);
++}
++
++.workspace-window-tile.selected:hover {
++    background-image: linear-gradient(
++        to bottom,
++        rgba(79, 125, 168, 0.36),
++        rgba(63, 105, 147, 0.30)
++    );
++    border-color: rgba(88, 136, 180, 0.72);
++    box-shadow:
++        inset 0 1px 0 0 rgba(255, 255, 255, 0.26),
++        0 1px 3px rgba(0, 0, 0, 0.18);
++}
++
++.workspace-window-tile.selected:active {
++    background-image: linear-gradient(
++        to bottom,
++        rgba(49, 86, 122, 0.38),
++        rgba(56, 96, 136, 0.32)
++    );
++    border-color: rgba(70, 115, 158, 0.75);
++}
++
++.workspace-window-tile.focused.selected {
++    background-image: linear-gradient(
++        to bottom,
++        rgba(70, 115, 158, 0.34),
++        rgba(55, 95, 135, 0.27)
++    );
++    border-color: rgba(79, 125, 168, 0.68);
++    box-shadow:
++        inset 0 1px 0 0 rgba(255, 255, 255, 0.26),
++        0 1px 2px rgba(0, 0, 0, 0.18);
 +}
 +
 +.workspace-window-tile.hidden-window .workspace-window-label {
@@ -1492,7 +1560,7 @@ index 4442ea7..b653582 100644
  }
 diff --git a/src/ImmediateDragSource.vala b/src/ImmediateDragSource.vala
 new file mode 100644
-index 0000000..0547e0c
+index 0000000..877f349
 --- /dev/null
 +++ b/src/ImmediateDragSource.vala
 @@ -0,0 +1,258 @@
@@ -1849,14 +1917,18 @@ index 79220e2..4e9818b 100644
              uint n = background_group.get_n_items ();
              for (uint i = 0; i < n; i++) {
 diff --git a/src/MainWindow.vala b/src/MainWindow.vala
-index 2d05ae0..03ba418 100644
+index 2d05ae0..87022d3 100644
 --- a/src/MainWindow.vala
 +++ b/src/MainWindow.vala
-@@ -27,6 +27,26 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
+@@ -27,6 +27,30 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
      private bool initialized_blur = false;
      private int border_radius = 0;
  
 +    public Gdk.ModifierType live_modifiers { get; private set; default = 0; }
++
++    internal void sync_live_modifiers (Gdk.ModifierType state) {
++        live_modifiers = state;
++    }
 +
 +    private static Gdk.ModifierType modifier_mask_for_keyval (uint keyval) {
 +        switch (keyval) {
@@ -1879,7 +1951,7 @@ index 2d05ae0..03ba418 100644
      class construct {
          set_css_name ("dock-window");
      }
-@@ -57,7 +77,54 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
+@@ -57,7 +81,54 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
          remove_css_class ("background");
  
          // Fixes DnD reordering of launchers failing on a very small line between two launchers
@@ -1935,7 +2007,7 @@ index 2d05ae0..03ba418 100644
          launcher_manager.add_controller (drop_target_launcher);
  
          launcher_manager.realize.connect (init_panel);
-@@ -78,6 +145,57 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
+@@ -78,6 +149,56 @@ public class Dock.MainWindow : Gtk.ApplicationWindow {
          }
  
          window_drag_manager = new WindowDragManager (this);
@@ -1972,8 +2044,7 @@ index 2d05ae0..03ba418 100644
 +            live_modifiers = state | modifier_mask_for_keyval (keyval);
 +            if (keyval == Gdk.Key.Escape) {
 +                var active_grid = WorkspaceGridPopover.active_popover;
-+                if (active_grid != null && active_grid.visible) {
-+                    active_grid.close_grid_animated ();
++                if (active_grid != null && active_grid.handle_escape_key ()) {
 +                    return true;
 +                }
 +            }
@@ -2306,7 +2377,7 @@ index de3c9ff..715b3a8 100644
 +    }
  }
 diff --git a/src/WorkspaceSystem/DynamicWorkspaceItem.vala b/src/WorkspaceSystem/DynamicWorkspaceItem.vala
-index 9cac739..bc84f18 100644
+index 9cac739..76f8923 100644
 --- a/src/WorkspaceSystem/DynamicWorkspaceItem.vala
 +++ b/src/WorkspaceSystem/DynamicWorkspaceItem.vala
 @@ -7,6 +7,8 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
@@ -2356,7 +2427,7 @@ index 9cac739..bc84f18 100644
          dock_settings.bind_with_mapping (
              "icon-size", image, "pixel_size", DEFAULT | GET,
              (value, variant, user_data) => {
-@@ -43,8 +69,109 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
+@@ -43,8 +69,116 @@ public class Dock.DynamicWorkspaceIcon : ContainerItem, WorkspaceItem {
              null, null
          );
  
@@ -2369,12 +2440,12 @@ index 9cac739..bc84f18 100644
 +        var dynamic_drop_target = new Gtk.DropTarget (GLib.Type.INVALID, Gdk.DragAction.MOVE) {
 +            preload = true
 +        };
-+        dynamic_drop_target.set_gtypes ({ typeof (BaseItem), typeof (Dock.Window) });
++        dynamic_drop_target.set_gtypes ({ typeof (BaseItem), typeof (Dock.WindowDragBatch), typeof (Dock.Window) });
 +        dynamic_drop_target.enter.connect ((x, y) => {
 +            var val = dynamic_drop_target.get_value ();
 +            if (val != null) {
 +                var obj = val.get_object ();
-+                if (obj is Dock.Window || (obj is Launcher && !((Launcher) obj).edit_drag_mode)) {
++                if (obj is Dock.WindowDragBatch || obj is Dock.Window || (obj is Launcher && !((Launcher) obj).edit_drag_mode)) {
 +                    add_css_class ("workspace-drop-target");
 +                    return Gdk.DragAction.MOVE;
 +                }
@@ -2386,7 +2457,7 @@ index 9cac739..bc84f18 100644
 +            var val = dynamic_drop_target.get_value ();
 +            if (val != null) {
 +                var obj = val.get_object ();
-+                if (obj is Dock.Window || (obj is Launcher && !((Launcher) obj).edit_drag_mode)) {
++                if (obj is Dock.WindowDragBatch || obj is Dock.Window || (obj is Launcher && !((Launcher) obj).edit_drag_mode)) {
 +                    add_css_class ("workspace-drop-target");
 +                    return Gdk.DragAction.MOVE;
 +                }
@@ -2407,6 +2478,13 @@ index 9cac739..bc84f18 100644
 +                }
 +                launcher.moving = false;
 +                WorkspaceSystem.get_default ().move_launcher_to_workspace.begin (launcher, -1);
++                return true;
++            }
++            if (obj is Dock.WindowDragBatch) {
++                var batch = (Dock.WindowDragBatch) obj;
++                batch.drop_accepted = true;
++                batch.was_noop = false;
++                WorkspaceSystem.get_default ().move_windows_to_workspace.begin (batch.uids, -1);
 +                return true;
 +            }
 +            if (obj is Dock.Window) {
@@ -2469,7 +2547,7 @@ index 9cac739..bc84f18 100644
  
      private void update_active_state () {
 diff --git a/src/WorkspaceSystem/IconGroup.vala b/src/WorkspaceSystem/IconGroup.vala
-index 1243d06..4409cb8 100644
+index 1243d06..93e8fd0 100644
 --- a/src/WorkspaceSystem/IconGroup.vala
 +++ b/src/WorkspaceSystem/IconGroup.vala
 @@ -10,6 +10,11 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
@@ -2484,7 +2562,7 @@ index 1243d06..4409cb8 100644
      public WorkspaceIconGroup (Workspace workspace) {
          var additional_icons = new GLib.ListStore (typeof (GLib.Icon));
  
-@@ -32,14 +37,227 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
+@@ -32,14 +37,280 @@ public class Dock.WorkspaceIconGroup : BaseIconGroup, WorkspaceItem {
      }
  
      construct {
@@ -2552,14 +2630,55 @@ index 1243d06..4409cb8 100644
 +        gesture_click.pressed.connect (on_click_pressed);
 +        gesture_click.released.connect (on_click_released);
 +
-+        var window_drop_target = new Gtk.DropTarget (typeof (Dock.Window), Gdk.DragAction.MOVE) {
++        var window_drop_target = new Gtk.DropTarget (GLib.Type.INVALID, Gdk.DragAction.MOVE) {
 +            preload = true
 +        };
++        window_drop_target.set_gtypes ({ typeof (Dock.WindowDragBatch), typeof (Dock.Window) });
 +        window_drop_target.enter.connect ((x, y) => {
++            var val = window_drop_target.get_value ();
++            if (val != null) {
++                var obj = val.get_object ();
++                if (obj is Dock.WindowDragBatch) {
++                    var batch = (Dock.WindowDragBatch) obj;
++                    if (batch.source_workspace != workspace) {
++                        add_css_class ("workspace-drop-target");
++                    }
++                    return Gdk.DragAction.MOVE;
++                }
++                if (obj is Dock.Window) {
++                    if (((Dock.Window) obj).workspace_index != resolve_target_workspace_index ()) {
++                        add_css_class ("workspace-drop-target");
++                    }
++                    return Gdk.DragAction.MOVE;
++                }
++                return 0;
++            }
 +            add_css_class ("workspace-drop-target");
 +            return Gdk.DragAction.MOVE;
 +        });
 +        window_drop_target.motion.connect ((x, y) => {
++            var val = window_drop_target.get_value ();
++            if (val != null) {
++                var obj = val.get_object ();
++                if (obj is Dock.WindowDragBatch) {
++                    var batch = (Dock.WindowDragBatch) obj;
++                    if (batch.source_workspace != workspace) {
++                        add_css_class ("workspace-drop-target");
++                    } else {
++                        remove_css_class ("workspace-drop-target");
++                    }
++                    return Gdk.DragAction.MOVE;
++                }
++                if (obj is Dock.Window) {
++                    if (((Dock.Window) obj).workspace_index != resolve_target_workspace_index ()) {
++                        add_css_class ("workspace-drop-target");
++                    } else {
++                        remove_css_class ("workspace-drop-target");
++                    }
++                    return Gdk.DragAction.MOVE;
++                }
++                return 0;
++            }
 +            add_css_class ("workspace-drop-target");
 +            return Gdk.DragAction.MOVE;
 +        });
@@ -2569,6 +2688,18 @@ index 1243d06..4409cb8 100644
 +        window_drop_target.drop.connect ((val, x, y) => {
 +            remove_css_class ("workspace-drop-target");
 +            var obj = val.get_object ();
++            if (obj is Dock.WindowDragBatch) {
++                var batch = (Dock.WindowDragBatch) obj;
++                int target_ws = resolve_target_workspace_index ();
++                batch.drop_accepted = true;
++                if (batch.source_workspace == workspace || batch.all_on_workspace (target_ws)) {
++                    batch.was_noop = true;
++                    return true;
++                }
++                batch.was_noop = false;
++                WorkspaceSystem.get_default ().move_windows_to_workspace.begin (batch.uids, target_ws);
++                return true;
++            }
 +            if (obj is Dock.Window) {
 +                var win = (Dock.Window) obj;
 +                int target_ws = resolve_target_workspace_index ();
@@ -2716,10 +2847,10 @@ index 1243d06..4409cb8 100644
      public void window_entered (Window window) {
 diff --git a/src/WorkspaceSystem/WorkspaceGridPopover.vala b/src/WorkspaceSystem/WorkspaceGridPopover.vala
 new file mode 100644
-index 0000000..86b8ea8
+index 0000000..89f9a67
 --- /dev/null
 +++ b/src/WorkspaceSystem/WorkspaceGridPopover.vala
-@@ -0,0 +1,1357 @@
+@@ -0,0 +1,2182 @@
 +/*
 + * SPDX-License-Identifier: GPL-3.0
 + *
@@ -3142,6 +3273,256 @@ index 0000000..86b8ea8
 +    }
 +}
 +
++public class Dock.WindowDragBatch : GLib.Object {
++    public Workspace? source_workspace { get; construct; }
++    public uint64[] uids;
++    public bool drop_accepted = false;
++    public bool was_noop = false;
++
++    public WindowDragBatch (Workspace? source_workspace, uint64[] uids) {
++        Object (source_workspace: source_workspace);
++        this.uids = uids;
++    }
++
++    public bool all_on_workspace (int ws_index) {
++        if (uids.length == 0) {
++            return true;
++        }
++        unowned var ws_sys = WindowSystem.get_default ();
++        foreach (uint64 uid in uids) {
++            var win = ws_sys.find_window (uid);
++            if (win != null && win.workspace_index != ws_index) {
++                return false;
++            }
++        }
++        return true;
++    }
++}
++
++private class Dock.SelectionCheckBadge : Gtk.Widget {
++    construct {
++        width_request = 16;
++        height_request = 16;
++        halign = Gtk.Align.END;
++        valign = Gtk.Align.START;
++        margin_top = 4;
++        margin_end = 4;
++        can_target = false;
++        focusable = false;
++        add_css_class ("workspace-tile-check");
++    }
++
++    public override void snapshot (Gtk.Snapshot snapshot) {
++        double w = (double) get_width ();
++        double h = (double) get_height ();
++        if (w <= 1.0 || h <= 1.0) {
++            return;
++        }
++
++        double cx = w * 0.5;
++        double cy = h * 0.5;
++        double r = double.min (w, h) * 0.5 - 0.75;
++
++        var bounds = Graphene.Rect ().init (-2.0f, -2.0f, (float) w + 4.0f, (float) h + 4.0f);
++        var cr = snapshot.append_cairo (bounds);
++
++        // Soft grounding shadow
++        cr.arc (cx, cy + 0.85, r + 0.25, 0.0, Math.PI * 2.0);
++        cr.set_source_rgba (0.0, 0.0, 0.0, 0.28);
++        cr.fill ();
++
++        // Matte slate-steel blue gradient fill (#4b78a4 -> #375f87)
++        var grad = new Cairo.Pattern.linear (0.0, cy - r, 0.0, cy + r);
++        grad.add_color_stop_rgba (0.0, 75.0 / 255.0, 120.0 / 255.0, 164.0 / 255.0, 0.98);
++        grad.add_color_stop_rgba (1.0, 55.0 / 255.0, 95.0 / 255.0, 135.0 / 255.0, 0.98);
++        cr.arc (cx, cy, r, 0.0, Math.PI * 2.0);
++        cr.set_source (grad);
++        cr.fill ();
++
++        // Subtle inner top highlight
++        cr.arc (cx, cy, double.max (1.0, r - 0.75), Math.PI * 1.12, Math.PI * 1.88);
++        cr.set_line_width (0.9);
++        cr.set_source_rgba (1.0, 1.0, 1.0, 0.30);
++        cr.stroke ();
++
++        // Crisp subtle rim
++        cr.arc (cx, cy, r, 0.0, Math.PI * 2.0);
++        cr.set_line_width (0.9);
++        cr.set_source_rgba (0.0, 0.0, 0.0, 0.36);
++        cr.stroke ();
++
++        // Crisp white checkmark
++        cr.set_line_width (1.75);
++        cr.set_line_cap (Cairo.LineCap.ROUND);
++        cr.set_line_join (Cairo.LineJoin.ROUND);
++        cr.set_source_rgba (1.0, 1.0, 1.0, 0.96);
++        cr.move_to (cx - 3.2, cy + 0.2);
++        cr.line_to (cx - 0.85, cy + 2.55);
++        cr.line_to (cx + 3.45, cy - 2.35);
++        cr.stroke ();
++    }
++}
++
++private class Dock.BatchDragPaintable : GLib.Object, Gdk.Paintable {
++    public const int INTRINSIC_W = 76;
++    public const int INTRINSIC_H = 72;
++    public const int HOTSPOT_X = 35;
++    public const int HOTSPOT_Y = 41;
++
++    private GenericArray<Gdk.Paintable> icons;
++    private int total_count;
++
++    public BatchDragPaintable (GenericArray<Gdk.Paintable> icons, int total_count) {
++        this.icons = icons;
++        this.total_count = total_count;
++    }
++
++    public int get_intrinsic_width () {
++        return INTRINSIC_W;
++    }
++
++    public int get_intrinsic_height () {
++        return INTRINSIC_H;
++    }
++
++    public double get_intrinsic_aspect_ratio () {
++        return (double) INTRINSIC_W / (double) INTRINSIC_H;
++    }
++
++    public Gdk.PaintableFlags get_flags () {
++        return Gdk.PaintableFlags.STATIC_CONTENTS | Gdk.PaintableFlags.STATIC_SIZE;
++    }
++
++    private static void build_pill_path (Cairo.Context cr, double x, double y, double w, double h) {
++        double r = h * 0.5;
++        cr.new_sub_path ();
++        cr.arc (x + w - r, y + r, r, -Math.PI * 0.5, Math.PI * 0.5);
++        cr.arc (x + r, y + r, r, Math.PI * 0.5, Math.PI * 1.5);
++        cr.close_path ();
++    }
++
++    public void snapshot (Gdk.Snapshot gdk_snapshot, double width, double height) {
++        var snapshot = gdk_snapshot as Gtk.Snapshot;
++        if (snapshot == null || width <= 1.0 || height <= 1.0) {
++            return;
++        }
++
++        snapshot.save ();
++        if (Math.fabs (width - (double) INTRINSIC_W) > 0.5 || Math.fabs (height - (double) INTRINSIC_H) > 0.5) {
++            snapshot.scale ((float) (width / (double) INTRINSIC_W), (float) (height / (double) INTRINSIC_H));
++        }
++
++        uint n = uint.min (icons.length, 3);
++        Gsk.Shadow icon_shadow = {
++            { 0.0f, 0.0f, 0.0f, 0.32f },
++            0.0f,
++            2.0f,
++            4.0f
++        };
++        Gsk.Shadow[] shadows = { icon_shadow };
++
++        // Render stacked icons back-to-front (index 0 is frontmost grabbed icon)
++        for (int idx = (int) n - 1; idx >= 0; idx--) {
++            float icon_sz;
++            float cx;
++            float cy;
++            float angle_deg;
++            double alpha;
++
++            if (idx == 2) {
++                icon_sz = 40.0f;
++                cx = 27.0f;
++                cy = 29.0f;
++                angle_deg = -7.0f;
++                alpha = 0.88;
++            } else if (idx == 1) {
++                icon_sz = 42.0f;
++                cx = 44.0f;
++                cy = 33.0f;
++                angle_deg = 6.0f;
++                alpha = 0.94;
++            } else {
++                icon_sz = 44.0f;
++                cx = (float) HOTSPOT_X;
++                cy = (float) HOTSPOT_Y;
++                angle_deg = 0.0f;
++                alpha = 1.0;
++            }
++
++            snapshot.save ();
++            if (alpha < 0.999) {
++                snapshot.push_opacity (alpha);
++            }
++            snapshot.translate (Graphene.Point () { x = cx, y = cy });
++            if (Math.fabs (angle_deg) > 0.01) {
++                snapshot.rotate (angle_deg);
++            }
++            snapshot.translate (Graphene.Point () { x = -icon_sz * 0.5f, y = -icon_sz * 0.5f });
++            snapshot.push_shadow (shadows);
++            icons[idx].snapshot (snapshot, (double) icon_sz, (double) icon_sz);
++            snapshot.pop ();
++            if (alpha < 0.999) {
++                snapshot.pop ();
++            }
++            snapshot.restore ();
++        }
++
++        // Draw matte steel-blue numeric count badge at bottom-right
++        if (total_count > 1) {
++            var bounds = Graphene.Rect ().init (0.0f, 0.0f, (float) INTRINSIC_W, (float) INTRINSIC_H);
++            var cr = snapshot.append_cairo (bounds);
++
++            string badge_text = "%d".printf (total_count);
++            cr.select_font_face ("Sans", Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
++            cr.set_font_size (11.5);
++            Cairo.TextExtents ext;
++            cr.text_extents (badge_text, out ext);
++
++            double bh = 20.0;
++            double bw = (badge_text.length >= 2) ? double.max (24.0, Math.ceil (ext.width) + 11.0) : 20.0;
++            double bx = double.min ((double) INTRINSIC_W - bw - 3.0, 58.0 - bw * 0.5);
++            double by = 54.0 - bh * 0.5;
++
++            // Grounding shadow
++            build_pill_path (cr, bx, by + 1.2, bw, bh);
++            cr.set_source_rgba (0.0, 0.0, 0.0, 0.34);
++            cr.fill ();
++
++            // Matte steel-blue fill (#4b78a4 -> #345b82)
++            var grad = new Cairo.Pattern.linear (0.0, by, 0.0, by + bh);
++            grad.add_color_stop_rgba (0.0, 75.0 / 255.0, 120.0 / 255.0, 164.0 / 255.0, 0.99);
++            grad.add_color_stop_rgba (1.0, 52.0 / 255.0, 91.0 / 255.0, 130.0 / 255.0, 0.99);
++            build_pill_path (cr, bx, by, bw, bh);
++            cr.set_source (grad);
++            cr.fill ();
++
++            // Subtle inner highlight
++            build_pill_path (cr, bx + 1.0, by + 1.0, double.max (2.0, bw - 2.0), double.max (2.0, bh - 2.0));
++            cr.set_line_width (0.9);
++            cr.set_source_rgba (1.0, 1.0, 1.0, 0.26);
++            cr.stroke ();
++
++            // Crisp outer border
++            build_pill_path (cr, bx + 0.45, by + 0.45, bw - 0.9, bh - 0.9);
++            cr.set_line_width (0.95);
++            cr.set_source_rgba (0.0, 0.0, 0.0, 0.42);
++            cr.stroke ();
++
++            // Centered bold white count
++            double tx = bx + (bw - ext.width) * 0.5 - ext.x_bearing;
++            double ty = by + (bh - ext.height) * 0.5 - ext.y_bearing;
++            cr.set_source_rgba (0.0, 0.0, 0.0, 0.25);
++            cr.move_to (tx, ty + 0.6);
++            cr.show_text (badge_text);
++            cr.set_source_rgba (1.0, 1.0, 1.0, 0.98);
++            cr.move_to (tx, ty);
++            cr.show_text (badge_text);
++        }
++
++        snapshot.restore ();
++    }
++}
++
 +public class Dock.WorkspaceGridPopover : Gtk.Popover {
 +    public static unowned WorkspaceGridPopover? active_popover { get; private set; default = null; }
 +
@@ -3169,6 +3550,19 @@ index 0000000..86b8ea8
 +    private Gtk.FlowBox flow_box;
 +    private Gtk.ScrolledWindow scrolled;
 +    private GenericArray<Gtk.Label> tile_labels = new GenericArray<Gtk.Label> ();
++    private GenericArray<uint64?> tile_uids = new GenericArray<uint64?> ();
++    private GenericArray<Gtk.Overlay> tile_wraps = new GenericArray<Gtk.Overlay> ();
++    private GenericArray<Gtk.Box> tile_boxes = new GenericArray<Gtk.Box> ();
++
++    private GenericArray<uint64?> selected_uids = new GenericArray<uint64?> ();
++    private uint64 selection_anchor_uid = 0;
++    private uint64[] active_drag_uids = {};
++    private WindowDragBatch? active_drag_batch = null;
++    private Gdk.ModifierType live_modifiers = 0;
++    private bool close_if_emptied_after_move = false;
++    private uint close_if_emptied_timeout_id = 0;
++    private bool rebuilding = false;
++    private Gtk.EventControllerFocus focus_ctrl;
 +
 +    private bool dragging_out = false;
 +    private bool drag_left_popover = false;
@@ -3277,9 +3671,24 @@ index 0000000..86b8ea8
 +        root_box.append (scrolled);
 +        root_box.append (empty_icon);
 +
++        var bg_click = new Gtk.GestureClick () {
++            button = Gdk.BUTTON_PRIMARY
++        };
++        bg_click.released.connect ((n_press, x, y) => {
++            if (dragging_out || morph_bin.is_closing () || selected_uids.length == 0) {
++                return;
++            }
++            if (!is_point_over_tile (x, y)) {
++                clear_selection ();
++                bg_click.set_state (Gtk.EventSequenceState.CLAIMED);
++            }
++        });
++        root_box.add_controller (bg_click);
++
 +        var drop_motion = new Gtk.DropControllerMotion ();
 +        drop_motion.enter.connect (() => {
 +            pointer_over_popover = true;
++            drag_left_popover = false;
 +        });
 +        drop_motion.leave.connect (() => {
 +            pointer_over_popover = false;
@@ -3306,18 +3715,34 @@ index 0000000..86b8ea8
 +        map.connect (connect_surface_input_region);
 +        unmap.connect (disconnect_surface_input_region);
 +
-+        var key_ctrl = new Gtk.EventControllerKey ();
++        var key_ctrl = new Gtk.EventControllerKey () {
++            propagation_phase = Gtk.PropagationPhase.CAPTURE
++        };
++        key_ctrl.modifiers.connect ((state) => {
++            live_modifiers = state;
++            sync_main_window_modifiers (live_modifiers);
++            return false;
++        });
 +        key_ctrl.key_pressed.connect ((keyval, keycode, state) => {
++            live_modifiers = state | modifier_mask_for_keyval (keyval);
++            sync_main_window_modifiers (live_modifiers);
 +            if (keyval == Gdk.Key.Escape) {
-+                close_grid_animated ();
-+                return true;
++                return handle_escape_key ();
 +            }
 +            return false;
 +        });
++        key_ctrl.key_released.connect ((keyval, keycode, state) => {
++            live_modifiers = state & ~modifier_mask_for_keyval (keyval);
++            sync_main_window_modifiers (live_modifiers);
++        });
 +        ((Gtk.Widget) this).add_controller (key_ctrl);
 +
-+        var focus_ctrl = new Gtk.EventControllerFocus ();
++        focus_ctrl = new Gtk.EventControllerFocus ();
 +        focus_ctrl.leave.connect (() => {
++            if (rebuilding) {
++                return;
++            }
++            live_modifiers = 0;
 +            if (!dragging_out && visible && !morph_bin.is_closing ()) {
 +                close_grid_animated ();
 +            }
@@ -3330,6 +3755,12 @@ index 0000000..86b8ea8
 +            drag_left_popover = false;
 +            pointer_over_popover = false;
 +            pending_rebuild = false;
++            live_modifiers = 0;
++            cancel_close_if_emptied_timer ();
++            set_batch_dragging_visuals (false);
++            active_drag_uids = {};
++            active_drag_batch = null;
++            clear_selection ();
 +            remove_css_class ("dragging-out");
 +            disarm_blur_if_owner ();
 +            if (active_popover == this) {
@@ -3344,6 +3775,12 @@ index 0000000..86b8ea8
 +                return;
 +            }
 +            if (visible && !morph_bin.is_closing ()) {
++                if (close_if_emptied_after_move && workspace.windows.get_n_items () == 0) {
++                    cancel_close_if_emptied_timer ();
++                    clear_selection ();
++                    close_grid_animated ();
++                    return;
++                }
 +                rebuild ();
 +            }
 +        });
@@ -3364,6 +3801,10 @@ index 0000000..86b8ea8
 +                return;
 +            }
 +            uint64 now_focused = get_current_focused_uid ();
++            if (close_if_emptied_after_move) {
++                focused_uid_at_open = now_focused;
++                return;
++            }
 +            if (now_focused != 0 && now_focused != focused_uid_at_open) {
 +                focused_uid_at_open = now_focused;
 +                close_grid_animated ();
@@ -3376,6 +3817,7 @@ index 0000000..86b8ea8
 +    }
 +
 +    public void cleanup () {
++        cancel_close_if_emptied_timer ();
 +        if (morph_bin != null) {
 +            morph_bin.stop_tick ();
 +        }
@@ -3691,6 +4133,12 @@ index 0000000..86b8ea8
 +
 +        dragging_out = false;
 +        remove_css_class ("dragging-out");
++        cancel_close_if_emptied_timer ();
++        active_drag_uids = {};
++        active_drag_batch = null;
++        clear_selection ();
++        var main_win = get_root () as MainWindow;
++        live_modifiers = (main_win != null) ? main_win.live_modifiers : 0;
 +        focused_uid_at_open = get_current_focused_uid ();
 +
 +        rebuild ();
@@ -3782,8 +4230,381 @@ index 0000000..86b8ea8
 +        return false;
 +    }
 +
++    private static Gdk.ModifierType modifier_mask_for_keyval (uint keyval) {
++        switch (keyval) {
++            case Gdk.Key.Control_L:
++            case Gdk.Key.Control_R:
++                return Gdk.ModifierType.CONTROL_MASK;
++            case Gdk.Key.Shift_L:
++            case Gdk.Key.Shift_R:
++                return Gdk.ModifierType.SHIFT_MASK;
++            case Gdk.Key.Alt_L:
++            case Gdk.Key.Alt_R:
++            case Gdk.Key.Meta_L:
++            case Gdk.Key.Meta_R:
++                return Gdk.ModifierType.ALT_MASK;
++            default:
++                return 0;
++        }
++    }
++
++    private void sync_main_window_modifiers (Gdk.ModifierType state) {
++        var main_win = get_root () as MainWindow;
++        if (main_win != null) {
++            main_win.sync_live_modifiers (state);
++        }
++    }
++
++    private Gdk.ModifierType query_current_modifiers (Gtk.EventController? controller = null) {
++        Gdk.ModifierType state = live_modifiers;
++        if (controller != null) {
++            state |= controller.get_current_event_state ();
++            var ev = controller.get_current_event ();
++            if (ev != null) {
++                state |= ev.get_modifier_state ();
++            }
++        }
++        var main_win = get_root () as MainWindow;
++        if (main_win != null) {
++            state |= main_win.live_modifiers;
++        }
++        var display = get_display () ?? Gdk.Display.get_default ();
++        if (display != null) {
++            var seat = display.get_default_seat ();
++            if (seat != null) {
++                var keyboard = seat.get_keyboard ();
++                if (keyboard != null) {
++                    state |= keyboard.get_modifier_state ();
++                }
++                var pointer = seat.get_pointer ();
++                if (pointer != null) {
++                    state |= pointer.get_modifier_state ();
++                }
++            }
++        }
++        return state;
++    }
++
++    public bool handle_escape_key () {
++        if (!visible || morph_bin.is_closing ()) {
++            return false;
++        }
++        if (selected_uids.length > 0) {
++            clear_selection ();
++            return true;
++        }
++        close_grid_animated ();
++        return true;
++    }
++
++    private bool is_point_over_tile (double x, double y) {
++        var picked = root_box.pick (x, y, Gtk.PickFlags.DEFAULT);
++        for (Gtk.Widget? cur = picked; cur != null && cur != root_box; cur = cur.get_parent ()) {
++            if (cur.has_css_class ("workspace-window-tile") || cur.has_css_class ("workspace-window-tile-wrap")) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    private void cancel_close_if_emptied_timer () {
++        close_if_emptied_after_move = false;
++        if (close_if_emptied_timeout_id != 0) {
++            Source.remove (close_if_emptied_timeout_id);
++            close_if_emptied_timeout_id = 0;
++        }
++    }
++
++    private void arm_close_if_emptied_window () {
++        cancel_close_if_emptied_timer ();
++        close_if_emptied_after_move = true;
++        close_if_emptied_timeout_id = Timeout.add (650, () => {
++            close_if_emptied_timeout_id = 0;
++            close_if_emptied_after_move = false;
++            return Source.REMOVE;
++        });
++    }
++
++    private bool is_uid_selected (uint64 uid) {
++        for (uint i = 0; i < selected_uids.length; i++) {
++            uint64 u = selected_uids[i];
++            if (u == uid) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    private void add_uid_to_selection (uint64 uid) {
++        if (uid == 0 || is_uid_selected (uid)) {
++            return;
++        }
++        selected_uids.add (uid);
++    }
++
++    private void remove_uid_from_selection (uint64 uid) {
++        for (uint i = 0; i < selected_uids.length; i++) {
++            uint64 u = selected_uids[i];
++            if (u == uid) {
++                selected_uids.remove_index (i);
++                return;
++            }
++        }
++    }
++
++    private void clear_selection () {
++        selected_uids.length = 0;
++        selection_anchor_uid = 0;
++        update_selection_visuals ();
++    }
++
++    private void toggle_uid_selection (uint64 uid) {
++        if (is_uid_selected (uid)) {
++            remove_uid_from_selection (uid);
++        } else {
++            add_uid_to_selection (uid);
++        }
++        selection_anchor_uid = uid;
++        update_selection_visuals ();
++    }
++
++    private int find_tile_index (uint64 uid) {
++        if (uid == 0) {
++            return -1;
++        }
++        for (uint i = 0; i < tile_uids.length; i++) {
++            uint64 u = tile_uids[i];
++            if (u == uid) {
++                return (int) i;
++            }
++        }
++        return -1;
++    }
++
++    private int resolve_default_anchor_index () {
++        uint n = workspace.windows.get_n_items ();
++        for (uint i = 0; i < n && i < tile_uids.length; i++) {
++            var win = (Dock.Window) workspace.windows.get_item (i);
++            if (win.has_focus) {
++                return (int) i;
++            }
++        }
++        return (tile_uids.length > 0) ? 0 : -1;
++    }
++
++    private void select_range_to (uint64 target_uid, bool additive) {
++        int target_idx = find_tile_index (target_uid);
++        if (target_idx < 0) {
++            return;
++        }
++
++        int anchor_idx = find_tile_index (selection_anchor_uid);
++        if (anchor_idx < 0) {
++            anchor_idx = resolve_default_anchor_index ();
++            if (anchor_idx < 0) {
++                anchor_idx = target_idx;
++            }
++            uint64 resolved_anchor = tile_uids[(uint) anchor_idx];
++            selection_anchor_uid = resolved_anchor;
++        }
++
++        uint start_i = (uint) int.min (anchor_idx, target_idx);
++        uint end_i = (uint) int.max (anchor_idx, target_idx);
++
++        if (!additive) {
++            selected_uids.length = 0;
++        }
++        for (uint i = start_i; i <= end_i && i < tile_uids.length; i++) {
++            uint64 u = tile_uids[i];
++            add_uid_to_selection (u);
++        }
++        update_selection_visuals ();
++    }
++
++    private void prune_selection_to_workspace () {
++        if (selected_uids.length == 0 && selection_anchor_uid == 0) {
++            return;
++        }
++        uint n = workspace.windows.get_n_items ();
++        bool anchor_exists = false;
++        var kept = new GenericArray<uint64?> ();
++
++        for (uint i = 0; i < selected_uids.length; i++) {
++            uint64 sel_uid = selected_uids[i];
++            for (uint j = 0; j < n; j++) {
++                var w = (Dock.Window) workspace.windows.get_item (j);
++                if (w.uid == sel_uid) {
++                    kept.add (sel_uid);
++                    break;
++                }
++            }
++        }
++
++        if (selection_anchor_uid != 0) {
++            for (uint j = 0; j < n; j++) {
++                var w = (Dock.Window) workspace.windows.get_item (j);
++                if (w.uid == selection_anchor_uid) {
++                    anchor_exists = true;
++                    break;
++                }
++            }
++        }
++
++        selected_uids = kept;
++        if (!anchor_exists) {
++            selection_anchor_uid = 0;
++        }
++    }
++
++    private void update_selection_visuals () {
++        for (uint i = 0; i < tile_uids.length && i < tile_wraps.length && i < tile_boxes.length; i++) {
++            uint64 uid = tile_uids[i];
++            bool sel = is_uid_selected (uid);
++            if (sel) {
++                tile_wraps[i].add_css_class ("selected");
++                tile_boxes[i].add_css_class ("selected");
++            } else {
++                tile_wraps[i].remove_css_class ("selected");
++                tile_boxes[i].remove_css_class ("selected");
++            }
++        }
++    }
++
++    private void set_batch_dragging_visuals (bool active) {
++        for (uint i = 0; i < tile_uids.length && i < tile_wraps.length; i++) {
++            if (!active) {
++                tile_wraps[i].remove_css_class ("batch-dragging");
++                continue;
++            }
++            uint64 uid = tile_uids[i];
++            bool in_batch = false;
++            foreach (uint64 drag_uid in active_drag_uids) {
++                if (drag_uid == uid) {
++                    in_batch = true;
++                    break;
++                }
++            }
++            if (in_batch) {
++                tile_wraps[i].add_css_class ("batch-dragging");
++            } else {
++                tile_wraps[i].remove_css_class ("batch-dragging");
++            }
++        }
++    }
++
++    private uint64[] collect_ordered_selected_uids (uint64 fallback_uid) {
++        var ordered = new GenericArray<uint64?> ();
++        uint n = workspace.windows.get_n_items ();
++        for (uint i = 0; i < n; i++) {
++            var w = (Dock.Window) workspace.windows.get_item (i);
++            if (is_uid_selected (w.uid)) {
++                ordered.add (w.uid);
++            }
++        }
++        if (ordered.length == 0 && fallback_uid != 0) {
++            ordered.add (fallback_uid);
++        }
++        int count = (int) ordered.length;
++        if (count <= 0) {
++            return {};
++        }
++        uint64[] result = new uint64[count];
++        for (int i = 0; i < count; i++) {
++            uint64 u = ordered[(uint) i];
++            result[i] = u;
++        }
++        return result;
++    }
++
++    private static uint64[] copy_uid_array (uint64[] src) {
++        uint64[] dst = new uint64[src.length];
++        for (int i = 0; i < src.length; i++) {
++            dst[i] = src[i];
++        }
++        return dst;
++    }
++
++    private uint count_remaining_windows_after_batch (uint64[] moved_uids) {
++        uint remaining = 0;
++        uint n = workspace.windows.get_n_items ();
++        for (uint i = 0; i < n; i++) {
++            var w = (Dock.Window) workspace.windows.get_item (i);
++            bool is_moved = false;
++            foreach (uint64 u in moved_uids) {
++                if (u == w.uid) {
++                    is_moved = true;
++                    break;
++                }
++            }
++            if (!is_moved) {
++                remaining++;
++            }
++        }
++        return remaining;
++    }
++
++    private Gdk.Paintable? lookup_window_icon_paintable (Dock.Window win, int size) {
++        var display = Gdk.Display.get_default ();
++        if (display != null) {
++            var theme = Gtk.IconTheme.get_for_display (display);
++            var paintable = theme.lookup_by_gicon (
++                win.icon,
++                size,
++                int.max (1, get_scale_factor ()),
++                get_direction (),
++                (Gtk.IconLookupFlags) 0
++            );
++            if (paintable != null) {
++                return paintable;
++            }
++        }
++        return null;
++    }
++
++    private Gdk.Paintable build_batch_drag_paintable (Dock.Window grabbed_win, Gtk.Image fallback_img) {
++        var preview_icons = new GenericArray<Gdk.Paintable> ();
++
++        // Put grabbed window's icon on top (index 0)
++        var primary_paintable = lookup_window_icon_paintable (grabbed_win, 48);
++        if (primary_paintable == null) {
++            primary_paintable = new Gtk.WidgetPaintable (fallback_img).get_current_image ();
++        }
++        if (primary_paintable != null) {
++            preview_icons.add (primary_paintable);
++        }
++
++        // Add up to 2 additional selected windows behind it
++        unowned var ws_sys = WindowSystem.get_default ();
++        foreach (uint64 uid in active_drag_uids) {
++            if (preview_icons.length >= 3) {
++                break;
++            }
++            if (uid == grabbed_win.uid) {
++                continue;
++            }
++            var w = ws_sys.find_window (uid);
++            if (w == null) {
++                continue;
++            }
++            var p = lookup_window_icon_paintable (w, 48);
++            if (p != null) {
++                preview_icons.add (p);
++            }
++        }
++
++        return new BatchDragPaintable (preview_icons, active_drag_uids.length);
++    }
++
 +    private void rebuild () {
++        bool had_focus = (focus_ctrl != null && focus_ctrl.contains_focus);
++        rebuilding = true;
++
 +        tile_labels.length = 0;
++        tile_uids.length = 0;
++        tile_wraps.length = 0;
++        tile_boxes.length = 0;
++
++        prune_selection_to_workspace ();
 +
 +        Gtk.Widget? child_widget;
 +        while ((child_widget = flow_box.get_first_child ()) != null) {
@@ -3794,6 +4615,7 @@ index 0000000..86b8ea8
 +        if (n == 0) {
 +            scrolled.visible = false;
 +            empty_icon.visible = true;
++            rebuilding = false;
 +            return;
 +        }
 +
@@ -3816,6 +4638,11 @@ index 0000000..86b8ea8
 +            var win = (Dock.Window) workspace.windows.get_item (i);
 +            bool prefer_title = (win.app_id != "") && (app_counts[win.app_id] > 1);
 +            flow_box.append (create_window_tile (win, prefer_title));
++        }
++
++        rebuilding = false;
++        if (had_focus && visible && !morph_bin.is_closing ()) {
++            grab_focus ();
 +        }
 +    }
 +
@@ -3896,62 +4723,136 @@ index 0000000..86b8ea8
 +        tile_box.append (icon_img);
 +        tile_box.append (label);
 +
++        var check_badge = new SelectionCheckBadge ();
++        var tile_wrap = new Gtk.Overlay () {
++            child = tile_box
++        };
++        tile_wrap.add_css_class ("workspace-window-tile-wrap");
++        tile_wrap.add_overlay (check_badge);
++
++        if (is_uid_selected (win.uid)) {
++            tile_wrap.add_css_class ("selected");
++            tile_box.add_css_class ("selected");
++        }
++
++        tile_uids.add (win.uid);
++        tile_wraps.add (tile_wrap);
++        tile_boxes.add (tile_box);
++
++        Gdk.ModifierType tile_press_mods = 0;
++
 +        var click = new Gtk.GestureClick () {
 +            button = 0
 +        };
 +        click.pressed.connect ((n_press, x, y) => {
-+            // Never claim BUTTON_PRIMARY on press so Gtk.DragSource can initiate drags cleanly
-+            if (click.get_current_button () == Gdk.BUTTON_MIDDLE) {
++            // Never claim BUTTON_PRIMARY on press so ImmediateDragSource can initiate drags cleanly
++            uint btn = click.get_current_button ();
++            if (btn == Gdk.BUTTON_MIDDLE) {
 +                click.set_state (Gtk.EventSequenceState.CLAIMED);
++            } else if (btn == Gdk.BUTTON_PRIMARY) {
++                tile_press_mods = query_current_modifiers (click);
 +            }
 +        });
 +        click.released.connect ((n_press, x, y) => {
 +            if (dragging_out || morph_bin.is_closing () || !tile_box.contains (x, y)) {
++                tile_press_mods = 0;
 +                return;
 +            }
 +            switch (click.get_current_button ()) {
 +                case Gdk.BUTTON_PRIMARY:
 +                    click.set_state (Gtk.EventSequenceState.CLAIMED);
-+                    close_grid_animated ();
-+                    WindowSystem.get_default ().focus_window.begin (win.uid);
++                    var mods = tile_press_mods | query_current_modifiers (click);
++                    tile_press_mods = 0;
++                    bool shift = (mods & Gdk.ModifierType.SHIFT_MASK) != 0;
++                    bool ctrl = (mods & Gdk.ModifierType.CONTROL_MASK) != 0;
++                    if (shift) {
++                        select_range_to (win.uid, ctrl);
++                    } else if (ctrl) {
++                        toggle_uid_selection (win.uid);
++                    } else {
++                        clear_selection ();
++                        close_grid_animated ();
++                        WindowSystem.get_default ().focus_window.begin (win.uid);
++                    }
 +                    break;
 +                case Gdk.BUTTON_MIDDLE:
++                    tile_press_mods = 0;
 +                    click.set_state (Gtk.EventSequenceState.CLAIMED);
 +                    WindowSystem.get_default ().close_window.begin (win.uid);
 +                    break;
++                default:
++                    tile_press_mods = 0;
++                    break;
 +            }
++        });
++        click.stopped.connect (() => {
++            tile_press_mods = 0;
 +        });
 +        tile_box.add_controller (click);
 +
 +        var tile_drag = new ImmediateDragSource () {
 +            actions = Gdk.DragAction.MOVE
 +        };
++        tile_drag.set_start_validator ((ox, oy, start_mods) => {
++            var mods = tile_press_mods | start_mods | query_current_modifiers (tile_drag.gesture);
++            if ((mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)) != 0) {
++                // Slightly wider dead-zone while holding Ctrl/Shift so quick multi-select clicks never misfire drags
++                return (ox * ox + oy * oy) >= (14.0 * 14.0);
++            }
++            return true;
++        });
 +        tile_drag.prepare.connect ((x, y) => {
-+            var val = Value (typeof (Dock.Window));
-+            val.set_object (win);
-+            return new Gdk.ContentProvider.for_value (val);
++            var mods = tile_press_mods | tile_drag.start_modifiers | query_current_modifiers (tile_drag.gesture);
++            tile_press_mods = 0;
++            bool mod_held = (mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)) != 0;
++
++            uint64[] drag_uids;
++            if (is_uid_selected (win.uid)) {
++                drag_uids = collect_ordered_selected_uids (win.uid);
++            } else if (mod_held) {
++                add_uid_to_selection (win.uid);
++                selection_anchor_uid = win.uid;
++                update_selection_visuals ();
++                drag_uids = collect_ordered_selected_uids (win.uid);
++            } else {
++                clear_selection ();
++                drag_uids = { win.uid };
++            }
++
++            active_drag_uids = drag_uids;
++            var batch = new WindowDragBatch (workspace, copy_uid_array (drag_uids));
++            active_drag_batch = batch;
++
++            var batch_val = Value (typeof (WindowDragBatch));
++            batch_val.set_object (batch);
++            var batch_provider = new Gdk.ContentProvider.for_value (batch_val);
++
++            if (drag_uids.length == 1) {
++                var win_val = Value (typeof (Dock.Window));
++                win_val.set_object (win);
++                var win_provider = new Gdk.ContentProvider.for_value (win_val);
++                Gdk.ContentProvider[] providers = { batch_provider, win_provider };
++                return new Gdk.ContentProvider.union ((owned) providers);
++            }
++
++            return batch_provider;
 +        });
 +        tile_drag.drag_begin.connect ((source, drag) => {
-+            Gdk.Paintable? paintable = null;
-+            var display = Gdk.Display.get_default ();
-+            if (display != null) {
-+                var theme = Gtk.IconTheme.get_for_display (display);
-+                paintable = theme.lookup_by_gicon (
-+                    win.icon,
-+                    48,
-+                    get_scale_factor (),
-+                    get_direction (),
-+                    (Gtk.IconLookupFlags) 0
-+                );
++            if (active_drag_uids.length > 1) {
++                var batch_paintable = build_batch_drag_paintable (win, icon_img);
++                source.set_icon (batch_paintable, BatchDragPaintable.HOTSPOT_X, BatchDragPaintable.HOTSPOT_Y);
++            } else {
++                var paintable = lookup_window_icon_paintable (win, 48);
++                if (paintable == null) {
++                    paintable = new Gtk.WidgetPaintable (icon_img).get_current_image ();
++                }
++                source.set_icon (paintable, 24, 24);
 +            }
-+            if (paintable == null) {
-+                paintable = new Gtk.WidgetPaintable (icon_img).get_current_image ();
-+            }
-+            source.set_icon (paintable, 24, 24);
 +
 +            dragging_out = true;
 +            drag_left_popover = false;
 +            pointer_over_popover = true;
++            set_batch_dragging_visuals (true);
 +            add_css_class ("dragging-out");
 +            if (!is_transparency_reduced ()) {
 +                WindowSystem.get_default ().set_dock_popover_blur_opacity.begin (0.52);
@@ -3959,22 +4860,46 @@ index 0000000..86b8ea8
 +        });
 +        tile_drag.drag_cancel.connect ((drag, reason) => {
 +            bool left = drag_left_popover || !pointer_over_popover;
-+            finish_drag_ui (true);
++            uint64[] dragged = copy_uid_array (active_drag_uids);
 +
 +            if (reason == Gdk.DragCancelReason.NO_TARGET && left) {
-+                pull_window_to_active_workspace.begin (win);
++                clear_selection ();
++                finish_drag_ui (true);
++                if (dragged.length > 1) {
++                    pull_windows_to_active_workspace.begin (dragged, win.uid);
++                } else {
++                    pull_window_to_active_workspace.begin (win);
++                }
++            } else {
++                finish_drag_ui (false);
 +            }
 +            // Return false so GTK4 always runs its complete drag-cancel cleanup
 +            return false;
 +        });
 +        tile_drag.drag_end.connect ((drag, delete_data) => {
-+            finish_drag_ui (true);
++            var batch = active_drag_batch;
++            if (batch != null && batch.drop_accepted) {
++                if (batch.was_noop) {
++                    finish_drag_ui (false);
++                } else {
++                    uint remaining = count_remaining_windows_after_batch (batch.uids);
++                    clear_selection ();
++                    if (remaining == 0) {
++                        finish_drag_ui (true);
++                    } else {
++                        arm_close_if_emptied_window ();
++                        finish_drag_ui (false);
++                    }
++                }
++            } else {
++                finish_drag_ui (false);
++            }
 +        });
 +        tile_drag.attach_to (tile_box);
 +        tile_box.set_data<ImmediateDragSource> ("tile-drag-source", tile_drag);
 +
 +        return new Gtk.FlowBoxChild () {
-+            child = tile_box,
++            child = tile_wrap,
 +            can_focus = true,
 +            focusable = true
 +        };
@@ -3985,6 +4910,9 @@ index 0000000..86b8ea8
 +            return;
 +        }
 +        dragging_out = false;
++        set_batch_dragging_visuals (false);
++        active_drag_uids = {};
++        active_drag_batch = null;
 +        remove_css_class ("dragging-out");
 +        if (!is_transparency_reduced () && active_popover == this) {
 +            WindowSystem.get_default ().set_dock_popover_blur_opacity.begin (1.0);
@@ -3999,10 +4927,23 @@ index 0000000..86b8ea8
 +                    close_grid_animated ();
 +                }
 +            });
-+        } else if (need_rebuild && visible) {
++        } else if (visible) {
 +            Idle.add_once (() => {
-+                if (visible && !dragging_out && !morph_bin.is_closing ()) {
++                if (!visible || dragging_out || morph_bin.is_closing ()) {
++                    return;
++                }
++                if (need_rebuild) {
++                    if (close_if_emptied_after_move && workspace.windows.get_n_items () == 0) {
++                        cancel_close_if_emptied_timer ();
++                        clear_selection ();
++                        close_grid_animated ();
++                        return;
++                    }
 +                    rebuild ();
++                }
++                var main_win = get_root () as MainWindow;
++                if (main_win != null && main_win.is_active && focus_ctrl != null && !focus_ctrl.contains_focus) {
++                    grab_focus ();
 +                }
 +            });
 +        }
@@ -4076,9 +5017,24 @@ index 0000000..86b8ea8
 +        }
 +        yield ws_sys.emerge_window_from_point (win.uid, origin_x, origin_y);
 +    }
++
++    private async void pull_windows_to_active_workspace (uint64[] uids, uint64 primary_uid) {
++        if (uids.length == 0) {
++            return;
++        }
++        int origin_x, origin_y;
++        compute_emerge_origin (out origin_x, out origin_y);
++        unowned var ws_sys = WindowSystem.get_default ();
++        int active_ws = ws_sys.active_workspace;
++
++        yield WorkspaceSystem.get_default ().move_windows_to_workspace (uids, active_ws);
++
++        uint64 emerge_uid = (primary_uid != 0) ? primary_uid : uids[uids.length - 1];
++        yield ws_sys.emerge_window_from_point (emerge_uid, origin_x, origin_y);
++    }
 +}
 diff --git a/src/WorkspaceSystem/WorkspaceSystem.vala b/src/WorkspaceSystem/WorkspaceSystem.vala
-index 36a8e64..71f3299 100644
+index 36a8e64..03c3911 100644
 --- a/src/WorkspaceSystem/WorkspaceSystem.vala
 +++ b/src/WorkspaceSystem/WorkspaceSystem.vala
 @@ -10,6 +10,8 @@ public class Dock.WorkspaceSystem : Object {
@@ -4251,7 +5207,7 @@ index 36a8e64..71f3299 100644
      }
  
      private async int get_n_workspaces () {
-@@ -113,4 +245,85 @@ public class Dock.WorkspaceSystem : Object {
+@@ -113,4 +245,186 @@ public class Dock.WorkspaceSystem : Object {
  
          WindowSystem.get_default ().desktop_integration.reorder_workspace.begin (workspace.index, new_index);
      }
@@ -4323,17 +5279,118 @@ index 36a8e64..71f3299 100644
 +    }
 +
 +    public async void move_window_to_dynamic_workspace (uint64 uid) {
-+        var di = WindowSystem.get_default ().desktop_integration;
++        uint64[] single = { uid };
++        yield move_windows_to_workspace (single, -1);
++    }
++
++    public async void move_windows_to_workspace (uint64[] uids, int target_ws_index) {
++        if (uids.length == 0) {
++            return;
++        }
++
++        unowned var ws_sys = WindowSystem.get_default ();
++        var di = ws_sys.desktop_integration;
 +        if (di == null) {
 +            return;
 +        }
 +
++        int n_ws = 0;
 +        try {
-+            int n_ws = yield di.get_n_workspaces ();
-+            int target_ws = int.max (0, n_ws - 1);
-+            yield di.move_window_to_workspace (uid, target_ws);
++            n_ws = yield di.get_n_workspaces ();
 +        } catch (Error e) {
-+            warning ("WorkspaceSystem.move_window_to_dynamic_workspace: %s", e.message);
++            warning ("WorkspaceSystem.move_windows_to_workspace: %s", e.message);
++            return;
++        }
++
++        // Resolve target workspace ONCE upfront: for '+' (target_ws_index < 0), lock the
++        // single trailing empty workspace index (n_ws - 1) so every window in the batch
++        // lands together in the same new workspace instead of spawning N separate workspaces.
++        int target_ws = (target_ws_index < 0) ? int.max (0, n_ws - 1) : target_ws_index;
++        if (target_ws < 0 || target_ws >= n_ws) {
++            return;
++        }
++
++        var unique_uids = new GLib.GenericArray<uint64?> ();
++        foreach (uint64 uid in uids) {
++            if (uid == 0) {
++                continue;
++            }
++            bool dup = false;
++            for (uint j = 0; j < unique_uids.length; j++) {
++                uint64 existing = unique_uids[j];
++                if (existing == uid) {
++                    dup = true;
++                    break;
++                }
++            }
++            if (dup) {
++                continue;
++            }
++            var win = ws_sys.find_window (uid);
++            if (win != null && win.workspace_index == target_ws) {
++                continue;
++            }
++            unique_uids.add (uid);
++        }
++
++        if (unique_uids.length == 0) {
++            return;
++        }
++
++        uint64 anchor_uid = 0;
++        int current_target = target_ws;
++
++        for (uint i = 0; i < unique_uids.length; i++) {
++            uint64 uid = unique_uids[i];
++
++            // For subsequent windows in a batch, follow the first moved window's live
++            // workspace index so dynamic workspace pruning (e.g. an inactive source workspace
++            // auto-pruning when a parent carries its dialogs) can never split the batch.
++            if (anchor_uid != 0) {
++                try {
++                    var di_windows = yield di.get_windows ();
++                    int anchor_ws = -1;
++                    int uid_ws = -1;
++                    bool uid_found = false;
++
++                    foreach (unowned var w in di_windows) {
++                        unowned Variant? ws_var = w.properties["workspace-index"];
++                        int w_ws = (ws_var != null && ws_var.is_of_type (VariantType.INT32)) ? ws_var.get_int32 () : -1;
++                        if (w.uid == anchor_uid) {
++                            unowned Variant? on_all = w.properties["on-all-workspaces"];
++                            bool sticky = (on_all != null && on_all.is_of_type (VariantType.BOOLEAN) && on_all.get_boolean ());
++                            if (!sticky && w_ws >= 0) {
++                                anchor_ws = w_ws;
++                            }
++                        }
++                        if (w.uid == uid) {
++                            uid_found = true;
++                            uid_ws = w_ws;
++                        }
++                    }
++
++                    if (!uid_found) {
++                        continue;
++                    }
++                    if (anchor_ws >= 0) {
++                        current_target = anchor_ws;
++                    }
++                    if (uid_ws == current_target) {
++                        continue;
++                    }
++                } catch (Error e) {
++                    debug ("WorkspaceSystem.move_windows_to_workspace: failed to query live windows: %s", e.message);
++                }
++            }
++
++            try {
++                yield di.move_window_to_workspace (uid, current_target);
++                if (anchor_uid == 0) {
++                    anchor_uid = uid;
++                }
++            } catch (Error e) {
++                debug ("WorkspaceSystem.move_windows_to_workspace: failed to move %" + uint64.FORMAT + " to %d: %s", uid, current_target, e.message);
++            }
 +        }
 +    }
  }
