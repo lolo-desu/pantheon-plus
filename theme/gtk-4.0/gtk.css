@@ -17,6 +17,7 @@
  * ------------------------------------------------------------------------- */
 panel {
     background-color: transparent;
+    border-bottom: none;
 }
 
 panel > box,
@@ -26,6 +27,7 @@ panel.translucent.color-light > box {
     min-height: 32px;
     margin-top: 0;
     margin-bottom: 0;
+    border-bottom: none;
     border-radius: 0;
     background-color: transparent;
     background-image: none;
@@ -36,6 +38,7 @@ panel.maximized,
 panel.maximized > box {
     background-color: #000000;
     background-image: none;
+    border-bottom: none;
     box-shadow: none;
 }
 

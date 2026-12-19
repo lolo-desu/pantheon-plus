@@ -720,12 +720,17 @@ namespace Tray {
 
             var sb = new StringBuilder ();
 
-            // Base geometry: zero bottom margin in all states for clean flush edge
+            // Base geometry: zero bottom margin & zero bottom border in all states so
+            // Wingpanel height stays locked at constant 32px (= 40.0 physical px @ 1.25x)
+            // without strut inflation or a bevel gap above maximized windows.
             sb.append ("""
+panel,
 panel > box,
+panel.translucent,
 panel.translucent > box {
     margin-top: 0;
     margin-bottom: 0;
+    border-bottom: none;
     border-radius: 0;
 }
 .night-light-icon,
@@ -841,8 +846,8 @@ panel.translucent.color-dark:not(.maximized) > box,
 panel.translucent.color-light:not(.maximized) > box {
     background-color: transparent;
     background-image: linear-gradient(to bottom, rgba(28, 28, 32, 0.62), rgba(18, 18, 22, 0.56));
-    border-bottom: 1px solid rgba(0, 0, 0, 0.72);
-    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.16);
+    border-bottom: none;
+    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.72), inset 0 -2px 0 0 rgba(255, 255, 255, 0.16);
 }
 """);
             } else if (idle_bg_mode == "frosted-light") {
@@ -859,8 +864,8 @@ panel.translucent.color-dark:not(.maximized) > box,
 panel.translucent.color-light:not(.maximized) > box {
     background-color: transparent;
     background-image: linear-gradient(to bottom, rgba(248, 248, 250, 0.66), rgba(240, 240, 244, 0.60));
-    border-bottom: 1px solid rgba(0, 0, 0, 0.34);
-    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.45);
+    border-bottom: none;
+    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.34), inset 0 -2px 0 0 rgba(255, 255, 255, 0.45);
 }
 """);
             } else {
@@ -876,15 +881,15 @@ panel:not(.maximized) > box,
 panel.translucent.color-dark:not(.maximized) > box {
     background-color: transparent;
     background-image: linear-gradient(to bottom, rgba(26, 26, 30, 0.60), rgba(18, 18, 22, 0.54));
-    border-bottom: 1px solid rgba(0, 0, 0, 0.72);
-    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.16);
+    border-bottom: none;
+    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.72), inset 0 -2px 0 0 rgba(255, 255, 255, 0.16);
 }
 panel.color-light:not(.maximized) > box,
 panel.translucent.color-light:not(.maximized) > box {
     background-color: transparent;
     background-image: linear-gradient(to bottom, rgba(248, 248, 250, 0.66), rgba(240, 240, 244, 0.60));
-    border-bottom: 1px solid rgba(0, 0, 0, 0.34);
-    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.45);
+    border-bottom: none;
+    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.34), inset 0 -2px 0 0 rgba(255, 255, 255, 0.45);
 }
 """);
             }
@@ -1005,15 +1010,22 @@ panel.translucent.color-light:not(.maximized) revealer.composited-indicator spin
             }
 
             // 3. Maximized panel style (Light mode: off-white #f3f3f3 + black text/icons; Dark mode: #18181a + white)
+            // Keep border-bottom: none on both `panel.maximized` and `panel.maximized > box` so the
+            // maximized top bar sits flush with the window top edge at exact 32px height (0px bevel gap).
             if (max_is_light) {
 #if WINGPANEL_GTK3
                 sb.append ("""
-panel.maximized,
+panel.maximized {
+    background-color: #f3f3f3;
+    background-image: none;
+    border-bottom: none;
+    box-shadow: none;
+}
 panel.maximized > box {
     background-color: #f3f3f3;
     background-image: none;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.18);
-    box-shadow: none;
+    border-bottom: none;
+    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.08);
 }
 panel.maximized .composited-indicator,
 panel.maximized.color-dark .composited-indicator,
@@ -1030,12 +1042,17 @@ panel.maximized.color-light .composited-indicator image {
 """);
 #else
                 sb.append ("""
-panel.maximized,
+panel.maximized {
+    background-color: #f3f3f3;
+    background-image: none;
+    border-bottom: none;
+    box-shadow: none;
+}
 panel.maximized > box {
     background-color: #f3f3f3;
     background-image: none;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.18);
-    box-shadow: none;
+    border-bottom: none;
+    box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.08);
 }
 panel.maximized revealer.composited-indicator,
 panel.maximized .composited-indicator,
@@ -1060,8 +1077,8 @@ panel.maximized,
 panel.maximized > box {
     background-color: #18181a;
     background-image: none;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.55);
-    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.06);
+    border-bottom: none;
+    box-shadow: none;
 }
 panel.maximized .composited-indicator,
 panel.maximized.color-dark .composited-indicator,
@@ -1080,8 +1097,8 @@ panel.maximized,
 panel.maximized > box {
     background-color: #18181a;
     background-image: none;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.55);
-    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.06);
+    border-bottom: none;
+    box-shadow: none;
 }
 panel.maximized revealer.composited-indicator,
 panel.maximized .composited-indicator,
