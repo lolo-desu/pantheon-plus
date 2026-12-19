@@ -325,13 +325,13 @@ button.flat.image-button.clip-row-btn:hover {
 window.clip-window row.clip-row button.flat.image-button.clip-row-btn.pinned,
 window.clip-window row.clip-row:selected button.flat.image-button.clip-row-btn.pinned,
 window.clip-window row.clip-row:hover button.flat.image-button.clip-row-btn.pinned {
-    color: @BLUEBERRY_500;
+    color: @accent_color_500;
 }
 
 window.clip-window.clip-dark row.clip-row button.flat.image-button.clip-row-btn.pinned,
 window.clip-window.clip-dark row.clip-row:selected button.flat.image-button.clip-row-btn.pinned,
 window.clip-window.clip-dark row.clip-row:hover button.flat.image-button.clip-row-btn.pinned {
-    color: @BLUEBERRY_300;
+    color: @accent_color_300;
 }
 
 window.clip-window row.clip-row button.flat.image-button.clip-row-btn.pinned:hover {

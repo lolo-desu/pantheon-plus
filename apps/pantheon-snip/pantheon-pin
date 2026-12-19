@@ -149,7 +149,7 @@ window.pin-window {{
     transition: border-color 120ms ease;
 }}
 .pin-frame:hover {{
-    border-color: #3689e6;
+    border-color: @accent_color;
 }}
 .pin-hud {{
     background-color: {surface};

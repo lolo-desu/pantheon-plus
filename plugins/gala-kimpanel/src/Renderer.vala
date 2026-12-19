@@ -38,6 +38,7 @@ namespace GalaKimpanel {
 
         public bool vertical_default { get; set; default = false; }
         public bool dark_mode { get; set; default = false; }
+        public PantheonPlus.AccentPalette accent { get; set; default = PantheonPlus.AccentPalette.for_name ("blueberry"); }
         public string font_desc_str { get; set; default = "IBM Plex Sans 10.5"; }
         public double text_scaling_factor { get; set; default = 1.0; }
         public double font_size_override { get; set; default = 0.0; }
@@ -707,7 +708,7 @@ namespace GalaKimpanel {
         }
 
         public static void render (Cairo.Context cr, LayoutResult layout, PanelState state, double scale = 1.0) {
-            var pal = ThemePalette.for_scheme (state.dark_mode, state.blur_enabled);
+            var pal = ThemePalette.for_scheme (state.dark_mode, state.blur_enabled, state.accent);
             double eff_scale = (scale > 0.0) ? scale : 1.0;
             double sw = crisp_stroke_width (eff_scale);
             double half_sw = sw * 0.5;

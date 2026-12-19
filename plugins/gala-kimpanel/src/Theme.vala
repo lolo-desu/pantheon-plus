@@ -98,9 +98,18 @@ namespace GalaKimpanel {
         public Rgba chevron_color;
         public Rgba divider_color;
 
-        public static ThemePalette for_scheme (bool dark, bool translucent = false) {
+        public static ThemePalette for_scheme (bool dark,
+                                               bool translucent = false,
+                                               PantheonPlus.AccentPalette? accent = null) {
             var p = new ThemePalette ();
             p.is_dark = dark;
+            var acc = accent ?? PantheonPlus.AccentPalette.for_name ("blueberry");
+            var pill_top = acc.pill_top (dark);
+            var pill_bot = acc.pill_bottom (dark);
+            var pill_bdr = acc.pill_border (dark);
+            var preedit = acc.preedit_color (dark);
+            var sel_fg = acc.pill_fg ();
+            var sel_lbl = acc.pill_label_fg ();
 
             if (!dark) {
                 // elementary-pantheon (Light)
@@ -123,21 +132,21 @@ namespace GalaKimpanel {
                 p.shadow_ambient_alpha = 0.16;
                 p.shadow_contact_alpha = 0.12;
 
-                p.pill_bg_top = Rgba.from_hex (0x52a3f6);
-                p.pill_bg_bottom = Rgba.from_hex (0x3689e6);
-                p.pill_border = Rgba.from_hex (0x0d52bf, 0.45);
+                p.pill_bg_top = Rgba (pill_top.r, pill_top.g, pill_top.b);
+                p.pill_bg_bottom = Rgba (pill_bot.r, pill_bot.g, pill_bot.b);
+                p.pill_border = Rgba (pill_bdr.r, pill_bdr.g, pill_bdr.b, 0.45);
                 p.pill_bevel_top = Rgba (1.0, 1.0, 1.0, 0.35);
                 p.pill_bevel_mid = Rgba (1.0, 1.0, 1.0, 0.06);
                 p.pill_bevel_bottom = Rgba (1.0, 1.0, 1.0, 0.02);
 
                 p.hover_bg = Rgba (0.0, 0.0, 0.0, 0.055);
 
-                p.preedit_color = Rgba.from_hex (0x0d52bf);
+                p.preedit_color = Rgba (preedit.r, preedit.g, preedit.b);
                 p.aux_color = Rgba.from_hex (0x555761);
                 p.normal_text = Rgba.from_hex (0x333333);
                 p.normal_label = Rgba.from_hex (0x7e8087);
-                p.selected_text = Rgba.from_hex (0xffffff);
-                p.selected_label = Rgba.from_hex (0xd6ebff);
+                p.selected_text = Rgba (sel_fg.r, sel_fg.g, sel_fg.b);
+                p.selected_label = Rgba (sel_lbl.r, sel_lbl.g, sel_lbl.b);
                 p.chevron_color = Rgba.from_hex (0x555761);
                 p.divider_color = Rgba (0.0, 0.0, 0.0, 0.07);
             } else {
@@ -161,21 +170,21 @@ namespace GalaKimpanel {
                 p.shadow_ambient_alpha = 0.34;
                 p.shadow_contact_alpha = 0.22;
 
-                p.pill_bg_top = Rgba.from_hex (0x4998ee);
-                p.pill_bg_bottom = Rgba.from_hex (0x3689e6);
-                p.pill_border = Rgba.from_hex (0x002e99, 0.60);
+                p.pill_bg_top = Rgba (pill_top.r, pill_top.g, pill_top.b);
+                p.pill_bg_bottom = Rgba (pill_bot.r, pill_bot.g, pill_bot.b);
+                p.pill_border = Rgba (pill_bdr.r, pill_bdr.g, pill_bdr.b, 0.60);
                 p.pill_bevel_top = Rgba (1.0, 1.0, 1.0, 0.28);
                 p.pill_bevel_mid = Rgba (1.0, 1.0, 1.0, 0.06);
                 p.pill_bevel_bottom = Rgba (1.0, 1.0, 1.0, 0.02);
 
                 p.hover_bg = Rgba (1.0, 1.0, 1.0, 0.08);
 
-                p.preedit_color = Rgba.from_hex (0x64baff);
+                p.preedit_color = Rgba (preedit.r, preedit.g, preedit.b);
                 p.aux_color = Rgba.from_hex (0xc8c8c8);
                 p.normal_text = Rgba.from_hex (0xf2f2f2);
                 p.normal_label = Rgba.from_hex (0x9a9c9f);
-                p.selected_text = Rgba.from_hex (0xffffff);
-                p.selected_label = Rgba.from_hex (0xd6ebff);
+                p.selected_text = Rgba (sel_fg.r, sel_fg.g, sel_fg.b);
+                p.selected_label = Rgba (sel_lbl.r, sel_lbl.g, sel_lbl.b);
                 p.chevron_color = Rgba.from_hex (0xc8c8c8);
                 p.divider_color = Rgba (1.0, 1.0, 1.0, 0.08);
             }

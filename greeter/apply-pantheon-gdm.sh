@@ -251,6 +251,9 @@ if [[ -z "$GTK_THEME" ]]; then
     fi
 fi
 
+RAW_ACCENT_COLOR="$(read_user_setting org.gnome.desktop.interface accent-color /org/gnome/desktop/interface/accent-color)"
+ACCENT_COLOR="$(unquote_gvariant_str "$RAW_ACCENT_COLOR")"
+
 RAW_ICON_THEME="$(read_user_setting org.gnome.desktop.interface icon-theme /org/gnome/desktop/interface/icon-theme)"
 ICON_THEME="$(unquote_gvariant_str "$RAW_ICON_THEME")"
 ICON_THEME="${ICON_THEME:-elementary}"
@@ -344,7 +347,7 @@ fi
 
 echo "==> Pantheon GDM theme target user: ${TARGET_USER:-system-default}"
 echo "==> GDM home: ${GDM_HOME} | target gresource: ${GRESOURCE_TARGET} (alternatives=${USE_DEBIAN_ALTERNATIVES})"
-echo "==> Syncing settings: icon=${ICON_THEME}, cursor=${CURSOR_THEME}, font='${FONT_NAME}', mono='${MONOSPACE_FONT_NAME}', scale=${TEXT_SCALING_FACTOR}, clock=${CLOCK_FORMAT}"
+echo "==> Syncing settings: gtk-theme=${GTK_THEME}, accent=${ACCENT_COLOR:-auto}, icon=${ICON_THEME}, cursor=${CURSOR_THEME}, font='${FONT_NAME}', mono='${MONOSPACE_FONT_NAME}', scale=${TEXT_SCALING_FACTOR}, clock=${CLOCK_FORMAT}"
 
 WORKDIR="$(mktemp -d /tmp/pantheon-gdm-build.XXXXXX)"
 trap 'rm -rf "$WORKDIR"' EXIT
@@ -352,14 +355,70 @@ trap 'rm -rf "$WORKDIR"' EXIT
 # 1. Extract all entries from stock gresource & render frosted/vignetted backdrop
 #    preserving source image aspect ratio (capped cleanly to max 2560px long edge
 #    or primary monitor resolution if detectable).
-python3 - "$BASE_GRESOURCE" "$WORKDIR" "${WALLPAPER_SRC:-}" "$STATE_DIR/pantheon-gdm.css" "${MONITORS_XML:-}" <<'PY'
-import os, sys, xml.etree.ElementTree as ET
+python3 - "$BASE_GRESOURCE" "$WORKDIR" "${WALLPAPER_SRC:-}" "$STATE_DIR/pantheon-gdm.css" "${MONITORS_XML:-}" "${GTK_THEME:-}" "${ACCENT_COLOR:-}" <<'PY'
+import os, re, sys, xml.etree.ElementTree as ET
 import gi
 gi.require_version('Gio', '2.0')
 from gi.repository import Gio
 from PIL import Image, ImageFilter, ImageEnhance, ImageDraw, ImageOps
 
-base_gr, workdir, wp_src, overlay_css_path, monitors_xml = sys.argv[1:6]
+base_gr, workdir, wp_src, overlay_css_path, monitors_xml, gtk_theme, gnome_accent = sys.argv[1:8]
+
+ELEMENTARY_ACCENTS = {
+    "banana":     (0xfff394, 0xffe16b, 0xf9c440, 0xd48e15, 0xad5f00),
+    "blueberry":  (0x8cd5ff, 0x64baff, 0x3689e6, 0x0d52bf, 0x002e99),
+    "bubblegum":  (0xfe9ab8, 0xf4679d, 0xde3e80, 0xbc245d, 0x910e38),
+    "cocoa":      (0xa3907c, 0x8a715e, 0x715344, 0x57392d, 0x3d211b),
+    "grape":      (0xe4c6fa, 0xcd9ef7, 0xa56de2, 0x7239b3, 0x452981),
+    "latte":      (0xefdfc4, 0xe7c591, 0xcfa25e, 0xb6802e, 0x804b00),
+    "lime":       (0xd1ff82, 0x9bdb4d, 0x68b723, 0x3a9104, 0x206b00),
+    "mint":       (0x89ffdd, 0x43d6b5, 0x28bca3, 0x0e9a83, 0x007367),
+    "orange":     (0xffc27d, 0xffa154, 0xf37329, 0xcc3b02, 0xa62100),
+    "slate":      (0x95a3ab, 0x667885, 0x485a6c, 0x273445, 0x0e141f),
+    "strawberry": (0xff8c82, 0xed5353, 0xc6262e, 0xa10705, 0x7a0000),
+}
+GNOME_ACCENT_MAP = {
+    "blue": "blueberry", "teal": "mint", "green": "lime", "yellow": "banana",
+    "orange": "orange", "red": "strawberry", "pink": "bubblegum", "purple": "grape",
+    "slate": "slate",
+}
+
+def resolve_accent_flavor(theme, accent):
+    prefix = "io.elementary.stylesheet."
+    if theme.startswith(prefix):
+        fl = theme[len(prefix):].strip().lower()
+        if fl in ELEMENTARY_ACCENTS:
+            return fl
+    return GNOME_ACCENT_MAP.get((accent or "").strip().lower(), "blueberry")
+
+def mix_hex(a, b, t):
+    ar, ag, ab = (a >> 16) & 255, (a >> 8) & 255, a & 255
+    br, bg, bb = (b >> 16) & 255, (b >> 8) & 255, b & 255
+    return (
+        (max(0, min(255, int(round(ar + (br - ar) * t)))) << 16)
+        | (max(0, min(255, int(round(ag + (bg - ag) * t)))) << 8)
+        | max(0, min(255, int(round(ab + (bb - ab) * t))))
+    )
+
+def apply_accent_to_css(css_text, flavor):
+    if flavor == "blueberry":
+        return css_text
+    _a100, a300, a500, a700, _a900 = ELEMENTARY_ACCENTS[flavor]
+    hover = mix_hex(a500, a300, 0.25)
+    active = mix_hex(a500, a700, 0.28)
+    r5, g5, b5 = (a500 >> 16) & 255, (a500 >> 8) & 255, a500 & 255
+    repls = {
+        "#3689e6": f"#{a500:06x}",
+        "#64baff": f"#{a300:06x}",
+        "#4a98f0": f"#{hover:06x}",
+        "#2874cc": f"#{active:06x}",
+        "54, 137, 230": f"{r5}, {g5}, {b5}",
+    }
+    for old, new in repls.items():
+        css_text = re.sub(re.escape(old), new, css_text, flags=re.IGNORECASE)
+    return css_text
+
+accent_flavor = resolve_accent_flavor(gtk_theme, gnome_accent)
 theme_dir = os.path.join(workdir, "theme")
 os.makedirs(theme_dir, exist_ok=True)
 
@@ -458,7 +517,7 @@ entries.append('pantheon-gdm-bg.jpg')
 
 # Append Pantheon 8 CSS overlay to dark & light stylesheets (preserve upstream intact)
 with open(overlay_css_path, 'r', encoding='utf-8') as f:
-    overlay_css = "\n\n" + f.read()
+    overlay_css = "\n\n" + apply_accent_to_css(f.read(), accent_flavor)
 
 for css_name in ('gnome-shell-dark.css', 'gnome-shell-light.css', 'gnome-shell.css'):
     p = os.path.join(theme_dir, css_name)
@@ -475,7 +534,7 @@ for rel in sorted(set(entries)):
 tree = ET.ElementTree(root)
 ET.indent(tree, space="  ")
 tree.write(os.path.join(theme_dir, 'gnome-shell-theme.gresource.xml'), encoding='utf-8', xml_declaration=True)
-print(f"Prepared {len(set(entries))} gresource entries (backdrop {tw}x{th} from {wp_src or 'generated-fallback'})")
+print(f"Prepared {len(set(entries))} gresource entries (accent={accent_flavor}, backdrop {tw}x{th} from {wp_src or 'generated-fallback'})")
 PY
 
 # 2. Compile & atomically install gnome-shell / gdm3 theme gresource

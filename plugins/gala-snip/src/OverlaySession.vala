@@ -40,6 +40,7 @@ namespace GalaSnip {
 
         private bool active = false;
         private bool dark_mode = true;
+        private PantheonPlus.AccentPalette accent = PantheonPlus.AccentPalette.for_name ("blueberry");
         private SessionState state = SessionState.IDLE;
 
         // GPU backdrop layer (1 actor per monitor, 1:1 physical pixel texture)
@@ -98,9 +99,12 @@ namespace GalaSnip {
             get { return active; }
         }
 
-        public OverlaySession (Gala.WindowManager wm, bool dark_mode) {
+        public OverlaySession (Gala.WindowManager wm, bool dark_mode, PantheonPlus.AccentPalette? accent = null) {
             this.wm = wm;
             this.dark_mode = dark_mode;
+            if (accent != null) {
+                this.accent = accent;
+            }
             this.capture = new CaptureManager ();
             this.detector = new WindowDetector ();
             this.backdrop_actors = new GenericArray<Clutter.Actor> ();
@@ -119,9 +123,19 @@ namespace GalaSnip {
             scrim_right = make_quad (scrim_col);
 
 #if HAS_MUTTER14
-            Clutter.Color border_col = { 54, 137, 230, 255 }; // #3689e6 Blueberry 500
+            Clutter.Color border_col = {
+                (uint8) ((this.accent.c500 >> 16) & 0xff),
+                (uint8) ((this.accent.c500 >> 8) & 0xff),
+                (uint8) (this.accent.c500 & 0xff),
+                255
+            };
 #else
-            Cogl.Color border_col = { 54, 137, 230, 255 }; // #3689e6 Blueberry 500
+            Cogl.Color border_col = {
+                (uint8) ((this.accent.c500 >> 16) & 0xff),
+                (uint8) ((this.accent.c500 >> 8) & 0xff),
+                (uint8) (this.accent.c500 & 0xff),
+                255
+            };
 #endif
             border_top = make_quad (border_col);
             border_bottom = make_quad (border_col);
@@ -131,13 +145,17 @@ namespace GalaSnip {
             handles = new HandleDotActor[8];
             for (int i = 0; i < 8; i++) {
                 handles[i] = new HandleDotActor ();
+                handles[i].accent = this.accent;
             }
 
             dim_badge = new DimBadgeActor ();
             loupe = new LoupeActor ();
+            loupe.accent = this.accent;
             toolbar = new ToolbarActor ();
             toolbar.dark_mode = dark_mode;
+            toolbar.accent = this.accent;
             vignette = new VignettePulseActor ();
+            vignette.accent = this.accent;
             vignette.finished.connect (() => {
                 close ();
             });
@@ -162,6 +180,33 @@ namespace GalaSnip {
                 if (toolbar.visible) {
                     toolbar.redraw ();
                 }
+            }
+        }
+
+        public void set_accent (PantheonPlus.AccentPalette pal) {
+            accent = pal;
+            for (int i = 0; i < handles.length; i++) {
+                if (handles[i] != null) {
+                    handles[i].accent = pal;
+                    if (handles[i].visible) {
+                        handles[i].redraw ();
+                    }
+                }
+            }
+            if (loupe != null) {
+                loupe.accent = pal;
+                if (loupe.visible) {
+                    loupe.redraw ();
+                }
+            }
+            if (toolbar != null) {
+                toolbar.accent = pal;
+                if (toolbar.visible) {
+                    toolbar.redraw ();
+                }
+            }
+            if (vignette != null) {
+                vignette.accent = pal;
             }
         }
 
@@ -442,16 +487,16 @@ namespace GalaSnip {
             scrim_right.set_size ((float) right_w, (float) mid_h);
             scrim_right.visible = (right_w > 0.5 && mid_h > 0.5);
 
-            // 2. Crisp selection border strips (Blueberry 500 for active, Blueberry 300 for hover preview)
+            // 2. Crisp selection border strips (accent 500 for active, accent 300 for hover preview)
             bool is_hover_preview = (!has_sel && state == SessionState.IDLE);
+            uint32 border_hex = is_hover_preview ? accent.c300 : accent.c500;
+            uint8 br = (uint8) ((border_hex >> 16) & 0xff);
+            uint8 bg = (uint8) ((border_hex >> 8) & 0xff);
+            uint8 bb = (uint8) (border_hex & 0xff);
 #if HAS_MUTTER14
-            Clutter.Color bcol = is_hover_preview
-                ? Clutter.Color () { red = 100, green = 186, blue = 255, alpha = 255 } // #64baff
-                : Clutter.Color () { red = 54, green = 137, blue = 230, alpha = 255 }; // #3689e6
+            Clutter.Color bcol = Clutter.Color () { red = br, green = bg, blue = bb, alpha = 255 };
 #else
-            Cogl.Color bcol = is_hover_preview
-                ? Cogl.Color () { red = 100, green = 186, blue = 255, alpha = 255 } // #64baff
-                : Cogl.Color () { red = 54, green = 137, blue = 230, alpha = 255 }; // #3689e6
+            Cogl.Color bcol = Cogl.Color () { red = br, green = bg, blue = bb, alpha = 255 };
 #endif
             float bw = is_hover_preview ? 2.0f : 1.5f;
 

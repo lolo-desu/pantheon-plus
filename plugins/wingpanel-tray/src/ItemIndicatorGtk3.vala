@@ -1191,7 +1191,8 @@ namespace Tray {
             if (lid.contains ("oopz") || lproc.contains ("oopz")) {
                 return "oopz-tray-symbolic";
             }
-            if (lid.contains ("sunshine") || lproc.contains ("sunshine")) {
+            if (lid.contains ("sunshine") || lproc.contains ("sunshine") ||
+                lid.contains ("zenith") || lproc.contains ("zenith")) {
                 return "sunshine-tray-symbolic";
             }
             if (lid.contains ("pantheon-caffeine") || matches_token (lid, "caffeine") || lproc.contains ("pantheon-caffeine")) {

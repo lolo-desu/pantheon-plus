@@ -1548,10 +1548,13 @@ namespace Tray {
                 return "oopz-tray-symbolic";
             }
 
-            // 10. Sunshine
+            // 10. Sunshine / Zenith
             if (lid.contains ("sunshine") || ltitle.contains ("sunshine") ||
                 ltip.contains ("sunshine") || licon.contains ("sunshine") ||
-                lpath.contains ("sunshine") || lproc.contains ("sunshine")) {
+                lpath.contains ("sunshine") || lproc.contains ("sunshine") ||
+                lid.contains ("zenith") || ltitle.contains ("zenith") ||
+                ltip.contains ("zenith") || licon.contains ("zenith") ||
+                lpath.contains ("zenith") || lproc.contains ("zenith")) {
                 return "sunshine-tray-symbolic";
             }
 

@@ -127,6 +127,7 @@ namespace GalaSnip {
         protected float cur_scale = 1.0f;
         protected int cur_w = 0;
         protected int cur_h = 0;
+        public PantheonPlus.AccentPalette accent { get; set; default = PantheonPlus.AccentPalette.for_name ("blueberry"); }
 
         protected SharpCanvasActor () {
             reactive = false;
@@ -233,12 +234,14 @@ namespace GalaSnip {
             cr.arc (cx, cy, r, 0.0, Math.PI * 2.0);
             cr.fill ();
 
-            // Elementary Blueberry 500/300 crisp ring
+            // Dynamic Pantheon accent 500/300 crisp ring
             if (highlighted) {
-                cr.set_source_rgb (0.392, 0.729, 1.000); // #64baff
+                var c = accent.rgb300 ();
+                cr.set_source_rgb (c.r, c.g, c.b);
                 cr.set_line_width (1.8);
             } else {
-                cr.set_source_rgb (0.212, 0.537, 0.902); // #3689e6
+                var c = accent.rgb500 ();
+                cr.set_source_rgb (c.r, c.g, c.b);
                 cr.set_line_width (1.5);
             }
             cr.arc (cx, cy, r, 0.0, Math.PI * 2.0);
@@ -479,19 +482,20 @@ namespace GalaSnip {
             }
             cr.stroke ();
 
-            // Center crosshair band (elementary Blueberry translucent guide)
+            // Center crosshair band (dynamic Pantheon accent translucent guide)
             double center_x = gx + (double) (RADIUS * CELL);
             double center_y = gy + (double) (RADIUS * CELL);
+            var ac500 = accent.rgb500 ();
 
-            cr.set_source_rgba (0.212, 0.537, 0.902, 0.30);
+            cr.set_source_rgba (ac500.r, ac500.g, ac500.b, 0.30);
             cr.rectangle (center_x, gy, (double) CELL, (double) (RADIUS * CELL));
             cr.rectangle (center_x, center_y + (double) CELL, (double) CELL, (double) (RADIUS * CELL));
             cr.rectangle (gx, center_y, (double) (RADIUS * CELL), (double) CELL);
             cr.rectangle (center_x + (double) CELL, center_y, (double) (RADIUS * CELL), (double) CELL);
             cr.fill ();
 
-            // Crisp center pixel highlight box (white inner + Blueberry outer)
-            cr.set_source_rgb (0.212, 0.537, 0.902);
+            // Crisp center pixel highlight box (white inner + accent outer)
+            cr.set_source_rgb (ac500.r, ac500.g, ac500.b);
             cr.set_line_width (2.0);
             cr.rectangle (center_x + 0.5, center_y + 0.5, (double) CELL - 1.0, (double) CELL - 1.0);
             cr.stroke ();
@@ -898,20 +902,27 @@ namespace GalaSnip {
             BoxRect r = btn_rects[ToolbarAction.COPY];
             bool hovered = (hovered_action == ToolbarAction.COPY);
 
-            // Elementary OS 8 Blueberry suggested-action button
+            // Dynamic Pantheon suggested-action button
+            var ac300 = accent.rgb300 ();
+            var ac500 = accent.rgb500 ();
+            var ac700 = accent.rgb700 ();
+            var fg = accent.pill_fg ();
             PantheonPlus.HiDpiUtils.rounded_rect (cr, r.x, r.y, r.w, r.h, 6.0);
             var grad = new Cairo.Pattern.linear (r.x, r.y, r.x, r.y + r.h);
             if (hovered) {
-                grad.add_color_stop_rgb (0.0, 0.28, 0.61, 0.96);
-                grad.add_color_stop_rgb (1.0, 0.16, 0.46, 0.85);
+                var h_top = PantheonPlus.AccentRgb.mix (ac500, ac300, 0.42);
+                var h_bot = PantheonPlus.AccentRgb.mix (ac500, ac700, 0.14);
+                grad.add_color_stop_rgb (0.0, h_top.r, h_top.g, h_top.b);
+                grad.add_color_stop_rgb (1.0, h_bot.r, h_bot.g, h_bot.b);
             } else {
-                grad.add_color_stop_rgb (0.0, 0.212, 0.537, 0.902); // #3689e6
-                grad.add_color_stop_rgb (1.0, 0.118, 0.427, 0.812);
+                var b_bot = PantheonPlus.AccentRgb.mix (ac500, ac700, 0.30);
+                grad.add_color_stop_rgb (0.0, ac500.r, ac500.g, ac500.b);
+                grad.add_color_stop_rgb (1.0, b_bot.r, b_bot.g, b_bot.b);
             }
             cr.set_source (grad);
             cr.fill_preserve ();
 
-            cr.set_source_rgba (0.051, 0.322, 0.749, dark_mode ? 0.85 : 0.90); // #0d52bf
+            cr.set_source_rgba (ac700.r, ac700.g, ac700.b, dark_mode ? 0.85 : 0.90);
             cr.set_line_width (1.0);
             cr.stroke ();
 
@@ -923,7 +934,7 @@ namespace GalaSnip {
 
             // Checkmark icon + localized Copy label
             double cy = r.y + r.h * 0.5;
-            cr.set_source_rgb (1.0, 1.0, 1.0);
+            cr.set_source_rgb (fg.r, fg.g, fg.b);
             cr.set_line_cap (Cairo.LineCap.ROUND);
             cr.set_line_join (Cairo.LineJoin.ROUND);
             cr.set_line_width (1.8);
@@ -1052,10 +1063,13 @@ namespace GalaSnip {
             cr.rectangle (ix1, iy1, irw, irh);
             cr.clip ();
 
+            var ac300 = accent.rgb300 ();
+            var ac500 = accent.rgb500 ();
+
             // Top
             var pt = new Cairo.Pattern.linear (0.0, iy1, 0.0, iy1 + band);
             pt.add_color_stop_rgba (0.0, 0.055, 0.078, 0.122, dark_a);
-            pt.add_color_stop_rgba (0.32, 0.392, 0.729, 1.000, light_a);
+            pt.add_color_stop_rgba (0.32, ac300.r, ac300.g, ac300.b, light_a);
             pt.add_color_stop_rgba (1.0, 0.0, 0.0, 0.0, 0.0);
             cr.set_source (pt);
             cr.rectangle (ix1, iy1, irw, band);
@@ -1064,7 +1078,7 @@ namespace GalaSnip {
             // Bottom
             var pb = new Cairo.Pattern.linear (0.0, iy2, 0.0, iy2 - band);
             pb.add_color_stop_rgba (0.0, 0.055, 0.078, 0.122, dark_a);
-            pb.add_color_stop_rgba (0.32, 0.392, 0.729, 1.000, light_a);
+            pb.add_color_stop_rgba (0.32, ac300.r, ac300.g, ac300.b, light_a);
             pb.add_color_stop_rgba (1.0, 0.0, 0.0, 0.0, 0.0);
             cr.set_source (pb);
             cr.rectangle (ix1, iy2 - band, irw, band);
@@ -1073,7 +1087,7 @@ namespace GalaSnip {
             // Left
             var pl = new Cairo.Pattern.linear (ix1, 0.0, ix1 + band, 0.0);
             pl.add_color_stop_rgba (0.0, 0.055, 0.078, 0.122, dark_a);
-            pl.add_color_stop_rgba (0.32, 0.392, 0.729, 1.000, light_a);
+            pl.add_color_stop_rgba (0.32, ac300.r, ac300.g, ac300.b, light_a);
             pl.add_color_stop_rgba (1.0, 0.0, 0.0, 0.0, 0.0);
             cr.set_source (pl);
             cr.rectangle (ix1, iy1, band, irh);
@@ -1082,14 +1096,14 @@ namespace GalaSnip {
             // Right
             var pr = new Cairo.Pattern.linear (ix2, 0.0, ix2 - band, 0.0);
             pr.add_color_stop_rgba (0.0, 0.055, 0.078, 0.122, dark_a);
-            pr.add_color_stop_rgba (0.32, 0.392, 0.729, 1.000, light_a);
+            pr.add_color_stop_rgba (0.32, ac300.r, ac300.g, ac300.b, light_a);
             pr.add_color_stop_rgba (1.0, 0.0, 0.0, 0.0, 0.0);
             cr.set_source (pr);
             cr.rectangle (ix2 - band, iy1, band, irh);
             cr.fill ();
 
-            // Subtle Blueberry inner hairline
-            cr.set_source_rgba (0.212, 0.537, 0.902, 0.75 * fade);
+            // Subtle accent inner hairline
+            cr.set_source_rgba (ac500.r, ac500.g, ac500.b, 0.75 * fade);
             cr.set_line_width (1.5);
             cr.rectangle (ix1 + 0.75, iy1 + 0.75, Math.fmax (0.0, irw - 1.5), Math.fmax (0.0, irh - 1.5));
             cr.stroke ();

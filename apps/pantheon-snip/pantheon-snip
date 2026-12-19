@@ -189,10 +189,89 @@ def apply_gtk_color_scheme(dark: bool) -> None:
         pass
 
 
-# Official elementary OS 8 Blueberry palette (Granite 7 / stylesheet tokens)
-BLUEBERRY_300 = (0.392, 0.729, 1.000)  # #64baff
-BLUEBERRY_500 = (0.212, 0.537, 0.902)  # #3689e6
-BLUEBERRY_700 = (0.051, 0.322, 0.749)  # #0d52bf
+# Official elementary OS 8 accent palettes (Granite 7 / stylesheet tokens)
+ELEMENTARY_ACCENTS = {
+    "banana":     (0xfff394, 0xffe16b, 0xf9c440, 0xd48e15, 0xad5f00),
+    "blueberry":  (0x8cd5ff, 0x64baff, 0x3689e6, 0x0d52bf, 0x002e99),
+    "bubblegum":  (0xfe9ab8, 0xf4679d, 0xde3e80, 0xbc245d, 0x910e38),
+    "cocoa":      (0xa3907c, 0x8a715e, 0x715344, 0x57392d, 0x3d211b),
+    "grape":      (0xe4c6fa, 0xcd9ef7, 0xa56de2, 0x7239b3, 0x452981),
+    "latte":      (0xefdfc4, 0xe7c591, 0xcfa25e, 0xb6802e, 0x804b00),
+    "lime":       (0xd1ff82, 0x9bdb4d, 0x68b723, 0x3a9104, 0x206b00),
+    "mint":       (0x89ffdd, 0x43d6b5, 0x28bca3, 0x0e9a83, 0x007367),
+    "orange":     (0xffc27d, 0xffa154, 0xf37329, 0xcc3b02, 0xa62100),
+    "slate":      (0x95a3ab, 0x667885, 0x485a6c, 0x273445, 0x0e141f),
+    "strawberry": (0xff8c82, 0xed5353, 0xc6262e, 0xa10705, 0x7a0000),
+}
+GNOME_ACCENT_MAP = {
+    "blue": "blueberry",
+    "teal": "mint",
+    "green": "lime",
+    "yellow": "banana",
+    "orange": "orange",
+    "red": "strawberry",
+    "pink": "bubblegum",
+    "purple": "grape",
+    "slate": "slate",
+}
+
+
+def _hex_to_rgb_tuple(hx: int) -> tuple[float, float, float]:
+    return (((hx >> 16) & 0xFF) / 255.0, ((hx >> 8) & 0xFF) / 255.0, (hx & 0xFF) / 255.0)
+
+
+def _hex_str(hx: int) -> str:
+    return f"#{hx:06x}"
+
+
+def _rgba_str(hx: int, alpha: float) -> str:
+    return f"rgba({(hx >> 16) & 0xFF}, {(hx >> 8) & 0xFF}, {hx & 0xFF}, {alpha:.2f})"
+
+
+def _mix_hex(a: int, b: int, t: float) -> int:
+    ar, ag, ab = (a >> 16) & 0xFF, (a >> 8) & 0xFF, a & 0xFF
+    br, bg, bb = (b >> 16) & 0xFF, (b >> 8) & 0xFF, b & 0xFF
+    r = max(0, min(255, int(round(ar + (br - ar) * t))))
+    g = max(0, min(255, int(round(ag + (bg - ag) * t))))
+    bl = max(0, min(255, int(round(ab + (bb - ab) * t))))
+    return (r << 16) | (g << 8) | bl
+
+
+def _rel_luminance(hx: int) -> float:
+    ch = []
+    for v in _hex_to_rgb_tuple(hx):
+        ch.append(v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+
+
+def resolve_accent_flavor() -> str:
+    src = Gio.SettingsSchemaSource.get_default()
+    if src is not None:
+        schema = src.lookup("org.gnome.desktop.interface", True)
+        if schema is not None:
+            try:
+                gs = Gio.Settings.new("org.gnome.desktop.interface")
+                if schema.has_key("gtk-theme"):
+                    theme = gs.get_string("gtk-theme").strip()
+                    prefix = "io.elementary.stylesheet."
+                    if theme.startswith(prefix):
+                        flavor = theme[len(prefix):].lower()
+                        if flavor in ELEMENTARY_ACCENTS:
+                            return flavor
+                if schema.has_key("accent-color"):
+                    accent = gs.get_string("accent-color").strip().lower()
+                    mapped = GNOME_ACCENT_MAP.get(accent)
+                    if mapped:
+                        return mapped
+            except Exception:
+                pass
+    return "blueberry"
+
+
+_A100, _A300, _A500, _A700, _A900 = ELEMENTARY_ACCENTS[resolve_accent_flavor()]
+ACCENT_300 = _hex_to_rgb_tuple(_A300)
+ACCENT_500 = _hex_to_rgb_tuple(_A500)
+ACCENT_700 = _hex_to_rgb_tuple(_A700)
 
 PALETTE = [
     ("#ed5353", (0.929, 0.325, 0.325)),  # Strawberry 300
@@ -207,6 +286,18 @@ STROKE_SIZES = [2.2, 4.0, 6.8]
 
 
 def build_snip_css(dark: bool) -> bytes:
+    confirm_fg = "#332100" if _rel_luminance(_A500) > 0.48 else "#ffffff"
+    confirm_top = _hex_str(_A300)
+    confirm_bot = _hex_str(_A500)
+    confirm_hover_top = _hex_str(_mix_hex(_A300, 0xFFFFFF, 0.14))
+    confirm_hover_bot = _hex_str(_mix_hex(_A500, 0xFFFFFF, 0.10))
+    confirm_active_bot = _hex_str(_mix_hex(_A500, _A700, 0.30))
+    confirm_tshadow = _rgba_str(_A900, 0.35) if confirm_fg == "#ffffff" else "rgba(255, 255, 255, 0.30)"
+    confirm_bshadow = _rgba_str(_A700, 0.25)
+    confirm_ashadow = _rgba_str(_A900, 0.30)
+    accent_hex = _hex_str(_A500)
+    accent_ring_shadow = _rgba_str(_A500, 0.25)
+
     if dark:
         surface = "#333333"
         border = "rgba(0, 0, 0, 0.75)"
@@ -220,9 +311,9 @@ def build_snip_css(dark: bool) -> bytes:
         fg = "#fafafa"
         fg_muted = "#abacae"
         hover_bg = "rgba(255, 255, 255, 0.09)"
-        active_bg = "rgba(54, 137, 230, 0.28)"
-        active_fg = "#64baff"
-        active_ring = "rgba(100, 186, 255, 0.45)"
+        active_bg = _rgba_str(_A500, 0.28)
+        active_fg = _hex_str(_A300)
+        active_ring = _rgba_str(_A300, 0.45)
         sep_col = "rgba(0, 0, 0, 0.45)"
         sep_hi = "rgba(255, 255, 255, 0.08)"
         cancel_fg = "#ff8c82"
@@ -245,14 +336,14 @@ def build_snip_css(dark: bool) -> bytes:
         fg = "#333333"
         fg_muted = "#666666"
         hover_bg = "rgba(0, 0, 0, 0.06)"
-        active_bg = "rgba(54, 137, 230, 0.20)"
-        active_fg = "#0d52bf"
-        active_ring = "rgba(54, 137, 230, 0.40)"
+        active_bg = _rgba_str(_A500, 0.20)
+        active_fg = _hex_str(_A700)
+        active_ring = _rgba_str(_A500, 0.40)
         sep_col = "rgba(0, 0, 0, 0.14)"
         sep_hi = "rgba(255, 255, 255, 0.75)"
         cancel_fg = "#c6262e"
         cancel_hover = "rgba(237, 83, 83, 0.14)"
-        confirm_border = "#0d52bf"
+        confirm_border = _hex_str(_A700)
         swatch_border = "rgba(0, 0, 0, 0.22)"
         swatch_sel_inner = "#fafafa"
         entry_bg = "#ffffff"
@@ -347,22 +438,22 @@ window.snip-window {{
     padding: 0 11px;
     border-radius: 6px;
     border: 1px solid {confirm_border};
-    background-image: linear-gradient(to bottom, #64baff, #3689e6);
-    background-color: #3689e6;
-    color: #ffffff;
+    background-image: linear-gradient(to bottom, {confirm_top}, {confirm_bot});
+    background-color: {confirm_bot};
+    color: {confirm_fg};
     font-size: 12px;
     font-weight: 600;
-    text-shadow: 0 1px 1px rgba(0, 46, 153, 0.35);
+    text-shadow: 0 1px 1px {confirm_tshadow};
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.38),
                 inset 0 -1px 0 0 rgba(0, 0, 0, 0.08),
-                0 1px 2px rgba(13, 82, 191, 0.25);
+                0 1px 2px {confirm_bshadow};
 }}
 .snip-btn-confirm:hover {{
-    background-image: linear-gradient(to bottom, #76c3ff, #4294ee);
+    background-image: linear-gradient(to bottom, {confirm_hover_top}, {confirm_hover_bot});
 }}
 .snip-btn-confirm:active {{
-    background-image: linear-gradient(to bottom, #3689e6, #2878d4);
-    box-shadow: inset 0 1px 2px rgba(0, 46, 153, 0.30);
+    background-image: linear-gradient(to bottom, {confirm_bot}, {confirm_active_bot});
+    box-shadow: inset 0 1px 2px {confirm_ashadow};
 }}
 .snip-sep {{
     background-color: {sep_col};
@@ -383,7 +474,7 @@ window.snip-window {{
 }}
 .snip-swatch.selected {{
     border: 2px solid {swatch_sel_inner};
-    box-shadow: 0 0 0 2px #3689e6;
+    box-shadow: 0 0 0 2px {accent_hex};
 }}
 .snip-swatch-0 {{ background-color: #ed5353; }}
 .snip-swatch-1 {{ background-color: #f37329; }}
@@ -394,14 +485,14 @@ window.snip-window {{
 .snip-text-entry {{
     background-color: {entry_bg};
     color: {entry_fg};
-    border: 1.5px solid #3689e6;
+    border: 1.5px solid {accent_hex};
     border-radius: 6px;
     padding: 4px 8px;
     font-family: "IBM Plex Sans", sans-serif;
     font-size: 14px;
     font-weight: 600;
     min-width: 150px;
-    box-shadow: 0 0 0 2px rgba(54, 137, 230, 0.25), {shadow};
+    box-shadow: 0 0 0 2px {accent_ring_shadow}, {shadow};
 }}
 """
     return css.encode("utf-8")
@@ -1432,7 +1523,7 @@ class SnipOverlayWindow(Gtk.ApplicationWindow):
         # Top edge
         pat = cairo.LinearGradient(0, iy1, 0, iy1 + band)
         pat.add_color_stop_rgba(0.0, 0.055, 0.078, 0.122, dark_a)
-        pat.add_color_stop_rgba(0.32, *BLUEBERRY_300, light_a)
+        pat.add_color_stop_rgba(0.32, *ACCENT_300, light_a)
         pat.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0)
         cr.set_source(pat)
         cr.rectangle(ix1, iy1, irw, band)
@@ -1441,7 +1532,7 @@ class SnipOverlayWindow(Gtk.ApplicationWindow):
         # Bottom edge
         pat = cairo.LinearGradient(0, iy2, 0, iy2 - band)
         pat.add_color_stop_rgba(0.0, 0.055, 0.078, 0.122, dark_a)
-        pat.add_color_stop_rgba(0.32, *BLUEBERRY_300, light_a)
+        pat.add_color_stop_rgba(0.32, *ACCENT_300, light_a)
         pat.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0)
         cr.set_source(pat)
         cr.rectangle(ix1, iy2 - band, irw, band)
@@ -1450,7 +1541,7 @@ class SnipOverlayWindow(Gtk.ApplicationWindow):
         # Left edge
         pat = cairo.LinearGradient(ix1, 0, ix1 + band, 0)
         pat.add_color_stop_rgba(0.0, 0.055, 0.078, 0.122, dark_a)
-        pat.add_color_stop_rgba(0.32, *BLUEBERRY_300, light_a)
+        pat.add_color_stop_rgba(0.32, *ACCENT_300, light_a)
         pat.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0)
         cr.set_source(pat)
         cr.rectangle(ix1, iy1, band, irh)
@@ -1459,14 +1550,14 @@ class SnipOverlayWindow(Gtk.ApplicationWindow):
         # Right edge
         pat = cairo.LinearGradient(ix2, 0, ix2 - band, 0)
         pat.add_color_stop_rgba(0.0, 0.055, 0.078, 0.122, dark_a)
-        pat.add_color_stop_rgba(0.32, *BLUEBERRY_300, light_a)
+        pat.add_color_stop_rgba(0.32, *ACCENT_300, light_a)
         pat.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0)
         cr.set_source(pat)
         cr.rectangle(ix2 - band, iy1, band, irh)
         cr.fill()
 
         # Subtle elementary Blueberry inner hairline contracting smoothly
-        cr.set_source_rgba(*BLUEBERRY_500, 0.72 * fade)
+        cr.set_source_rgba(*ACCENT_500, 0.72 * fade)
         cr.set_line_width(1.5)
         cr.rectangle(ix1 + 0.75, iy1 + 0.75, max(0.0, irw - 1.5), max(0.0, irh - 1.5))
         cr.stroke()
@@ -1620,7 +1711,7 @@ class SnipOverlayWindow(Gtk.ApplicationWindow):
         # Subtle Blueberry crosshair reticle on center pixel
         cx = vx + half * cell
         cy = vy + half * cell
-        cr.set_source_rgba(*BLUEBERRY_500, 0.22)
+        cr.set_source_rgba(*ACCENT_500, 0.22)
         cr.rectangle(vx, cy, mag_w, cell)
         cr.rectangle(cx, vy, cell, mag_h)
         cr.fill()
@@ -1628,7 +1719,7 @@ class SnipOverlayWindow(Gtk.ApplicationWindow):
         cr.set_line_width(1.0)
         cr.rectangle(cx + 1.5, cy + 1.5, cell - 3.0, cell - 3.0)
         cr.stroke()
-        cr.set_source_rgb(*BLUEBERRY_500)
+        cr.set_source_rgb(*ACCENT_500)
         cr.set_line_width(1.5)
         cr.rectangle(cx + 0.5, cy + 0.5, cell - 1.0, cell - 1.0)
         cr.stroke()
@@ -1724,7 +1815,7 @@ class SnipOverlayWindow(Gtk.ApplicationWindow):
                 cr.set_line_width(1.0)
                 cr.rectangle(x1 + 1.75, y1 + 1.75, sel_w - 3.5, sel_h - 3.5)
                 cr.stroke()
-            cr.set_source_rgb(*BLUEBERRY_500)
+            cr.set_source_rgb(*ACCENT_500)
             cr.set_line_width(1.5)
             cr.rectangle(x1 + 0.75, y1 + 0.75, max(0.0, sel_w - 1.5), max(0.0, sel_h - 1.5))
             cr.stroke()
@@ -1749,7 +1840,7 @@ class SnipOverlayWindow(Gtk.ApplicationWindow):
                     cr.arc(hx, hy, self.HANDLE_RADIUS, 0, math.tau)
                     cr.set_source_rgb(1.0, 1.0, 1.0)
                     cr.fill_preserve()
-                    cr.set_source_rgb(*BLUEBERRY_500)
+                    cr.set_source_rgb(*ACCENT_500)
                     cr.set_line_width(1.5)
                     cr.stroke()
             cr.restore()

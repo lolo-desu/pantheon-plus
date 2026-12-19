@@ -23,7 +23,10 @@ namespace GalaKimpanel {
         private uint32 pp_conf_mtime_usec = 0;
         private bool has_gnome_color_scheme = false;
         private bool has_gnome_text_scaling = false;
+        private bool has_gnome_gtk_theme = false;
+        private bool has_gnome_accent_color = false;
         private ulong style_notify_id = 0;
+        private ulong accent_notify_id = 0;
         private bool actor_tracked = false;
 
         public override void initialize (Gala.WindowManager wm) {
@@ -264,6 +267,13 @@ namespace GalaKimpanel {
                 }
                 style_notify_id = 0;
             }
+            if (accent_notify_id != 0) {
+                unowned var style_mgr = Gala.Drawing.StyleManager.get_instance ();
+                if (SignalHandler.is_connected (style_mgr, accent_notify_id)) {
+                    style_mgr.disconnect (accent_notify_id);
+                }
+                accent_notify_id = 0;
+            }
             elem_color_settings = null;
             gnome_iface_settings = null;
         }
@@ -296,7 +306,9 @@ namespace GalaKimpanel {
                 if (gnome_schema != null) {
                     has_gnome_color_scheme = gnome_schema.has_key ("color-scheme");
                     has_gnome_text_scaling = gnome_schema.has_key ("text-scaling-factor");
-                    if (has_gnome_color_scheme || has_gnome_text_scaling) {
+                    has_gnome_gtk_theme = gnome_schema.has_key ("gtk-theme");
+                    has_gnome_accent_color = gnome_schema.has_key ("accent-color");
+                    if (has_gnome_color_scheme || has_gnome_text_scaling || has_gnome_gtk_theme || has_gnome_accent_color) {
                         gnome_iface_settings = new GLib.Settings ("org.gnome.desktop.interface");
                         if (has_gnome_color_scheme) {
                             gnome_iface_settings.changed["color-scheme"].connect (refresh_color_scheme);
@@ -304,13 +316,21 @@ namespace GalaKimpanel {
                         if (has_gnome_text_scaling) {
                             gnome_iface_settings.changed["text-scaling-factor"].connect (refresh_text_scaling);
                         }
+                        if (has_gnome_gtk_theme) {
+                            gnome_iface_settings.changed["gtk-theme"].connect (refresh_accent_color);
+                        }
+                        if (has_gnome_accent_color) {
+                            gnome_iface_settings.changed["accent-color"].connect (refresh_accent_color);
+                        }
                     }
                 }
             }
 
             unowned var style_mgr = Gala.Drawing.StyleManager.get_instance ();
             style_notify_id = style_mgr.notify["prefers-color-scheme"].connect (refresh_color_scheme);
+            accent_notify_id = style_mgr.notify["theme-accent-color"].connect (refresh_accent_color);
             refresh_color_scheme ();
+            refresh_accent_color ();
             refresh_text_scaling ();
         }
 
@@ -356,6 +376,21 @@ namespace GalaKimpanel {
             bool dark = detect_dark_mode ();
             if (state.dark_mode != dark) {
                 state.dark_mode = dark;
+                if (popup != null) {
+                    popup.redraw_only ();
+                }
+            }
+        }
+
+        private void refresh_accent_color () {
+            var ac = Gala.Drawing.StyleManager.get_instance ().theme_accent_color;
+            var pal = PantheonPlus.AccentPalette.resolve_from_settings (
+                gnome_iface_settings,
+                ac.red, ac.green, ac.blue
+            );
+            var prev = state.accent;
+            if (prev.c500 != pal.c500 || prev.c300 != pal.c300 || prev.c700 != pal.c700 || prev.c900 != pal.c900) {
+                state.accent = pal;
                 if (popup != null) {
                     popup.redraw_only ();
                 }

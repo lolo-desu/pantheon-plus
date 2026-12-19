@@ -3,7 +3,8 @@
  * - Pure CSS styling: preserves 100% of GNOME Shell actor tree for UU Remote
  *   (`auto_logon_gdm_tree` / `UUYC GDM Input`).
  * - Matches live desktop: IBM Plex Sans SC, 10px unified radius, elementary
- *   Blueberry (#3689e6) accent, 32px transparent Wingpanel top bar with crisp
+ *   Blueberry (#3689e6) default accent (dynamically substituted from active Pantheon
+ *   gtk-theme / accent-color by apply-pantheon-gdm.sh), 32px transparent Wingpanel top bar with crisp
  *   dual-layer shadows, and semi-skeuomorphic frosted dark glass login card.
  * ========================================================================== */
 

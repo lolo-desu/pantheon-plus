@@ -3,7 +3,7 @@
  * Control Center indicator for GTK4 Wingpanel (wingpanel-9 / Wayland).
  *
  * Aesthetic: Faithfully follows elementary OS 8 native libquick-settings & libsound
- * material language — restrained matte slate-steel blue (#46739e -> #375f87) for active
+ * material language — restrained dynamic @accent_color gradients for active
  * states, neutral tactile light-skeuomorphic square & circular buttons with soft vertical
  * gradient, 1px top inset highlight, and subtle drop shadow; native untouched Gtk.Scale;
  * zero nested card borders; strict 316px popover width; smooth Gtk.Stack slide subpages
@@ -89,13 +89,13 @@ button.pcc-media-play-btn:active {
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.32);
 }
 
-/* Active restrained steel-blue (Pantheon 8 native #446e96 / #3a668f — zero neon!) */
+/* Active restrained accent state (follows Pantheon @accent_color — zero neon!) */
 button.pcc-sq-tile.pcc-active,
 button.pcc-vol-sq.pcc-active,
 .pcc-net-emblem.pcc-active {
-    background-image: linear-gradient(to bottom, #548cc4, #3e74ad);
-    background-color: #467eb8;
-    border: 1px solid rgba(22, 56, 94, 0.42);
+    background-image: linear-gradient(to bottom, mix(@accent_color_500, white, 0.14), shade(@accent_color_500, 0.90));
+    background-color: @accent_color_500;
+    border: 1px solid alpha(@accent_color_900, 0.42);
     box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.30),
         0 1px 2px rgba(0, 0, 0, 0.14);
@@ -104,20 +104,20 @@ button.pcc-vol-sq.pcc-active,
 
 button.pcc-sq-tile.pcc-active:hover,
 button.pcc-vol-sq.pcc-active:hover {
-    background-image: linear-gradient(to bottom, #5d95cc, #457cb5);
+    background-image: linear-gradient(to bottom, mix(@accent_color_500, white, 0.20), shade(@accent_color_500, 0.96));
 }
 
 button.pcc-sq-tile.pcc-active:active,
 button.pcc-vol-sq.pcc-active:active {
-    background-image: linear-gradient(to bottom, #37689c, #3f73aa);
+    background-image: linear-gradient(to bottom, shade(@accent_color_500, 0.84), shade(@accent_color_500, 0.92));
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
 .pcc-dark button.pcc-sq-tile.pcc-active,
 .pcc-dark button.pcc-vol-sq.pcc-active,
 .pcc-dark .pcc-net-emblem.pcc-active {
-    background-image: linear-gradient(to bottom, #46739e, #375f87);
-    background-color: #3f6a93;
+    background-image: linear-gradient(to bottom, mix(@accent_color_500, #555a60, 0.22), shade(mix(@accent_color_500, #4a4e54, 0.25), 0.86));
+    background-color: mix(@accent_color_500, #50545a, 0.22);
     border: 1px solid rgba(0, 0, 0, 0.40);
     box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.20),
@@ -127,12 +127,12 @@ button.pcc-vol-sq.pcc-active:active {
 
 .pcc-dark button.pcc-sq-tile.pcc-active:hover,
 .pcc-dark button.pcc-vol-sq.pcc-active:hover {
-    background-image: linear-gradient(to bottom, #4f7da8, #3f6993);
+    background-image: linear-gradient(to bottom, mix(@accent_color_500, #666c73, 0.20), mix(@accent_color_500, #4f545a, 0.24));
 }
 
 .pcc-dark button.pcc-sq-tile.pcc-active:active,
 .pcc-dark button.pcc-vol-sq.pcc-active:active {
-    background-image: linear-gradient(to bottom, #31567a, #386088);
+    background-image: linear-gradient(to bottom, shade(mix(@accent_color_500, #4a4e54, 0.25), 0.78), shade(mix(@accent_color_500, #4a4e54, 0.25), 0.88));
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.32);
 }
 
@@ -349,13 +349,13 @@ scale.pcc-native-scale {
     margin-bottom: 4px;
 }
 
-/* Restrained steel-blue check icon */
+/* Restrained accent check icon */
 .pcc-check-icon {
-    color: #3e74ad;
+    color: @accent_color_700;
 }
 
 .pcc-dark .pcc-check-icon {
-    color: #6ea1d4;
+    color: mix(@accent_color_300, white, 0.15);
 }
 
 /* Subtle engraved separator */
